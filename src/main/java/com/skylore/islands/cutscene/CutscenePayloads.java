@@ -13,9 +13,14 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /** The two messages the arrival cutscene needs: server tells the client what to play, the client says where it is. */
 public final class CutscenePayloads {
-    /** OFFER: wait until no screen is open, then answer READY. BEGIN: play it for this species. */
+    /**
+     * OFFER: wait until no screen is open, then answer READY. BEGIN: play it for this species. SITE: the crash site
+     * was found (it is still being searched for when the scene starts). STOP: there is nowhere to crash, drop it.
+     */
     public static final int OFFER = 0;
     public static final int BEGIN = 1;
+    public static final int SITE = 2;
+    public static final int STOP = 3;
 
     /** READY: origin picked, start. SNAP: the sky change. IMPACT: the ship hits. END: done or skipped. */
     public static final int READY = 0;

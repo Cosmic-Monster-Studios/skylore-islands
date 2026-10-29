@@ -11,6 +11,7 @@ import com.skylore.islands.gameplay.PlayerTasks;
 import com.skylore.islands.gameplay.VoidFallProtectionHandler;
 import com.skylore.islands.init.SkyloreBlocks;
 import com.skylore.islands.init.SkyloreDensityFunctions;
+import com.skylore.islands.worldgen.CrashSiteSearch;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
@@ -34,6 +35,7 @@ public class SkyloreIslands {
         modContainer.registerConfig(ModConfig.Type.SERVER, SkyloreConfig.SERVER_SPEC, "skylore_islands-server.toml");
         NeoForge.EVENT_BUS.register(IslandSpawnHandler.class);
         NeoForge.EVENT_BUS.register(CrashIslandHandler.class);
+        NeoForge.EVENT_BUS.register(CrashSiteSearch.class);
         NeoForge.EVENT_BUS.register(ChunkOccupancyHandler.class);
         NeoForge.EVENT_BUS.register(VoidFallProtectionHandler.class);
         NeoForge.EVENT_BUS.register(PlayerTasks.class);

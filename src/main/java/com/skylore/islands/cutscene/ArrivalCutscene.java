@@ -69,6 +69,7 @@ public final class ArrivalCutscene {
      * late on a slow join, and the client would otherwise see "no screen" and start without a species.
      */
     public static void start(ServerPlayer player, BlockPos stand) {
+        // stand is null while the crash site is still being searched for; siteFound() fills it in.
         Session session = new Session(stand);
         session.awaitingOrigin = true;
         SESSIONS.put(player.getUUID(), session);
@@ -124,10 +125,10 @@ public final class ArrivalCutscene {
                     return;
                 }
                 session.stage = Stage.APPROACH;
-                BlockPos stand = session.stand;
-                // Parked on the crash site so its chunks stream in; the camera rides the ship on the client.
-                player.teleportTo(player.server.overworld(), stand.getX() + 0.5, stand.getY() + 0.5, stand.getZ() + 0.5,
-                        player.getYRot(), 0.0F);
+                // Still searching (rare: it has the whole space part): the client holds at the snap until then.
+                if (session.stand != null) {
+                    snap(player, session.stand);
+                }
             }
             case CutscenePayloads.IMPACT -> {
                 if (session.stage == Stage.APPROACH) {
@@ -140,9 +141,52 @@ public final class ArrivalCutscene {
         }
     }
 
+    /** Parked on the crash site so its chunks stream in; the camera rides the ship on the client. */
+    private static void snap(ServerPlayer player, BlockPos stand) {
+        player.teleportTo(player.server.overworld(), stand.getX() + 0.5, stand.getY() + 0.5, stand.getZ() + 0.5,
+                player.getYRot(), 0.0F);
+    }
+
+    /** Whether a cutscene is playing that still waits for its crash site. */
+    public static boolean awaitingSite(ServerPlayer player) {
+        Session session = SESSIONS.get(player.getUUID());
+        return session != null && session.stand == null;
+    }
+
+    /** The crash site search finished during the scene: tell the client, and make the snap if it was waiting. */
+    public static void siteFound(ServerPlayer player, BlockPos stand) {
+        Session session = SESSIONS.get(player.getUUID());
+        if (session == null) {
+            return;
+        }
+        session.stand = stand;
+        send(player, CutscenePayloads.SITE, stand, "");
+        if (session.stage == Stage.APPROACH) {
+            snap(player, stand);
+        }
+    }
+
+    /** No island left to crash on: stop the scene and put the player back on solid ground. */
+    public static void abandon(ServerPlayer player) {
+        if (SESSIONS.remove(player.getUUID()) == null) {
+            return;
+        }
+        send(player, CutscenePayloads.STOP, BlockPos.ZERO, "");
+        player.getPersistentData().remove(ARRIVING_TAG);
+        hold(player, false);
+        toOverworldSpawn(player);
+    }
+
+    private static void toOverworldSpawn(ServerPlayer player) {
+        if (player.level().dimension() != Level.OVERWORLD) {
+            BlockPos spawn = player.server.overworld().getSharedSpawnPos();
+            player.teleportTo(player.server.overworld(), spawn.getX() + 0.5, spawn.getY(), spawn.getZ() + 0.5, player.getYRot(), 0.0F);
+        }
+    }
+
     private static void finish(ServerPlayer player) {
         Session session = SESSIONS.remove(player.getUUID());
-        land(player);
+        land(player, session != null && session.test);
         if (session != null && session.test && player.level().dimension() != Level.OVERWORLD) {
             // Test runs without a crash site of their own end where they started.
             BlockPos stand = session.stand;
@@ -180,11 +224,18 @@ public final class ArrivalCutscene {
     }
 
     /** Puts the player on their crash site with the normal wake-up, whatever stage they got to. */
-    private static void land(ServerPlayer player) {
+    private static void land(ServerPlayer player, boolean test) {
         player.getPersistentData().remove(ARRIVING_TAG);
         hold(player, false);
         CrashIslandSavedData data = CrashIslandSavedData.get(player.server.overworld());
         data.markSawCutscene(player.getUUID());
+        if (!test && data.standOf(player.getUUID()) == null) {
+            // Skipped, or left, before the crash site was found: wait on solid ground. The search (or a new
+            // one) then builds the site and wakes the player up on it, without the cutscene.
+            toOverworldSpawn(player);
+            CrashIslandHandler.redeliver(player);
+            return;
+        }
         CrashIslandHandler.arrive(player);
     }
 
@@ -196,7 +247,7 @@ public final class ArrivalCutscene {
 
     private static void send(ServerPlayer player, int kind, BlockPos stand, String species) {
         Session session = SESSIONS.get(player.getUUID());
-        PacketDistributor.sendToPlayer(player, new CutscenePayloads.ToClient(kind, stand, species,
+        PacketDistributor.sendToPlayer(player, new CutscenePayloads.ToClient(kind, stand == null ? BlockPos.ZERO : stand, species,
                 SkyloreConfig.arrivalCutsceneSkippable(), session == null ? 0.0F : session.from, session != null && session.hold));
     }
 
@@ -228,7 +279,7 @@ public final class ArrivalCutscene {
     public static void onLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player && player.getPersistentData().getBoolean(ARRIVING_TAG)) {
             // Left mid-scene: parked in the transit dimension or hovering over the island.
-            land(player);
+            land(player, false);
         }
     }
 
@@ -307,7 +358,7 @@ public final class ArrivalCutscene {
     private enum Stage { OFFERED, SPACE, APPROACH }
 
     private static final class Session {
-        final BlockPos stand;
+        BlockPos stand;
         Stage stage = Stage.OFFERED;
         /** Not offered yet: still waiting for the player to pick an origin. */
         boolean awaitingOrigin;

@@ -81,34 +81,23 @@ public final class CrashSiteBuilder {
     }
 
     /**
-     * Loads the area, confirms real trees, and builds the crater.
-     * Returns the player stand position, or null if this spot was rejected (nothing is changed then).
+     * Checks the spot (dirt surface, real trees, no structure) without changing anything, once every chunk
+     * of {@link #areaChunks} is loaded. Returns the surface block at the crater's centre, or null if the spot is no good.
      */
-    public static BlockPos tryBuild(ServerLevel level, int x, int z, long seed) {
-        BlockPos site = findSite(level, x, z);
-        return site == null ? null : buildAt(level, site, seed);
-    }
-
-    /**
-     * Loads the area and checks the spot (dirt surface, real trees, no structure) without changing
-     * anything. Returns the surface block at the crater's centre, or null if the spot is no good.
-     */
-    public static BlockPos findSite(ServerLevel level, int x, int z) {
+    public static BlockPos checkSite(ServerLevel level, int x, int z) {
         int radius = SkyloreConfig.crashCraterRadius();
-        return withAreaLoaded(level, x, z, () -> {
-            int ground = groundY(level, x, z);
-            BlockState surface = level.getBlockState(new BlockPos(x, ground, z));
-            if (!surface.is(BlockTags.DIRT) || !surface.getFluidState().isEmpty()) {
-                return null;
-            }
-            if (countLogs(level, x, ground, z) < SkyloreConfig.crashMinTreeLogs()) {
-                return null;
-            }
-            if (touchesStructure(level, x, ground, z, radius)) {
-                return null;
-            }
-            return new BlockPos(x, ground, z);
-        });
+        int ground = groundY(level, x, z);
+        BlockState surface = level.getBlockState(new BlockPos(x, ground, z));
+        if (!surface.is(BlockTags.DIRT) || !surface.getFluidState().isEmpty()) {
+            return null;
+        }
+        if (countLogs(level, x, ground, z) < SkyloreConfig.crashMinTreeLogs()) {
+            return null;
+        }
+        if (touchesStructure(level, x, ground, z, radius)) {
+            return null;
+        }
+        return new BlockPos(x, ground, z);
     }
 
     /** Blasts the crater at a spot {@link #findSite} accepted. Returns the player stand position. */
@@ -118,21 +107,33 @@ public final class CrashSiteBuilder {
                 () -> build(level, site.getX(), site.getY(), site.getZ(), radius, RandomSource.create(seed)));
     }
 
-    /** Runs {@code work} with every chunk the crater, its blast ring and its cargo pods can touch loaded. */
-    private static BlockPos withAreaLoaded(ServerLevel level, int x, int z, java.util.function.Supplier<BlockPos> work) {
+    /** Every chunk the crater, its blast ring, its cargo pods and the tree count can touch. */
+    public static List<ChunkPos> areaChunks(int x, int z) {
         int radius = SkyloreConfig.crashCraterRadius();
         int reach = Math.max(Math.max(TREE_SCAN, (int) Math.ceil(radius * (BLAST_RING + 0.3))), POD_MAX_DIST + 6) + 2;
+        List<ChunkPos> chunks = new ArrayList<>();
+        for (int cx = (x - reach) >> 4; cx <= (x + reach) >> 4; cx++) {
+            for (int cz = (z - reach) >> 4; cz <= (z + reach) >> 4; cz++) {
+                chunks.add(new ChunkPos(cx, cz));
+            }
+        }
+        return chunks;
+    }
+
+    /**
+     * Runs {@code work} with the whole area loaded. Instant when {@link CrashSiteSearch} still holds it;
+     * otherwise (a crater left pending over a restart) the chunks load here, already generated.
+     */
+    private static BlockPos withAreaLoaded(ServerLevel level, int x, int z, java.util.function.Supplier<BlockPos> work) {
         Set<Long> forced = new HashSet<>();
         try {
-            for (int cx = (x - reach) >> 4; cx <= (x + reach) >> 4; cx++) {
-                for (int cz = (z - reach) >> 4; cz <= (z + reach) >> 4; cz++) {
-                    long packed = ChunkPos.asLong(cx, cz);
-                    if (!level.getForcedChunks().contains(packed)) {
-                        level.setChunkForced(cx, cz, true);
-                        forced.add(packed);
-                    }
-                    level.getChunk(cx, cz);
+            for (ChunkPos chunk : areaChunks(x, z)) {
+                long packed = chunk.toLong();
+                if (!level.getForcedChunks().contains(packed)) {
+                    level.setChunkForced(chunk.x, chunk.z, true);
+                    forced.add(packed);
                 }
+                level.getChunk(chunk.x, chunk.z);
             }
             return work.get();
         } finally {
