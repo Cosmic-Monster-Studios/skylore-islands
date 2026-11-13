@@ -7,12 +7,14 @@ import com.skylore.islands.SkyloreIslands;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 
@@ -25,7 +27,10 @@ import java.util.Map;
  * can't bend them out of their poses.
  */
 public final class Crew {
-    /** Name colour, skin tint, model scale. A species' own skin overrides the placeholder vanilla one. */
+    /**
+     * Name colour, skin tint, model scale. The skin and tint are stand-ins for when the origins screen mod's
+     * species looks aren't installed (see {@link CrewLooks}).
+     */
     public record Species(String id, int color, int tint, float scale, String placeholderSkin) {
         public ResourceLocation skin() {
             ResourceLocation own = ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "textures/entity/crew/" + id + ".png");
@@ -53,6 +58,13 @@ public final class Crew {
     public static final int CONSOLE = 3;
 
     private PlayerModel<LivingEntity> model;
+    /** This showing's look for each crew member; a species without one wears its placeholder skin. */
+    private Map<String, CrewLooks.Look> looks = Map.of();
+
+    /** Recasts the crew: every showing of the cutscene draws a new look for each species. */
+    public void rollLooks(List<String> aboard, RandomSource random) {
+        looks = CrewLooks.roll(aboard, random);
+    }
 
     /** Crew members aboard for a player of this species, in seat order (seat 0 is the player's). */
     public static List<String> aboard(String playerSpecies) {
@@ -155,13 +167,46 @@ public final class Crew {
             }
             copyLayers(model);
 
-            int c = species.tint();
+            CrewLooks.Look look = looks.get(species.id());
+            // A real species skin is already the right colour; only the placeholder needs tinting.
+            int c = look == null ? species.tint() : 0xFFFFFF;
             int r = (int) (((c >> 16) & 0xFF) * brightness);
             int g = (int) (((c >> 8) & 0xFF) * brightness);
             int b = (int) ((c & 0xFF) * brightness);
-            VertexConsumer consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(species.skin()));
-            model.renderToBuffer(pose, consumer, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFF000000 | r << 16 | g << 8 | b);
+            int color = 0xFF000000 | r << 16 | g << 8 | b;
+            VertexConsumer consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(look == null ? species.skin() : look.skin()));
+            model.renderToBuffer(pose, consumer, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, color);
+            if (look != null) {
+                renderLook(model, look, pose, buffers, color);
+            }
             pose.popPose();
+        }
+    }
+
+    /** The glowing pixels and the 3D parts. Whatever glows keeps glowing when the ship's lights fail. */
+    private static void renderLook(PlayerModel<LivingEntity> model, CrewLooks.Look look, PoseStack pose,
+                                   MultiBufferSource buffers, int color) {
+        if (look.glow() != null) {
+            // The glow is painted on the second skin layer.
+            VertexConsumer glow = buffers.getBuffer(RenderType.entityTranslucentEmissive(look.glow()));
+            for (ModelPart outer : List.of(model.hat, model.jacket, model.rightSleeve, model.leftSleeve, model.rightPants, model.leftPants)) {
+                outer.render(pose, glow, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
+            }
+        }
+        for (CrewLooks.Part part : look.parts()) {
+            part.part().copyFrom(switch (part.bone()) {
+                case HEAD -> model.head;
+                case BODY -> model.body;
+                case RIGHT_ARM -> model.rightArm;
+                case LEFT_ARM -> model.leftArm;
+            });
+            if (part.glow()) {
+                part.part().render(pose, buffers.getBuffer(RenderType.entityTranslucentEmissive(look.partsTexture())),
+                        LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
+            } else {
+                part.part().render(pose, buffers.getBuffer(RenderType.entityTranslucent(look.partsTexture())),
+                        LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, color);
+            }
         }
     }
 

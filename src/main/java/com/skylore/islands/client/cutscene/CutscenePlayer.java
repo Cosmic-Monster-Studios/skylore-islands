@@ -218,6 +218,7 @@ public final class CutscenePlayer {
         } else if (payload.kind() == CutscenePayloads.BEGIN) {
             species = payload.species();
             aboard = Crew.aboard(species);
+            crew.rollLooks(aboard, random);
             loadScript();
             aimApproach();
             clock = payload.start();
