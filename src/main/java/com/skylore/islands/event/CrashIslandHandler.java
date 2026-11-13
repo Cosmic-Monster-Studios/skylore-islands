@@ -7,19 +7,20 @@ import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.cutscene.ArrivalCutscene;
 import com.skylore.islands.gameplay.CrashArrival;
 import com.skylore.islands.gameplay.PlayerTasks;
-import com.skylore.islands.worldgen.CrashIslandCells;
 import com.skylore.islands.worldgen.CrashIslandSavedData;
 import com.skylore.islands.worldgen.CrashSiteBuilder;
 import com.skylore.islands.worldgen.CrashSiteSearch;
 import com.skylore.islands.worldgen.IslandLayout;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -34,9 +35,11 @@ import java.util.function.Supplier;
  * Crash-lands each new player on their own forested island: a blasted crater, a wrecked ship and a black box.
  */
 public class CrashIslandHandler {
-    private static final int MAX_ALLOC_TRIES = 512;
+    private static final int MAX_ALLOC_TRIES = 4096;
     /** Spots whose area gets loaded and checked for real trees, per player. */
-    private static final int MAX_BUILD_ATTEMPTS = 12;
+    private static final int MAX_BUILD_ATTEMPTS = 36;
+    /** Spots tried on one island before moving on to another, so a treeless island can't use up the search. */
+    private static final int SPOTS_PER_ISLAND = 3;
     private static final int LOGIN_DELAY_TICKS = 20;
     private static final int RESPAWN_DELAY_TICKS = 5;
 
@@ -94,7 +97,7 @@ public class CrashIslandHandler {
         int[] assigned = data.assignedCell(player.getUUID());
         if (assigned != null && data.isBuilt(assigned[0], assigned[1])) {
             // A crash whose cutscene never got to the impact (the game stopped mid-scene): blast it now.
-            blastPending(level, data, assigned[0], assigned[1]);
+            blastPending(player, level, data, assigned[0], assigned[1]);
             BlockPos site = data.site(assigned[0], assigned[1]);
             Vec3 stand = site != null
                     ? CrashSiteBuilder.standAt(level, site)
@@ -111,8 +114,7 @@ public class CrashIslandHandler {
             data.release(player.getUUID());
         }
         // The search takes several seconds of background chunk generation. With the cutscene it runs during the
-        // space part (singleplayer pauses the server while the origin picker is up); otherwise the player waits
-        // where they spawned, with the game still running.
+        // space part; otherwise the player waits where they spawned, with the game still running.
         if (ArrivalCutscene.eligible(player)) {
             ArrivalCutscene.start(player, null);
         }
@@ -127,7 +129,7 @@ public class CrashIslandHandler {
                 },
                 () -> {
                     ArrivalCutscene.abandon(player);
-                    player.sendSystemMessage(Component.literal("No forested island left to crash on."));
+                    player.sendSystemMessage(Component.literal("No forested island found to crash on."));
                 });
     }
 
@@ -143,6 +145,7 @@ public class CrashIslandHandler {
             at = CrashSiteBuilder.buildAt(level, at, siteSeed(found.cellX(), found.cellZ()));
             CrashSiteSearch.release(found.cellX(), found.cellZ());
             data.markBuilt(found.cellX(), found.cellZ(), at);
+            announce(player);
         }
         Vec3 stand = CrashSiteBuilder.standAt(level, at);
         BlockPos spawn = BlockPos.containing(stand);
@@ -164,14 +167,24 @@ public class CrashIslandHandler {
         CrashIslandSavedData data = CrashIslandSavedData.get(level);
         int[] assigned = data.assignedCell(player.getUUID());
         if (assigned != null) {
-            blastPending(level, data, assigned[0], assigned[1]);
+            blastPending(player, level, data, assigned[0], assigned[1]);
         }
     }
 
-    private static void blastPending(ServerLevel level, CrashIslandSavedData data, int cellX, int cellZ) {
+    /** Tells everyone on the server (and its log) that a new player has come down. Never says where. */
+    private static void announce(ServerPlayer player) {
+        player.server.getPlayerList().broadcastSystemMessage(
+                Component.literal("[BLACK BOX] ").withStyle(ChatFormatting.DARK_AQUA)
+                        .append(Component.translatableWithFallback("message.skylore_islands.crash",
+                                "Distress beacon: %s has crashed on Atmos.", player.getDisplayName()).withStyle(ChatFormatting.GRAY)),
+                false);
+    }
+
+    private static void blastPending(ServerPlayer player, ServerLevel level, CrashIslandSavedData data, int cellX, int cellZ) {
         if (!data.isPending(cellX, cellZ)) {
             return;
         }
+        announce(player);
         BlockPos site = data.site(cellX, cellZ);
         BlockPos stand = CrashSiteBuilder.buildAt(level, site, siteSeed(cellX, cellZ));
         CrashSiteSearch.release(cellX, cellZ);
@@ -195,7 +208,7 @@ public class CrashIslandHandler {
             return;
         }
         // Skipped (or left) before the impact: the crater goes in now.
-        blastPending(level, data, assigned[0], assigned[1]);
+        blastPending(player, level, data, assigned[0], assigned[1]);
         BlockPos site = data.standOf(player.getUUID());
         if (site == null) {
             return;
@@ -215,8 +228,9 @@ public class CrashIslandHandler {
     }
 
     /**
-     * Hands out crash-site candidates in the cell spiral's order: unclaimed forested islands, a few columns
-     * each, up to {@link #MAX_BUILD_ATTEMPTS} spots in all. Null when there are none left.
+     * Hands out crash-site candidates on islands drawn at random from the band between the configured minimum
+     * and maximum distance from the world spawn point: unclaimed forested islands nobody is on, a few columns
+     * each, up to {@link #MAX_BUILD_ATTEMPTS} spots in all. Null when none turned up.
      */
     private static Supplier<CrashSiteSearch.Candidate> candidates(ServerLevel level, CrashIslandSavedData data) {
         boolean skipOrigin = SkyloreConfig.crashIslandSkipOriginCell();
@@ -225,13 +239,22 @@ public class CrashIslandHandler {
         int maxAlt = SkyloreConfig.maxIslandAltitude();
         int minRad = SkyloreConfig.minIslandRadius();
         int maxRad = SkyloreConfig.maxIslandRadius();
+        BlockPos spawn = level.getSharedSpawnPos();
+        int minDistance = SkyloreConfig.crashMinDistance();
+        int maxDistance = SkyloreConfig.crashMaxDistance();
+        RandomSource random = RandomSource.create();
         Deque<CrashSiteSearch.Candidate> queued = new ArrayDeque<>();
         int[] tries = {0};
         int[] handed = {0};
         return () -> {
             while (queued.isEmpty() && tries[0] < MAX_ALLOC_TRIES) {
                 tries[0]++;
-                int[] cell = CrashIslandCells.cellAtSpawnIndex(data.takeNextSeq(), skipOrigin);
+                // Any direction, any distance in the band; then whichever island's cell that point falls in.
+                double angle = random.nextDouble() * Math.PI * 2.0;
+                double distance = minDistance + random.nextDouble() * (maxDistance - minDistance);
+                int[] cell = CellularIslandDensityFunction.cellOfWarped(
+                        spawn.getX() + (int) Math.round(Math.cos(angle) * distance),
+                        spawn.getZ() + (int) Math.round(Math.sin(angle) * distance), cellSize);
                 int cellX = cell[0];
                 int cellZ = cell[1];
                 if ((skipOrigin && cellX == 0 && cellZ == 0) || data.isClaimed(cellX, cellZ) || CrashSiteSearch.trying(cellX, cellZ)) {
@@ -242,20 +265,46 @@ public class CrashIslandHandler {
                 if (layout == null || IslandLayout.isBowlArchetype(layout.archetype) || layout.baseRadius < SkyloreConfig.crashMinIslandRadius()) {
                     continue;
                 }
+                double fromSpawn = Math.hypot(layout.centerX - spawn.getX(), layout.centerZ - spawn.getZ());
+                if (fromSpawn < minDistance || fromSpawn > maxDistance || occupied(level, cellX, cellZ, cellSize)) {
+                    continue;
+                }
                 for (int[] site : CrashSiteBuilder.candidateSites(level, layout, siteSeed(cellX, cellZ))) {
+                    if (queued.size() >= SPOTS_PER_ISLAND) {
+                        break;
+                    }
                     queued.add(new CrashSiteSearch.Candidate(cellX, cellZ, site[0], site[1]));
                 }
             }
             if (queued.isEmpty() || handed[0]++ >= MAX_BUILD_ATTEMPTS) {
                 return null;
             }
-            // A cell another player claimed meanwhile is skipped.
+            // A cell another player claimed, or started trying, meanwhile is skipped.
             CrashSiteSearch.Candidate next = queued.poll();
-            while (next != null && data.isClaimed(next.cellX(), next.cellZ())) {
+            while (next != null && (data.isClaimed(next.cellX(), next.cellZ()) || CrashSiteSearch.trying(next.cellX(), next.cellZ()))) {
                 next = queued.poll();
             }
             return next;
         };
+    }
+
+    /** Whether a player is on this island right now, or respawns on it: nobody's home gets a crater. */
+    private static boolean occupied(ServerLevel level, int cellX, int cellZ, int cellSize) {
+        for (ServerPlayer other : level.getServer().getPlayerList().getPlayers()) {
+            if (other.level() == level && inCell(other.blockPosition(), cellX, cellZ, cellSize)) {
+                return true;
+            }
+            BlockPos respawn = other.getRespawnPosition();
+            if (respawn != null && other.getRespawnDimension() == level.dimension() && inCell(respawn, cellX, cellZ, cellSize)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean inCell(BlockPos pos, int cellX, int cellZ, int cellSize) {
+        int[] cell = CellularIslandDensityFunction.cellOfWarped(pos.getX(), pos.getZ(), cellSize);
+        return cell[0] == cellX && cell[1] == cellZ;
     }
 
     private static ServerLevel overworld(ServerPlayer player) {

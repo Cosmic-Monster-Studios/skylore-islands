@@ -33,7 +33,8 @@
     "StructureStartMixin",
     "ProtoChunkMixin",
     "RandomSpreadStructurePlacementMixin",
-    "StructureCheckMixin"
+    "StructureCheckMixin",
+    "ServerGamePacketListenerAccessor"
   ],
   "client": [
     "client.CameraMixin"

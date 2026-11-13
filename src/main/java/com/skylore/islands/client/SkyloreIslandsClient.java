@@ -3,6 +3,7 @@ package com.skylore.islands.client;
 import com.skylore.islands.SkyloreIslands;
 import com.skylore.islands.client.cutscene.CutscenePlayer;
 import com.skylore.islands.client.cutscene.TransitSkyEffects;
+import com.skylore.islands.cutscene.CutscenePayloads;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
@@ -17,6 +18,7 @@ import net.neoforged.neoforge.common.NeoForge;
 public final class SkyloreIslandsClient {
     public SkyloreIslandsClient(IEventBus modEventBus) {
         modEventBus.addListener(SkyloreIslandsClient::registerSky);
+        CutscenePayloads.clientHandler = CutscenePlayer::receive;
 
         NeoForge.EVENT_BUS.addListener(CutscenePlayer::onClientTick);
         NeoForge.EVENT_BUS.addListener(CutscenePlayer::onRenderLevel);

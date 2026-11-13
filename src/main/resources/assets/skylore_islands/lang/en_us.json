@@ -45,5 +45,6 @@
   "cutscene.skylore_islands.arrival.28": "Sensors still read vacuum!",
   "cutscene.skylore_islands.arrival.29": "Pull up! Pull up!",
   "cutscene.skylore_islands.arrival.30": "IMPACT IMMINENT.",
-  "cutscene.skylore_islands.arrival.31": "Brace! We're going to hit the isl—"
+  "cutscene.skylore_islands.arrival.31": "Brace! We're going to hit the isl—",
+  "message.skylore_islands.crash": "Distress beacon: %s has crashed on Atmos."
 }

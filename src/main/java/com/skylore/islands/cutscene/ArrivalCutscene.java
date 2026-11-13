@@ -3,6 +3,7 @@ package com.skylore.islands.cutscene;
 import com.skylore.islands.SkyloreIslands;
 import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.event.CrashIslandHandler;
+import com.skylore.islands.mixin.ServerGamePacketListenerAccessor;
 import com.skylore.islands.worldgen.CrashIslandSavedData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -35,7 +36,8 @@ import java.util.UUID;
 /**
  * Server side of the first-spawn cutscene: the ship flying through space, the sky snapping to Atmos and the crash.
  * The client runs the timeline; this only moves the player between the transit dimension and the island and
- * hands over to the normal crash arrival at the end. Singleplayer only.
+ * hands over to the normal crash arrival at the end. Every player gets their own showing, on servers too: each
+ * waits out the space part at a transit spot of their own and can't be seen while parked over their island.
  */
 public final class ArrivalCutscene {
     public static final ResourceKey<Level> TRANSIT = ResourceKey.create(Registries.DIMENSION,
@@ -45,6 +47,8 @@ public final class ArrivalCutscene {
     /** Survives a logout mid-scene so the next login still lands the player properly. */
     private static final String ARRIVING_TAG = SkyloreIslands.MOD_ID + ":arriving";
     private static final Vec3 TRANSIT_ANCHOR = new Vec3(0.5, 128.0, 0.5);
+    /** Blocks between two players' transit spots: further than players are ever drawn from. */
+    private static final int TRANSIT_SPACING = 1024;
     private static final int MAX_PLAY_TICKS = 20 * 240;
 
     private static final Map<UUID, Session> SESSIONS = new HashMap<>();
@@ -55,9 +59,6 @@ public final class ArrivalCutscene {
     public static boolean eligible(ServerPlayer player) {
         MinecraftServer server = player.server;
         return SkyloreConfig.arrivalCutscene()
-                && !server.isDedicatedServer()
-                && !server.isPublished()
-                && server.getPlayerCount() <= 1
                 && server.getLevel(TRANSIT) != null
                 && player.connection.hasChannel(CutscenePayloads.ToClient.TYPE)
                 && !CrashIslandSavedData.get(server.overworld()).sawCutscene(player.getUUID());
@@ -117,7 +118,8 @@ public final class ArrivalCutscene {
                 session.stage = Stage.SPACE;
                 session.startTick = player.server.getTickCount();
                 hold(player, true);
-                player.teleportTo(transit, TRANSIT_ANCHOR.x, TRANSIT_ANCHOR.y, TRANSIT_ANCHOR.z, 0.0F, 0.0F);
+                session.slot = freeSlot();
+                player.teleportTo(transit, TRANSIT_ANCHOR.x + session.slot * TRANSIT_SPACING, TRANSIT_ANCHOR.y, TRANSIT_ANCHOR.z, 0.0F, 0.0F);
                 send(player, CutscenePayloads.BEGIN, session.stand, species(player));
             }
             case CutscenePayloads.SNAP -> {
@@ -141,8 +143,22 @@ public final class ArrivalCutscene {
         }
     }
 
+    /** The lowest transit spot no playing session has, so two arrivals never share one. */
+    private static int freeSlot() {
+        int slot = 0;
+        while (true) {
+            int wanted = slot;
+            if (SESSIONS.values().stream().noneMatch(s -> s.slot == wanted)) {
+                return slot;
+            }
+            slot++;
+        }
+    }
+
     /** Parked on the crash site so its chunks stream in; the camera rides the ship on the client. */
     private static void snap(ServerPlayer player, BlockPos stand) {
+        // Nobody else should see them hanging in the air before their ship has even hit.
+        player.setInvisible(true);
         player.teleportTo(player.server.overworld(), stand.getX() + 0.5, stand.getY() + 0.5, stand.getZ() + 0.5,
                 player.getYRot(), 0.0F);
     }
@@ -241,6 +257,12 @@ public final class ArrivalCutscene {
 
     private static void hold(ServerPlayer player, boolean held) {
         player.setNoGravity(held);
+        if (!held) {
+            player.setInvisible(player.hasEffect(MobEffects.INVISIBILITY));
+            // Hanging weightless counted as flying the whole time; without this a server with flight off kicks
+            // the player ("floating too long") as soon as they weigh something again.
+            ((ServerGamePacketListenerAccessor) player.connection).skylore$setAboveGroundTickCount(0);
+        }
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
     }
@@ -362,6 +384,8 @@ public final class ArrivalCutscene {
         Stage stage = Stage.OFFERED;
         /** Not offered yet: still waiting for the player to pick an origin. */
         boolean awaitingOrigin;
+        /** Which transit spot this player has; -1 until the space part starts. */
+        int slot = -1;
         int startTick;
         boolean test;
         float from;

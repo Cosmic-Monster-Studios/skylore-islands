@@ -21,7 +21,7 @@ Needs a **new world**. Existing terrain wont regenerate.
 - When a structure's spawn spot lands in the void it moves to the nearest island in the same placement region, so structures show up about as often as vanilla. `/locate` and compasses point at the moved spot.
 - Trial chambers are buried inside mega islands with a roof of rock over them, about one per mega island.
 - Water stays in bowls / lakes / rivers. It shouldnt sheet off the rim into the sky.
-- Each player crash lands on there own forested island on first join: a scorched impact crater, a wrecked ship and a Black Box with a bare starter kit (loot table `skylore_islands:chests/black_box`). Cell (0,0) stays the world hub.
+- Each player crash lands on there own forested island on first join: a scorched impact crater, a wrecked ship and a Black Box with a bare starter kit (loot table `skylore_islands:chests/black_box`). The island is picked at random, 3000 to 10000 blocks from the world spawn point, and everyone on the server is told when someone comes down (not where). With the arrival cutscene on, each player watches their own ship go down first, on servers too.
 - Falling into the void gets you an updraft back toward land (slow falling).
 
 ---
@@ -45,6 +45,8 @@ Server config is `config/skylore_islands-server.toml` (world `serverconfig` afte
     craterRadius = 12
     minTreeLogs = 12
     minIslandRadius = 40
+    minDistance = 3000
+    maxDistance = 10000
 
 [treasure]
     skyCacheChance = 40
@@ -55,7 +57,9 @@ Server config is `config/skylore_islands-server.toml` (world `serverconfig` afte
     mushroomIslandChance = 60
 ```
 
-`islandDensity` 0 = hub island only. 50 is more isolated. 70 (default) is a bit denser and can clump. Changing cell size or density on an old save wont move islands you already explored.
+`islandDensity` 0 = only the island at the world spawn point. 50 is more isolated. 70 (default) is a bit denser and can clump. Changing cell size or density on an old save wont move islands you already explored.
+
+`minDistance` / `maxDistance` are how far from the world spawn point a crash island can be. An island another player is standing on, or respawns on, is never picked.
 
 Crash sites only go on islands whose biome is in `#skylore_islands:crash_site_biomes` (forests, taiga, jungle, savanna, cherry grove, meadow) and that actually have trees near the crater.
 

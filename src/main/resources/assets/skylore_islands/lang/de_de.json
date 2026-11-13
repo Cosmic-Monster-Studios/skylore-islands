@@ -37,5 +37,6 @@
   "cutscene.skylore_islands.arrival.28": "Die Sensoren zeigen immer noch Vakuum!",
   "cutscene.skylore_islands.arrival.29": "Hochziehen! Hochziehen!",
   "cutscene.skylore_islands.arrival.30": "AUFPRALL STEHT BEVOR.",
-  "cutscene.skylore_islands.arrival.31": "Festhalten! Wir krachen gleich in die In—"
+  "cutscene.skylore_islands.arrival.31": "Festhalten! Wir krachen gleich in die In—",
+  "message.skylore_islands.crash": "Notsignal: %s ist auf Atmos abgestürzt."
 }

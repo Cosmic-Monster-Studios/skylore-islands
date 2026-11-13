@@ -20,6 +20,7 @@ public class CrashIslandSavedData extends SavedData {
 
     private static final int VERSION = 3;
 
+    /** Where the old spiral hand-out had got to. No longer used; kept so older saves round-trip. */
     private int nextSpawnSeq;
     private final Map<UUID, Long> playerCells = new HashMap<>();
     private final Map<Long, UUID> claimedCells = new HashMap<>();
@@ -192,13 +193,6 @@ public class CrashIslandSavedData extends SavedData {
     public BlockPos standOf(UUID uuid) {
         Long key = playerCells.get(uuid);
         return key != null && builtCells.contains(key) ? sites.get(key) : null;
-    }
-
-    public int takeNextSeq() {
-        int seq = nextSpawnSeq;
-        nextSpawnSeq++;
-        setDirty();
-        return seq;
     }
 
     public static long pack(int cellX, int cellZ) {

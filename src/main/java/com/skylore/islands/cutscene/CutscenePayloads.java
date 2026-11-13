@@ -28,6 +28,12 @@ public final class CutscenePayloads {
     public static final int END = 2;
     public static final int IMPACT = 3;
 
+    /**
+     * What the client does with a message. The client-side mod class sets it; common code naming the client's
+     * cutscene player itself would drag client classes onto a dedicated server.
+     */
+    public static java.util.function.Consumer<ToClient> clientHandler = payload -> {};
+
     private CutscenePayloads() {}
 
     /** {@code start} is where the timeline begins, in seconds, and {@code hold} freezes it there; only the test command sets them. */
@@ -61,7 +67,7 @@ public final class CutscenePayloads {
     public static void register(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar registrar = event.registrar("1").optional();
         registrar.playToClient(ToClient.TYPE, ToClient.CODEC,
-                (payload, context) -> context.enqueueWork(() -> com.skylore.islands.client.cutscene.CutscenePlayer.receive(payload)));
+                (payload, context) -> context.enqueueWork(() -> clientHandler.accept(payload)));
         registrar.playToServer(ToServer.TYPE, ToServer.CODEC,
                 (payload, context) -> context.enqueueWork(() -> {
                     if (context.player() instanceof ServerPlayer player) {

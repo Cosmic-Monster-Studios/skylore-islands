@@ -19,6 +19,8 @@ public class SkyloreConfig {
         public final ModConfigSpec.IntValue crashCraterRadius;
         public final ModConfigSpec.IntValue crashMinTreeLogs;
         public final ModConfigSpec.IntValue crashMinIslandRadius;
+        public final ModConfigSpec.IntValue crashMinDistance;
+        public final ModConfigSpec.IntValue crashMaxDistance;
 
         public final ModConfigSpec.IntValue skyCacheChance;
         public final ModConfigSpec.BooleanValue skyCacheInNether;
@@ -63,7 +65,7 @@ public class SkyloreConfig {
                     .comment("Crash-land each new player on their own forested island on first Overworld join. Off by default; packs turn it on.")
                     .define("enabled", false);
             crashIslandSkipOriginCell = builder
-                    .comment("Never assign cell (0,0); that stays the world hub.")
+                    .comment("Never crash a player on the island at the world spawn point (cell 0,0).")
                     .define("skipOriginCell", true);
             crashCraterRadius = builder
                     .comment("Impact crater radius in blocks.")
@@ -74,8 +76,14 @@ public class SkyloreConfig {
             crashMinIslandRadius = builder
                     .comment("Smallest island base radius that can hold a crash site.")
                     .defineInRange("minIslandRadius", 40, 20, 512);
+            crashMinDistance = builder
+                    .comment("Each new player crashes on a randomly chosen island at least this many blocks from the world spawn point.")
+                    .defineInRange("minDistance", 3000, 0, 1000000);
+            crashMaxDistance = builder
+                    .comment("...and at most this many blocks from it.")
+                    .defineInRange("maxDistance", 10000, 500, 1000000);
             arrivalCutscene = builder
-                    .comment("Play the ship-crash cutscene before a new player wakes at their crash site. Singleplayer only.")
+                    .comment("Play the ship-crash cutscene before a new player wakes at their crash site. Each player sees their own, on servers too.")
                     .define("arrivalCutscene", true);
             arrivalCutsceneSkippable = builder
                     .comment("Let players hold Space to skip the arrival cutscene.")
@@ -208,6 +216,15 @@ public class SkyloreConfig {
 
     public static int crashMinIslandRadius() {
         return loaded() ? SERVER.crashMinIslandRadius.get() : DEFAULT_CRASH_MIN_ISLAND_RADIUS;
+    }
+
+    public static int crashMinDistance() {
+        return loaded() ? SERVER.crashMinDistance.get() : 3000;
+    }
+
+    /** Never less than a cell past the minimum, so there is always a band of islands to pick from. */
+    public static int crashMaxDistance() {
+        return Math.max(loaded() ? SERVER.crashMaxDistance.get() : 10000, crashMinDistance() + cellSize());
     }
 
     public static int skyCacheChance() {
