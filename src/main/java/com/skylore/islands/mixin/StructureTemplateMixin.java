@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.StructureIslandPolicy;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
@@ -27,6 +28,9 @@ public abstract class StructureTemplateMixin {
             )
     )
     private boolean skylore$filterVoidBlocksAndPreserveWater(ServerLevelAccessor level, BlockPos pos, BlockState state, int flags) {
+        if (!IslandScope.isIslandLevel(level.getLevel())) {
+            return level.setBlock(pos, state, flags);
+        }
         if (!com.skylore.islands.worldgen.WorldGenAccess.canAccess(level, pos.getX(), pos.getZ())) {
             return false;
         }

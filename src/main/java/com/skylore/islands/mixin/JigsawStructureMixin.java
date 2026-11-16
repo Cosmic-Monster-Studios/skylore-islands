@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.LandSurfacePlacement;
 import com.skylore.islands.worldgen.StructureIslandPolicy;
 import com.skylore.islands.worldgen.StructureStubMover;
@@ -60,6 +61,9 @@ public abstract class JigsawStructureMixin extends Structure {
 
     @Inject(method = "findGenerationPoint", at = @At("HEAD"), cancellable = true)
     private void skylore$adaptJigsawStructuresToSkyIslands(Structure.GenerationContext context, CallbackInfoReturnable<Optional<Structure.GenerationStub>> cir) {
+        if (!IslandScope.isIslandGenerator(context.chunkGenerator())) {
+            return;
+        }
         CellularIslandDensityFunction.bindFromGenerator(context.chunkGenerator());
         ChunkPos chunkpos = context.chunkPos();
         int blockX = chunkpos.getMiddleBlockX();

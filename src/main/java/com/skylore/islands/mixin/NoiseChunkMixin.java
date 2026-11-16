@@ -2,6 +2,7 @@ package com.skylore.islands.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.skylore.islands.worldgen.ChunkGenColumnCache;
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -23,7 +24,7 @@ public abstract class NoiseChunkMixin {
 
     @ModifyReturnValue(method = "getInterpolatedState", at = @At("RETURN"))
     private BlockState skylore$fillWaterBasins(BlockState original) {
-        if (original != null && !original.isAir()) {
+        if (original != null && !original.isAir() || !IslandScope.active()) {
             return original;
         }
         switch (ChunkGenColumnCache.basinFill(this.blockX(), this.blockY(), this.blockZ())) {

@@ -2,6 +2,9 @@ package com.skylore.islands.mixin;
 
 import com.skylore.islands.worldgen.ChunkOccupancy;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
+import com.skylore.islands.worldgen.IslandScope;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.skylore.islands.worldgen.SkyCaches;
 import com.skylore.islands.worldgen.StructureRelocation;
 import com.mojang.datafixers.util.Pair;
@@ -31,16 +34,23 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(ChunkGenerator.class)
 public abstract class ChunkGeneratorMixin {
 
-    @Inject(method = "createStructures", at = @At("HEAD"))
+    /** Also scopes the island flag, so Structure#adjustBoundingBox sees vanilla adaptation off islands. */
+    @WrapMethod(method = "createStructures")
     private void skylore$bindStructureRelocation(
             RegistryAccess access,
             ChunkGeneratorStructureState state,
             StructureManager structures,
             ChunkAccess chunk,
             StructureTemplateManager templates,
-            CallbackInfo ci
+            Operation<Void> original
     ) {
         StructureRelocation.bind((ChunkGenerator) (Object) this);
+        boolean previous = IslandScope.enter(IslandScope.isIslandGenerator((ChunkGenerator) (Object) this));
+        try {
+            original.call(access, state, structures, chunk, templates);
+        } finally {
+            IslandScope.exit(previous);
+        }
     }
 
     @Inject(method = "findNearestMapStructure", at = @At("HEAD"))
@@ -62,6 +72,11 @@ public abstract class ChunkGeneratorMixin {
             StructureManager structures,
             CallbackInfo ci
     ) {
+        if (!IslandScope.isIslandGenerator((ChunkGenerator) (Object) this)) {
+            // Clear any decoration state a failed earlier chunk left on this thread.
+            ChunkOccupancy.endDecoration();
+            return;
+        }
         if (ChunkOccupancy.get(chunk).kind == ChunkOccupancy.Kind.VOID && chunk.getAllReferences().isEmpty()) {
             ci.cancel();
             return;
@@ -77,7 +92,8 @@ public abstract class ChunkGeneratorMixin {
             CallbackInfo ci
     ) {
         ChunkOccupancy.endDecoration();
-        if (ChunkOccupancy.get(chunk).kind == ChunkOccupancy.Kind.ISLAND) {
+        if (IslandScope.isIslandGenerator((ChunkGenerator) (Object) this)
+                && ChunkOccupancy.get(chunk).kind == ChunkOccupancy.Kind.ISLAND) {
             IslandLayoutBinder.bind((ChunkGenerator) (Object) this);
             SkyCaches.decorate(level, chunk);
         }

@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.feature.configurations.OreConfiguration;
@@ -29,7 +30,7 @@ public abstract class HeightRangePlacementMixin {
             BlockPos pos,
             CallbackInfoReturnable<Stream<BlockPos>> cir
     ) {
-        if (!isOreFeature(context)) {
+        if (!IslandScope.isIslandGenerator(context.generator()) || !isOreFeature(context)) {
             return;
         }
         Stream<BlockPos> original = cir.getReturnValue();

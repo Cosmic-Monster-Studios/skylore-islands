@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
@@ -40,6 +41,9 @@ public abstract class TemplateStructurePieceMixin extends StructurePiece {
             BlockPos pivot,
             CallbackInfo ci
     ) {
+        if (!IslandScope.isIslandLevel(level.getLevel())) {
+            return;
+        }
         BoundingBox pieceBox = this.getBoundingBox();
         if (pieceBox == null) {
             return;

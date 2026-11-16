@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.ChunkOccupancy;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -21,6 +22,11 @@ public abstract class ServerLevelMixin {
 
     @Inject(method = "tickChunk", at = @At("HEAD"), cancellable = true)
     private void skylore$skipVoidChunkTicks(LevelChunk chunk, int randomTickSpeed, CallbackInfo ci) {
+        if (!IslandScope.isIslandDimension(((ServerLevel) (Object) this).dimension())) {
+            TICKING.set(null);
+            SECTION_INDEX.get()[0] = 0;
+            return;
+        }
         ChunkOccupancy.Ticket ticket = ChunkOccupancy.get(chunk);
         if (ticket.skipAllRandomTicks()) {
             ci.cancel();

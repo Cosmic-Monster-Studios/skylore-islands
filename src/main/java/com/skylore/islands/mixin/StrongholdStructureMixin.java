@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.mojang.datafixers.util.Either;
 import com.skylore.islands.worldgen.StructureStubMover;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
@@ -37,6 +38,9 @@ public abstract class StrongholdStructureMixin extends Structure {
 
     @Inject(method = "findGenerationPoint", at = @At("HEAD"), cancellable = true)
     private void skylore$elevateStronghold(Structure.GenerationContext context, CallbackInfoReturnable<Optional<Structure.GenerationStub>> cir) {
+        if (!IslandScope.isIslandGenerator(context.chunkGenerator())) {
+            return;
+        }
         ChunkPos chunkpos = context.chunkPos();
         int blockX = chunkpos.getBlockX(2);
         int blockZ = chunkpos.getBlockZ(2);

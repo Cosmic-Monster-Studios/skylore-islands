@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.StructureIslandPolicy;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.util.RandomSource;
@@ -24,6 +25,11 @@ public abstract class StructureStartMixin {
     @Inject(method = "placeInChunk", at = @At("HEAD"))
     private void skylore$beginPlacement(WorldGenLevel level, StructureManager structures, ChunkGenerator generator,
             RandomSource random, BoundingBox box, ChunkPos chunkPos, CallbackInfo ci) {
+        if (!IslandScope.isIslandLevel(level.getLevel())) {
+            // No void-leg stripping off islands; also drop any box a failed placement left behind.
+            StructureIslandPolicy.endStructurePlacement();
+            return;
+        }
         CellularIslandDensityFunction.bindFromLevel(level.getLevel());
         StructureIslandPolicy.beginStructurePlacement(((StructureStart) (Object) this).getBoundingBox());
     }

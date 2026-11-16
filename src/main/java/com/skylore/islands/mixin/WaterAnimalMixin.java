@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
@@ -28,6 +29,9 @@ public abstract class WaterAnimalMixin {
             RandomSource random,
             CallbackInfoReturnable<Boolean> cir
     ) {
+        if (!IslandScope.isIslandLevel(level)) {
+            return;
+        }
         if (CellularIslandDensityFunction.isInsideWaterBasin(pos.getX(), pos.getY(), pos.getZ())) {
             boolean isWater = level.getBlockState(pos).is(Blocks.WATER);
             boolean isWaterBelow = level.getBlockState(pos.below()).is(Blocks.WATER);

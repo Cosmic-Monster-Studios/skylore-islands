@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.StructureIslandPolicy;
 import com.skylore.islands.worldgen.WorldGenAccess;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
@@ -27,6 +28,9 @@ public abstract class StructurePieceMixin {
 
     @Inject(method = "placeBlock", at = @At("HEAD"), cancellable = true)
     private void skylore$filterVoidPillarsAndPreserveWater(WorldGenLevel level, BlockState state, int x, int y, int z, BoundingBox box, CallbackInfo ci) {
+        if (!IslandScope.isIslandLevel(level.getLevel())) {
+            return;
+        }
         int blockX = this.getWorldX(x, z);
         int blockY = this.getWorldY(y);
         int blockZ = this.getWorldZ(x, z);
@@ -53,6 +57,9 @@ public abstract class StructurePieceMixin {
 
     @Inject(method = "fillColumnDown", at = @At("HEAD"), cancellable = true)
     private void skylore$clampPillarsToGround(WorldGenLevel level, BlockState state, int x, int y, int z, BoundingBox box, CallbackInfo ci) {
+        if (!IslandScope.isIslandLevel(level.getLevel())) {
+            return;
+        }
         int blockX = this.getWorldX(x, z);
         int startY = this.getWorldY(y);
         int blockZ = this.getWorldZ(x, z);

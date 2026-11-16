@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -38,7 +39,7 @@ public abstract class WorldCarverMixin {
             MutableBoolean reachedSurface,
             CallbackInfoReturnable<Boolean> cir
     ) {
-        if (CellularIslandDensityFunction.shouldSkipCarver(pos.getX(), pos.getY(), pos.getZ())) {
+        if (IslandScope.active() && CellularIslandDensityFunction.shouldSkipCarver(pos.getX(), pos.getY(), pos.getZ())) {
             cir.setReturnValue(false);
         }
     }

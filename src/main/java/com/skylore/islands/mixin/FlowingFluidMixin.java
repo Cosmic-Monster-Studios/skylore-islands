@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.ChunkOccupancy;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
@@ -36,6 +37,9 @@ public abstract class FlowingFluidMixin {
         if (!fluidState.is(FluidTags.WATER) && !fluidState.is(FluidTags.LAVA)) {
             return;
         }
+        if (!IslandScope.isIslandLevel(level)) {
+            return;
+        }
         bindLayout(level);
         if (!hasIslandColumn(level, pos)) {
             ci.cancel();
@@ -51,6 +55,9 @@ public abstract class FlowingFluidMixin {
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
     private void skylore$clearVoidWater(Level level, BlockPos pos, FluidState state, CallbackInfo ci) {
         if (!state.is(FluidTags.WATER) && !state.is(FluidTags.LAVA)) {
+            return;
+        }
+        if (!IslandScope.isIslandLevel(level)) {
             return;
         }
         CellularIslandDensityFunction.bindFromLevel(level);
