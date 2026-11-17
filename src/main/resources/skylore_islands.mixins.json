@@ -34,7 +34,8 @@
     "ProtoChunkMixin",
     "RandomSpreadStructurePlacementMixin",
     "StructureCheckMixin",
-    "ServerGamePacketListenerAccessor"
+    "ServerGamePacketListenerAccessor",
+    "AdAstraLandingMixin"
   ],
   "client": [
     "client.CameraMixin"
