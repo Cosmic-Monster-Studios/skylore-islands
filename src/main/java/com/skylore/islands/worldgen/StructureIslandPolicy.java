@@ -2,6 +2,7 @@ package com.skylore.islands.worldgen;
 
 import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
+import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
@@ -13,14 +14,16 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
+import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure;
 
 import java.util.List;
 
 /**
  * Size class and placement rules for structures on sky islands.
  * Small/medium structures may sit on any island. Huge footprints only generate on mega continents.
- * Open void is only for structures in {@code #skylore_islands:void_craft} (empty by default)
- * and crash-island paste. Dungeons, airships, and boats sit on islands.
+ * Open void is only for structures in {@code #skylore_islands:void_craft} and crash-island paste.
+ * Jigsaw structures in that tag float: they start in open sky, clear of every island, and nowhere
+ * else. Dungeons, airships, and boats that are not in the tag sit on islands.
  */
 public final class StructureIslandPolicy {
     private StructureIslandPolicy() {}
@@ -43,6 +46,12 @@ public final class StructureIslandPolicy {
     /** Extra horizontal reach past the island rim for overhanging wings / eaves. */
     public static final int OVERHANG_BLOCKS = 160;
 
+    /** Clear sky a floating structure needs past its own reach, so no piece ends up inside an island rim. */
+    public static final int OPEN_SKY_MARGIN = 16;
+
+    /** Column spacing when checking that sky is clear. Tighter than the smallest islets. */
+    private static final int OPEN_SKY_STEP = 8;
+
     public static final TagKey<Structure> VOID_CRAFT_TAG = TagKey.create(
             Registries.STRUCTURE, ResourceLocation.fromNamespaceAndPath("skylore_islands", "void_craft"));
     public static final TagKey<Structure> MEGA_ONLY_TAG = TagKey.create(
@@ -56,12 +65,17 @@ public final class StructureIslandPolicy {
     /** Overall box of the structure start currently being placed on this thread, or null. */
     private static final ThreadLocal<BoundingBox> PLACING = new ThreadLocal<>();
 
-    public static void beginStructurePlacement(BoundingBox box) {
+    /** Whether the structure start being placed on this thread floats in open sky. */
+    private static final ThreadLocal<Boolean> PLACING_FLOATING = ThreadLocal.withInitial(() -> false);
+
+    public static void beginStructurePlacement(BoundingBox box, boolean floating) {
         PLACING.set(box);
+        PLACING_FLOATING.set(floating);
     }
 
     public static void endStructurePlacement() {
         PLACING.remove();
+        PLACING_FLOATING.remove();
     }
 
     public static BoundingBox activePlacementBox() {
@@ -170,6 +184,38 @@ public final class StructureIslandPolicy {
         return holderIn(structure, access, MEGA_ONLY_TAG);
     }
 
+    /**
+     * Structures that start in open sky and nowhere else: jigsaws in the void-craft tag. Other
+     * void craft (a house cantilevered off a rim) still starts on an island.
+     */
+    public static boolean floatsInOpenSky(Structure structure, RegistryAccess access) {
+        return structure instanceof JigsawStructure && isVoidCraft(structure, access);
+    }
+
+    public static boolean floatsInOpenSky(Holder<Structure> structure) {
+        return structure.is(VOID_CRAFT_TAG) && structure.value() instanceof JigsawStructure;
+    }
+
+    /**
+     * Whether a floating structure reaching {@code reach} blocks from this column in every
+     * direction stays clear of all islands. Layout lookups only, so it is cheap enough to run
+     * before any piece is laid out.
+     */
+    public static boolean hasOpenSky(int blockX, int blockZ, int reach) {
+        if (CellularIslandDensityFunction.hasIslandColumn(blockX, blockZ)) {
+            return false;
+        }
+        int span = Math.max(0, reach) + OPEN_SKY_MARGIN;
+        for (int dx = -span; dx <= span; dx += OPEN_SKY_STEP) {
+            for (int dz = -span; dz <= span; dz += OPEN_SKY_STEP) {
+                if (CellularIslandDensityFunction.hasIslandColumn(blockX + dx, blockZ + dz)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /** Tag only. Name heuristics must not send airships/boats into open void. */
     public static boolean isVoidTolerant(Structure structure, RegistryAccess access, String poolName) {
         return isVoidCraft(structure, access);
@@ -230,7 +276,8 @@ public final class StructureIslandPolicy {
      * Block-level filter: keep on-island buildings and nest overhangs, strip lamp posts
      * dangling under the plug and vanilla-Y fragments in open void.
      * Does not use a 2D column-only allow (that sliced Mechanical Nest wings).
-     * Open-void hull blocks are only allowed while a void-craft / crash-island paste is active.
+     * Open-void hull blocks are only allowed while a floating structure is being placed or a
+     * void-craft / crash-island paste is active.
      */
     public static boolean allowsPlacement(int x, int y, int z) {
         if (Boolean.TRUE.equals(ALLOW_VOID_PLACEMENT.get())) {
@@ -249,9 +296,11 @@ public final class StructureIslandPolicy {
             return water != null && y >= water.seabedY - 4 && y <= water.waterLevel + 16;
         }
 
-        // Open-void hulls only while a tagged void-craft stub or crash-island paste is active.
+        // Open-void hulls only for a floating structure, a tagged void-craft stub or a crash-island paste.
+        // The stub flag is gone by the time blocks are placed, so floating structures carry their own.
         if (y >= VOID_HULL_MIN_Y
-                && (Boolean.TRUE.equals(VOID_CRAFT_STUB.get()) || Boolean.TRUE.equals(ALLOW_VOID_PLACEMENT.get()))) {
+                && (Boolean.TRUE.equals(PLACING_FLOATING.get())
+                || Boolean.TRUE.equals(VOID_CRAFT_STUB.get()) || Boolean.TRUE.equals(ALLOW_VOID_PLACEMENT.get()))) {
             return true;
         }
 

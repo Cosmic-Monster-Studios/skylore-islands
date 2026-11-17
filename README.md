@@ -17,8 +17,9 @@ Needs a **new world**. Existing terrain wont regenerate.
 - Nether uses it's own island map (not a copy of the overworld) with lava basins instead of water.
 - Biomes still use vanilla climate. Modded overworld biomes should show up to. Island ground always reads as inland, so you dont get ocean or beach biomes on dry land.
 - Rare mushroom islands (about 1 in 60). Caves inside thick island undersides can be lush caves or dripstone caves, and the deepest bellies can hold the deep dark.
-- Structures try to sit on land or in bowls. Huge ones (mansions, Cataclysm stuff, etc) only on mega islands. Airships can spawn in open void.
+- Structures try to sit on land or in bowls. Huge ones (mansions, Cataclysm stuff, etc) only on mega islands.
 - When a structure's spawn spot lands in the void it moves to the nearest island in the same placement region, so structures show up about as often as vanilla. `/locate` and compasses point at the moved spot.
+- Jigsaw structures in the `#skylore_islands:void_craft` tag float in open sky instead, at about Y 170. Their spawn spot moves the other way, to the emptiest sky in the region, and they only spawn where no island is in reach. Sky Villages' sky village is in the tag out of the box.
 - Trial chambers are buried inside mega islands with a roof of rock over them, about one per mega island.
 - Water stays in bowls / lakes / rivers. It shouldnt sheet off the rim into the sky.
 - Each player crash lands on there own forested island on first join: a scorched impact crater, a wrecked ship and a Black Box with a bare starter kit (loot table `skylore_islands:chests/black_box`). The island is picked at random, 3000 to 10000 blocks from the world spawn point, and everyone on the server is told when someone comes down (not where). With the arrival cutscene on, each player watches their own ship go down first, on servers too.

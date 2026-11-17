@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.ChunkOccupancy;
 import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.StructureIslandPolicy;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
@@ -17,7 +18,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Marks the structure being placed so ProtoChunkMixin can strip support legs that
- * processors write straight into the chunk below the structure.
+ * processors write straight into the chunk below the structure, and so a floating
+ * structure's blocks are kept in open sky.
  */
 @Mixin(StructureStart.class)
 public abstract class StructureStartMixin {
@@ -31,7 +33,12 @@ public abstract class StructureStartMixin {
             return;
         }
         CellularIslandDensityFunction.bindFromLevel(level.getLevel());
-        StructureIslandPolicy.beginStructurePlacement(((StructureStart) (Object) this).getBoundingBox());
+        StructureStart start = (StructureStart) (Object) this;
+        boolean floating = StructureIslandPolicy.floatsInOpenSky(start.getStructure(), level.registryAccess());
+        StructureIslandPolicy.beginStructurePlacement(start.getBoundingBox(), floating);
+        if (floating) {
+            ChunkOccupancy.noteFloatingStructure(level.getChunk(chunkPos.x, chunkPos.z));
+        }
     }
 
     @Inject(method = "placeInChunk", at = @At("RETURN"))

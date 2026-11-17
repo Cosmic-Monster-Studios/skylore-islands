@@ -35,7 +35,8 @@ import java.util.Optional;
  * Universal Modded Jigsaw Structure Adapter for 1.21.1:
  * 1. Anchors all ground/surface structures directly onto solid island terrain.
  * 2. Elevates underground dungeons into the solid stone core.
- * 3. Rejects ground structures in empty void. Only {@code #skylore_islands:void_craft} may spawn in open air.
+ * 3. Rejects ground structures in empty void. Only {@code #skylore_islands:void_craft} may spawn in open air,
+ *    and only where the sky is clear of islands as far as the structure can reach.
  * 4. Huge footprints only on mega islands.
  */
 @Mixin(JigsawStructure.class)
@@ -74,7 +75,8 @@ public abstract class JigsawStructureMixin extends Structure {
                 (JigsawStructure) (Object) this, context.registryAccess());
         boolean isAdAstraOil = LandSurfacePlacement.isAdAstraOilPool(poolName);
 
-        if (isVoidCraft && CellularIslandDensityFunction.hasIslandColumn(blockX, blockZ)) {
+        if (isVoidCraft && !StructureIslandPolicy.hasOpenSky(blockX, blockZ, this.maxDistanceFromCenter)) {
+            // Checked before any piece is laid out: a floating structure never touches an island.
             cir.setReturnValue(Optional.empty());
             return;
         }
