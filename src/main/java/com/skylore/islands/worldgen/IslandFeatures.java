@@ -144,6 +144,12 @@ public final class IslandFeatures {
     public static final double POND_DAMP_INNER = 1.6;
     public static final double POND_DAMP_OUTER = 2.2;
     private static final int POND_MAX_ROLL = 3;
+    /**
+     * Candidate positions per rolled pond (other features try FEATURE_TRIES). Controller ruling (Task 8): gorges cut
+     * through the middle of large islands and ponds keep their whole reach clear of a gorge's, so ponds get more tries
+     * to find the room that is left.
+     */
+    private static final int POND_TRIES = 10;
     /** How much the warp typically widens a pond's warped cover over its block radius (measured, about 1.6). */
     private static final double POND_TYPICAL_STRETCH = 1.6;
     private static final int POND_NOISE_SEED = 1201;
@@ -332,6 +338,105 @@ public final class IslandFeatures {
     private static final int SINKHOLE_RIM_POINTS = 24;
     private static final int SINKHOLE_NOISE_SEED = 1301;
 
+    // Gorges. Drawn like rivers: the path is drawn in warped space (where normDist is natural) from past the rim on one
+    // side, through normDist GORGE_MID_NORM or less, to past the rim on the other; each vertex is unwarped once, and
+    // every column measures its block distance to the block polyline. The site keeps a warped polyline (dense
+    // forward-warped samples over the stretch the gorge cuts, EXTRA_A) for the shared placer rules, and a block-space
+    // data array (EXTRA_B, GD_* layout). X and Z are the crossing point's warped position (the vertex drawn near the
+    // centre), RADIUS the warped cover of the floor (the channel half-width, as the framework defines path radii),
+    // LEVEL the floor's y there, HEADING the half-width. The walls reach further than RADIUS, so every later feature
+    // keeps its own reach clear of the gorge's in blocks (gorgeTooClose), as ponds keep clear of rivers.
+    //
+    // The floor is one straight line along the path, floorDy(s) = GD_FLOOR + GD_SLOPE * (s - GD_MID_S), anchored at the
+    // crossing point (controller ruling, Task 8). The brief's literal rule, baseTop(entry) - depth at the entry, can't
+    // hold: baseTop and the underside (bottomBase) both go to about dy 0 at the rim, so an entry at the rim would put
+    // the floor under the island's underside (a hole through the bottom), and a line between two rim-level ends would
+    // cut the whole dome height in the middle. Anchored here, it lies
+    // depth under the ground 30 blocks to either side of the crossing point and falls gently toward the end whose
+    // outer slope is lower. Island domes fall toward the rim much faster than the floor does, so the floor meets the
+    // ground (daylights) before the rim on both sides and the gorge opens onto the outer slope: no closed end. Sites
+    // where it doesn't, or where a cut comes within GORGE_UNDERSIDE of the thin rim's underside, are rejected. Walls: top = min(top, floor + TerrainSteps.apply(
+    // (d - half) * 2.5, 4, 0.9)) past the half-width, the floor inside it. The floor and the walls move a little with
+    // the column's own surface noises (already computed for the natural surface), so the gorge isn't a machined trench.
+    // It is dry: no water columns.
+    public static final double GORGE_MIN_HALF = 4.0;
+    public static final double GORGE_MAX_HALF = 7.0;
+    /** Floor depth under the ground 30 blocks to either side of the crossing point. */
+    public static final double GORGE_MIN_DEPTH = 12.0;
+    public static final double GORGE_MAX_DEPTH = 25.0;
+    /** The depth is held this far inside its range at the crossing point, for the floor's noise and interpolation. */
+    static final double GORGE_DEPTH_MARGIN = 2.0;
+    /** Where the depth is measured: this far to either side of the crossing point. */
+    public static final double GORGE_SIDE = 30.0;
+    public static final int GORGE_MIN_POINTS = 3;
+    public static final int GORGE_MAX_POINTS = 5;
+    /** The path passes through normDist this or less (at its crossing point). */
+    public static final double GORGE_MID_NORM = 0.35;
+    /** The crossing point is drawn inside this normDist, leaving room for the unwarp to move it. */
+    private static final double GORGE_MID_DRAW = 0.25;
+    /** Both ends are drawn out to this normDist (past the rim). */
+    private static final double GORGE_END_NORM = 1.05;
+    /** Walls: floor + TerrainSteps.apply((d - half) * GORGE_WALL_SLOPE, GORGE_WALL_STEP, GORGE_WALL_STRENGTH). */
+    public static final double GORGE_WALL_SLOPE = 2.5;
+    public static final double GORGE_WALL_STEP = 4.0;
+    public static final double GORGE_WALL_STRENGTH = 0.9;
+    /**
+     * The walls must meet the ground within this far past the half-width (they stand about 56 blocks over the floor
+     * there). Each site's own reach (GD_REACH) is its widest cut plus slack, usually much less.
+     */
+    public static final double GORGE_WALL_REACH = 22.0;
+    /**
+     * A column's wall distance moves by up to this many blocks with its macro noise (period about 65 blocks): the
+     * gorge narrows and widens along its length. The body's 3D noise roughens the wall face on top of that.
+     */
+    public static final double GORGE_WALL_JITTER = 2.0;
+    /** A column's floor moves by up to this many blocks with its top surface noise (period about 28 blocks): low humps and dips. */
+    public static final double GORGE_FLOOR_JITTER = 1.5;
+    /** The floor falls this much per block along the path toward the lower end. */
+    public static final double GORGE_MIN_GRADE = 0.02;
+    public static final double GORGE_MAX_GRADE = 0.06;
+    /** The floor stays at least this far over the island's underside at every column the gorge cuts. */
+    public static final double GORGE_UNDERSIDE = 15.0;
+    /** Rivers keep at least this far from a gorge (their valley and the gorge's walls never meet in any case). */
+    public static final double GORGE_RIVER_GAP = 20.0;
+    /** At the crossing point the ground is cut at least this deep, so the gorge is not a shallow ditch in a dip. */
+    private static final double GORGE_MIN_CUT = 8.0;
+    /**
+     * 1 in this many eligible islands rolls a gorge (then tries up to FEATURE_TRIES paths). Hanging-shelf islands
+     * (about a fifth) can never take one, since the shelf zone covers normDist under 0.5, nor can through-arch islands
+     * (another fifth, see placeGorges), and on low domes the cut reaches the thin rim and is turned down, so the roll
+     * is raised to land near the spec's 1 in 6.
+     */
+    public static final int GORGE_ODDS = 3;
+    /** An extra vertex sits off the straight line by up to this fraction of its segment's length. */
+    private static final double GORGE_BEND = 0.12;
+    private static final double GORGE_GROUND_STEP = 2.0;
+    private static final double GORGE_LATERAL_STEP = 4.0;
+    private static final double GORGE_ACROSS_STEP = 3.0;
+
+    /** Gorge data layout (block space). Vertices (x, z, arclength) start at GD_HEADER. */
+    public static final int GD_MIN_X = 0;
+    public static final int GD_MIN_Z = 1;
+    public static final int GD_MAX_X = 2;
+    public static final int GD_MAX_Z = 3;
+    public static final int GD_HALF = 4;
+    /** Block distance from the path at which all shaping has ended: the widest cut plus slack (see gorgeCrossSectionsFit). */
+    public static final int GD_REACH = 5;
+    /** The floor line's dy at GD_MID_S, and its slope along the path. */
+    public static final int GD_FLOOR = 6;
+    public static final int GD_SLOPE = 7;
+    /** Arclength of the crossing point, and the side direction (unit) used for the depth there. */
+    public static final int GD_MID_S = 8;
+    public static final int GD_VERTS = 9;
+    public static final int GD_LENGTH = 10;
+    /** Arclength range the gorge cuts in (padded by its reach); outside it the floor stands over the ground. */
+    public static final int GD_ACTIVE_FROM = 11;
+    public static final int GD_ACTIVE_TO = 12;
+    public static final int GD_DEPTH = 13;
+    public static final int GD_MID_NX = 14;
+    public static final int GD_MID_NZ = 15;
+    public static final int GD_HEADER = 16;
+
     /**
      * A column's sinkhole carve, filled by {@link #carve}. {@code carveTopDy} is negative infinity on every other
      * column, so the density sample pays one compare there.
@@ -468,10 +573,11 @@ public final class IslandFeatures {
 
     /**
      * Footprint packing: min x, min z, max x, max z (core bounds grown by the radius), radius, site offset. Warped
-     * coordinates, except for POND, SINKHOLE and RIVER entries, which are in blocks like the features themselves: a
-     * pond's centre column with the outline at its widest plus the bank as radius; a sinkhole's centre column with
-     * its widest wall plus the lip ({@link #sinkholeReach}); a river's block bounds, with the
-     * channel half-width plus the bank as radius (its pool is checked from the river data).
+     * coordinates, except for POND, SINKHOLE, RIVER and GORGE entries, which are in blocks like the features
+     * themselves: a pond's centre column with the outline at its widest plus the bank as radius; a sinkhole's centre
+     * column with its widest wall plus the lip ({@link #sinkholeReach}); a river's block bounds, with the
+     * channel half-width plus the bank as radius (its pool is checked from the river data); a gorge's block bounds
+     * over the stretch it cuts, with its whole reach (floor and walls) as radius.
      */
     static final int FOOTPRINT_STRIDE = 6;
 
@@ -507,6 +613,18 @@ public final class IslandFeatures {
                 out[f + 2] = s[o + HEADING] + r;
                 out[f + 3] = s[o + EXTRA_B] + r;
                 out[f + 4] = r;
+                out[f + 5] = o;
+                f += FOOTPRINT_STRIDE;
+                continue;
+            }
+            if (Type.of(s[o + TYPE]) == Type.GORGE) {
+                // The whole cut in blocks: the bounds of the stretch it cuts, with its reach as radius.
+                double[] d = gorgeData(s, o, paths);
+                out[f] = d[GD_MIN_X];
+                out[f + 1] = d[GD_MIN_Z];
+                out[f + 2] = d[GD_MAX_X];
+                out[f + 3] = d[GD_MAX_Z];
+                out[f + 4] = d[GD_REACH];
                 out[f + 5] = o;
                 f += FOOTPRINT_STRIDE;
                 continue;
@@ -547,8 +665,663 @@ public final class IslandFeatures {
         return out;
     }
 
-    /** Task 8: 1 in 6 of {@code isLargeLand || mega}. */
+    /**
+     * 1 in {@link #GORGE_ODDS} eligible islands ({@code isLargeLand || mega}) rolls a gorge and tries up to
+     * {@link #FEATURE_TRIES} paths for it (see the gorge notes and {@link #tryGorge}).
+     */
     private static void placeGorges(Placer p, SplittableRandom rng) {
+        if (!eligible(Type.GORGE, p.layout) || rng.nextInt(GORGE_ODDS) != 0 || p.arch) {
+            // Through-arch islands are skipped: a cut through the middle, its walls covered in the placer's warped
+            // radius, always meets the arch band's padding (measured with gorges crossing at right angles to the arch:
+            // 1 of 85 arch islands default, 5 of 187 pack, after six full tries each).
+            return;
+        }
+        for (int t = 0; t < FEATURE_TRIES; t++) {
+            if (tryGorge(p, rng)) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * One gorge try. The path is drawn in warped space: a crossing point inside normDist {@link #GORGE_MID_DRAW},
+     * straight out both ways past the rim, with up to two extra vertices nudged off the line. Each vertex is unwarped
+     * once. The floor line is set from the ground {@link #GORGE_SIDE} blocks to either side of the crossing point; the
+     * stretch it cuts must daylight on both sides before the rim, its walls must meet the ground within their reach,
+     * its floor must stay {@link #GORGE_UNDERSIDE} over the underside, and nothing of another island may lie in it.
+     */
+    private static boolean tryGorge(Placer p, SplittableRandom rng) {
+        CellularIslandDensityFunction.IslandLayout l = p.layout;
+        // Every draw up front, so a try always takes the same numbers whatever rejects it.
+        double half = GORGE_MIN_HALF + rng.nextDouble() * (GORGE_MAX_HALF - GORGE_MIN_HALF);
+        double depth = GORGE_MIN_DEPTH + rng.nextDouble() * (GORGE_MAX_DEPTH - GORGE_MIN_DEPTH);
+        int points = GORGE_MIN_POINTS + rng.nextInt(GORGE_MAX_POINTS - GORGE_MIN_POINTS + 1);
+        double heading = rng.nextDouble() * (Math.PI * 2.0);
+        double midAngle = rng.nextDouble() * (Math.PI * 2.0);
+        double midNorm = rng.nextDouble() * GORGE_MID_DRAW;
+        double grade = GORGE_MIN_GRADE + rng.nextDouble() * (GORGE_MAX_GRADE - GORGE_MIN_GRADE);
+        double bendA = rng.nextDouble() * 2.0 - 1.0;
+        double bendB = rng.nextDouble() * 2.0 - 1.0;
+
+        // Path in warped space.
+        double mx = l.centerX + Math.cos(midAngle) * midNorm * p.effectiveRadius(Math.cos(midAngle), Math.sin(midAngle));
+        double mz = l.centerZ + Math.sin(midAngle) * midNorm * p.effectiveRadius(Math.cos(midAngle), Math.sin(midAngle));
+        double hx = Math.cos(heading);
+        double hz = Math.sin(heading);
+        double[] endA = marchToRim(p, mx, mz, -hx, -hz);
+        double[] endB = marchToRim(p, mx, mz, hx, hz);
+        if (endA == null || endB == null) {
+            return false;
+        }
+        double[] warped = new double[points * 2];
+        int k = 0;
+        warped[k++] = endA[0];
+        warped[k++] = endA[1];
+        if (points >= 4) {
+            k = putBent(warped, k, endA[0], endA[1], mx, mz, bendA);
+        }
+        int mid = k / 2;
+        warped[k++] = mx;
+        warped[k++] = mz;
+        if (points == 5) {
+            k = putBent(warped, k, mx, mz, endB[0], endB[1], bendB);
+        }
+        warped[k++] = endB[0];
+        warped[k] = endB[1];
+        // Cheap rules first, before any unwarp.
+        if (p.check(Type.GORGE, mx, mz, half, 0.0, GORGE_MID_NORM, warped) != null) {
+            return false;
+        }
+
+        // Vertices in blocks: each unwarped once.
+        double[] verts = new double[points * 3];
+        double length = 0.0;
+        for (int i = 0; i < points; i++) {
+            long[] c = IslandLayout.unwarp(warped[2 * i], warped[2 * i + 1]);
+            verts[3 * i] = c[0];
+            verts[3 * i + 1] = c[1];
+            if (i > 0) {
+                double seg = Math.hypot(verts[3 * i] - verts[3 * i - 3], verts[3 * i + 1] - verts[3 * i - 2]);
+                if (seg < 8.0) {
+                    return false;
+                }
+                length += seg;
+            }
+            verts[3 * i + 2] = length;
+        }
+        // Both ends past the rim and the crossing point inside GORGE_MID_NORM, on the block path itself.
+        if (warpedNorm(p, verts[0], verts[1]) <= 1.0
+                || warpedNorm(p, verts[3 * points - 3], verts[3 * points - 2]) <= 1.0) {
+            return false;
+        }
+        int bx = (int) verts[3 * mid];
+        int bz = (int) verts[3 * mid + 1];
+        double midS = verts[3 * mid + 2];
+        double midN = warpedNorm(p, bx, bz);
+        if (midN > GORGE_MID_NORM) {
+            return false;
+        }
+
+        // Ground along the centre line.
+        int samples = (int) Math.ceil(length / GORGE_GROUND_STEP) + 1;
+        double[] at = new double[samples];
+        double[] ground = new double[samples];
+        for (int i = 0; i < samples; i++) {
+            at[i] = Math.min(length, i * GORGE_GROUND_STEP);
+            double[] pt = pointAt(verts, at[i]);
+            ground[i] = p.baseTopAt(pt[0], pt[1]);
+        }
+
+        // The floor line: depth under the ground GORGE_SIDE blocks to either side of the crossing point.
+        double[] before = pointAt(verts, Math.max(0.0, midS - 1.0));
+        double[] after = pointAt(verts, Math.min(length, midS + 1.0));
+        double tx = before[2] + after[2];
+        double tz = before[3] + after[3];
+        double tl = Math.hypot(tx, tz);
+        double nx = -tz / tl;
+        double nz = tx / tl;
+        double sideA = p.baseTopAt(bx + nx * GORGE_SIDE, bz + nz * GORGE_SIDE);
+        double sideB = p.baseTopAt(bx - nx * GORGE_SIDE, bz - nz * GORGE_SIDE);
+        if (sideA == Double.NEGATIVE_INFINITY || sideB == Double.NEGATIVE_INFINITY) {
+            return false;
+        }
+        double jitterAtMid = gorgeFloorJitter(IslandSurface.topSurfaceNoise(bx, bz));
+        double lo = Math.max(sideA, sideB) - (GORGE_MAX_DEPTH - GORGE_DEPTH_MARGIN);
+        double hi = Math.min(sideA, sideB) - (GORGE_MIN_DEPTH + GORGE_DEPTH_MARGIN);
+        if (lo > hi) {
+            return false;
+        }
+        // floor + its jitter at the crossing point: the drawn depth under the sides, held in range.
+        double floorAtMid = Math.max(lo, Math.min(hi, (sideA + sideB) * 0.5 - depth)) - jitterAtMid;
+        double groundAtMid = p.baseTopAt(bx, bz);
+        if (groundAtMid - (floorAtMid + jitterAtMid) < GORGE_MIN_CUT) {
+            return false;
+        }
+        // Falling toward the end whose outer slope is lower.
+        double outerA = 0.0;
+        double outerB = 0.0;
+        int countA = 0;
+        int countB = 0;
+        for (int i = 0; i < samples; i++) {
+            if (ground[i] == Double.NEGATIVE_INFINITY) {
+                continue;
+            }
+            double[] pt = pointAt(verts, at[i]);
+            double n = warpedNorm(p, Math.round(pt[0]), Math.round(pt[1]));
+            if (n < 0.55 || n > 0.85) {
+                continue;
+            }
+            if (at[i] < midS) {
+                outerA += ground[i];
+                countA++;
+            } else {
+                outerB += ground[i];
+                countB++;
+            }
+        }
+        if (countA == 0 || countB == 0) {
+            return false;
+        }
+        double slope = outerB / countB < outerA / countA ? -grade : grade;
+
+        // The stretch the floor cuts (centre line over the lowest floor, plus a block), padded by the reach.
+        double maxReach = half + GORGE_WALL_REACH + GORGE_WALL_JITTER;
+        int first = -1;
+        int last = -1;
+        for (int i = 0; i < samples; i++) {
+            double f = floorAtMid + slope * (at[i] - midS);
+            if (ground[i] != Double.NEGATIVE_INFINITY && ground[i] > f - GORGE_FLOOR_JITTER - 1.0) {
+                if (first < 0) {
+                    first = i;
+                }
+                last = i;
+            }
+        }
+        if (first < 0 || at[first] > midS || at[last] < midS) {
+            return false;
+        }
+        // No closed end: on each side the last centre-line sample the floor cuts is followed by one it doesn't, on the island.
+        if (!daylights(ground, at, floorAtMid, slope, midS, true) || !daylights(ground, at, floorAtMid, slope, midS, false)) {
+            return false;
+        }
+        double[] fit = gorgeCrossSectionsFit(p, verts, half, floorAtMid, slope, midS,
+                Math.max(0.0, at[first] - maxReach - 4.0), Math.min(length, at[last] + maxReach + 4.0));
+        if (fit == null) {
+            return false;
+        }
+        double reach = fit[0];
+        double activeFrom = Math.max(0.0, fit[1] - reach);
+        double activeTo = Math.min(length, fit[2] + reach);
+
+        double[] data = new double[GD_HEADER + 3 * points];
+        System.arraycopy(verts, 0, data, GD_HEADER, verts.length);
+        data[GD_HALF] = half;
+        data[GD_REACH] = reach;
+        data[GD_FLOOR] = floorAtMid;
+        data[GD_SLOPE] = slope;
+        data[GD_MID_S] = midS;
+        data[GD_VERTS] = points;
+        data[GD_LENGTH] = length;
+        data[GD_ACTIVE_FROM] = activeFrom;
+        data[GD_ACTIVE_TO] = activeTo;
+        data[GD_DEPTH] = depth;
+        data[GD_MID_NX] = nx;
+        data[GD_MID_NZ] = nz;
+        gorgeBounds(data);
+
+        // The placer's warped view: dense forward-warped samples over the stretch it cuts. The full reach goes through
+        // the shared rules (arch band, shelf, footprint) here; the stored radius is the floor's, as for any path site,
+        // and later features keep clear of the walls in blocks (gorgeTooClose).
+        int coreSamples = Math.max(2, (int) Math.ceil((activeTo - activeFrom) / GORGE_LATERAL_STEP) + 1);
+        double[] core = new double[coreSamples * 2];
+        double coverFull = 0.0;
+        double coverHalf = 0.0;
+        for (int i = 0; i < coreSamples; i++) {
+            double[] pt = pointAt(verts, activeFrom + (activeTo - activeFrom) * i / (coreSamples - 1));
+            int cx = (int) Math.round(pt[0]);
+            int cz = (int) Math.round(pt[1]);
+            double wx = cx + IslandLayout.warpOffsetX(cx, cz);
+            double wz = cz + IslandLayout.warpOffsetZ(cx, cz);
+            core[2 * i] = wx;
+            core[2 * i + 1] = wz;
+            // The warp is smooth over a few blocks (and warpedCover adds 2 blocks of slack): every other sample.
+            if (i % 2 == 0 || i == coreSamples - 1) {
+                coverFull = Math.max(coverFull, warpedCover(cx, cz, wx, wz, reach));
+                coverHalf = Math.max(coverHalf, warpedCover(cx, cz, wx, wz, half));
+            }
+        }
+        double swx = bx + IslandLayout.warpOffsetX(bx, bz);
+        double swz = bz + IslandLayout.warpOffsetZ(bx, bz);
+        if (p.check(Type.GORGE, swx, swz, coverFull, 0.0, GORGE_MID_NORM, core) != null) {
+            return false;
+        }
+        if (gorgeTouchesOtherIsland(l, data, core, coverFull)) {
+            return false;
+        }
+        if (!p.tryPlace(Type.GORGE, swx, swz, coverHalf, 0.0, GORGE_MID_NORM, l.altitude + floorAtMid + jitterAtMid, half,
+                0, 0, core)) {
+            return false;
+        }
+        p.attachData(data);
+        return true;
+    }
+
+    /** From (x, z) along the unit direction until normDist reaches {@link #GORGE_END_NORM}; null if that never happens. */
+    private static double[] marchToRim(Placer p, double x, double z, double dx, double dz) {
+        for (double len = 0.0; len <= 4000.0; len += 1.0) {
+            if (p.normDist(x + dx * len, z + dz * len) >= GORGE_END_NORM) {
+                return new double[] {x + dx * len, z + dz * len};
+            }
+        }
+        return null;
+    }
+
+    /** Puts the midpoint of (ax, az) - (bx, bz), pushed sideways by bend times {@link #GORGE_BEND} of the length, at k. */
+    private static int putBent(double[] out, int k, double ax, double az, double bx, double bz, double bend) {
+        double len = Math.hypot(bx - ax, bz - az);
+        double off = bend * GORGE_BEND * len;
+        out[k] = (ax + bx) * 0.5 - (bz - az) / len * off;
+        out[k + 1] = (az + bz) * 0.5 + (bx - ax) / len * off;
+        return k + 2;
+    }
+
+    /** normDist of the block column nearest (x, z), read at its warped position. */
+    private static double warpedNorm(Placer p, double x, double z) {
+        int bx = (int) Math.floor(x + 0.5);
+        int bz = (int) Math.floor(z + 0.5);
+        return p.normDist(bx + IslandLayout.warpOffsetX(bx, bz), bz + IslandLayout.warpOffsetZ(bx, bz));
+    }
+
+    /**
+     * True when, walking out from the crossing point toward one end, the last centre-line sample the floor cuts is
+     * followed by a sample on the island that it doesn't cut: the floor comes out onto the ground before the rim.
+     */
+    private static boolean daylights(double[] ground, double[] at, double floor, double slope, double midS, boolean towardStart) {
+        int lastCut = -1;
+        int n = at.length;
+        for (int j = 0; j < n; j++) {
+            int i = towardStart ? n - 1 - j : j;
+            if (towardStart ? at[i] > midS : at[i] < midS) {
+                continue;
+            }
+            if (ground[i] != Double.NEGATIVE_INFINITY && ground[i] > floor + slope * (at[i] - midS) - GORGE_FLOOR_JITTER) {
+                lastCut = j;
+            }
+        }
+        if (lastCut < 0) {
+            return true;
+        }
+        for (int j = lastCut + 1; j < n; j++) {
+            int i = towardStart ? n - 1 - j : j;
+            if (ground[i] == Double.NEGATIVE_INFINITY) {
+                return false;
+            }
+            if (ground[i] <= floor + slope * (at[i] - midS) - GORGE_FLOOR_JITTER) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Cross-sections every {@link #GORGE_LATERAL_STEP} blocks over a stretch of the path, sampled every
+     * {@link #GORGE_ACROSS_STEP} blocks across out to the walls' full reach. Null unless the walls meet the ground
+     * within that reach, nothing is cut at the stretch's two ends, and wherever the floor or a wall cuts in, the floor
+     * stays {@link #GORGE_UNDERSIDE} over the underside out to a terrain cell (4 blocks) past the cut, across and along.
+     * Jitter is taken at its worst: the floor lowered and the wall pushed out by their full amplitudes. Otherwise
+     * {reach, arclength of the first cut section, of the last}: the reach is the widest cut plus a sample spacing, the
+     * wall's jitter and a block, so the gorge shapes nothing past it.
+     */
+    private static double[] gorgeCrossSectionsFit(Placer p, double[] verts, double half, double floorAtMid,
+            double slope, double midS, double from, double to) {
+        int n = Math.max(2, (int) Math.ceil((to - from) / GORGE_LATERAL_STEP) + 1);
+        double maxReach = half + GORGE_WALL_REACH;
+        double widest = half;
+        double firstCut = Double.NaN;
+        double lastCut = Double.NaN;
+        // Per cross-section, the offsets across that are cut (NaN when none).
+        double[] cutLo = new double[n];
+        double[] cutHi = new double[n];
+        for (int i = 0; i < n; i++) {
+            double s = from + (to - from) * i / (n - 1);
+            double[] pt = pointAt(verts, s);
+            double floor = floorAtMid + slope * (s - midS) - GORGE_FLOOR_JITTER;
+            boolean end = i == 0 || i == n - 1;
+            cutLo[i] = Double.NaN;
+            cutHi[i] = Double.NaN;
+            // Out from the path on each side, until two samples in a row past the floor are uncut: the wall has met
+            // the ground (it climbs 2.5 per block, faster than island ground does away from the rim).
+            for (int side = -1; side <= 1; side += 2) {
+                int clear = 0;
+                for (double d = side < 0 ? 0.0 : GORGE_ACROSS_STEP; d <= maxReach + 1e-9 && clear < 2; d += GORGE_ACROSS_STEP) {
+                    double o = side * d;
+                    double g = p.baseTopAt(pt[0] - pt[3] * o, pt[1] + pt[2] * o);
+                    if (g == Double.NEGATIVE_INFINITY || g <= floor + gorgeWall(d - GORGE_WALL_JITTER, half)) {
+                        if (d > half) {
+                            clear++;
+                        }
+                        continue;
+                    }
+                    clear = 0;
+                    if (end || d > maxReach - GORGE_ACROSS_STEP) {
+                        return null;
+                    }
+                    cutLo[i] = Double.isNaN(cutLo[i]) ? o : Math.min(cutLo[i], o);
+                    cutHi[i] = Double.isNaN(cutHi[i]) ? o : Math.max(cutHi[i], o);
+                    widest = Math.max(widest, d);
+                    firstCut = Double.isNaN(firstCut) ? s : firstCut;
+                    lastCut = s;
+                }
+            }
+        }
+        if (Double.isNaN(firstCut)) {
+            return null;
+        }
+        for (int i = 0; i < n; i++) {
+            double lo = Double.MAX_VALUE;
+            double hi = -Double.MAX_VALUE;
+            for (int j = Math.max(0, i - 1); j <= Math.min(n - 1, i + 1); j++) {
+                if (!Double.isNaN(cutLo[j])) {
+                    lo = Math.min(lo, cutLo[j]);
+                    hi = Math.max(hi, cutHi[j]);
+                }
+            }
+            if (lo > hi) {
+                continue;
+            }
+            double s = from + (to - from) * i / (n - 1);
+            double[] pt = pointAt(verts, s);
+            double floor = floorAtMid + slope * (s - midS) - GORGE_FLOOR_JITTER;
+            for (double o = lo - 4.0; o <= hi + 4.0 + 1e-9; o += GORGE_ACROSS_STEP) {
+                double under = p.undersideAt(pt[0] - pt[3] * o, pt[1] + pt[2] * o);
+                if (under != Double.NEGATIVE_INFINITY && floor + under < GORGE_UNDERSIDE) {
+                    return null;
+                }
+            }
+        }
+        return new double[] {widest + GORGE_ACROSS_STEP + GORGE_WALL_JITTER + 1.0, firstCut, lastCut};
+    }
+
+    /** Height of a gorge wall over the floor at block distance d from the path (0 on the floor). */
+    static double gorgeWall(double d, double half) {
+        if (d <= half) {
+            return 0.0;
+        }
+        return TerrainSteps.apply((d - half) * GORGE_WALL_SLOPE, GORGE_WALL_STEP, GORGE_WALL_STRENGTH);
+    }
+
+    /** The floor's per-column offset from its line, from the column's top surface noise (amplitude 6.5). */
+    static double gorgeFloorJitter(double topSurfaceNoise) {
+        return GORGE_FLOOR_JITTER * Math.max(-1.0, Math.min(1.0, topSurfaceNoise * (1.0 / 6.5)));
+    }
+
+    /** The wall's per-column offset (blocks added to the distance), from the column's macro noise (amplitude 20). */
+    static double gorgeWallJitter(double macroNoise) {
+        return GORGE_WALL_JITTER * Math.max(-1.0, Math.min(1.0, macroNoise * (1.0 / 20.0)));
+    }
+
+    /** Fills a gorge data array's block bounds: its active stretch grown by the reach. */
+    private static void gorgeBounds(double[] d) {
+        double minX = Double.MAX_VALUE;
+        double minZ = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxZ = -Double.MAX_VALUE;
+        double[] active = gorgeActivePath(d);
+        for (int i = 0; i + 1 < active.length; i += 2) {
+            minX = Math.min(minX, active[i]);
+            maxX = Math.max(maxX, active[i]);
+            minZ = Math.min(minZ, active[i + 1]);
+            maxZ = Math.max(maxZ, active[i + 1]);
+        }
+        double r = d[GD_REACH] + 1.0;
+        d[GD_MIN_X] = Math.floor(minX - r);
+        d[GD_MIN_Z] = Math.floor(minZ - r);
+        d[GD_MAX_X] = Math.ceil(maxX + r);
+        d[GD_MAX_Z] = Math.ceil(maxZ + r);
+    }
+
+    /**
+     * A gorge data array for tests: a block path (flat x, z pairs) with the given half-width and a level floor at
+     * floorDy, cutting along its whole length.
+     */
+    static double[] gorgeDataFor(double[] blockPath, double half, double floorDy) {
+        int n = blockPath.length / 2;
+        double[] d = new double[GD_HEADER + 3 * n];
+        double length = 0.0;
+        for (int i = 0; i < n; i++) {
+            if (i > 0) {
+                length += Math.hypot(blockPath[2 * i] - blockPath[2 * i - 2], blockPath[2 * i + 1] - blockPath[2 * i - 1]);
+            }
+            d[GD_HEADER + 3 * i] = blockPath[2 * i];
+            d[GD_HEADER + 3 * i + 1] = blockPath[2 * i + 1];
+            d[GD_HEADER + 3 * i + 2] = length;
+        }
+        d[GD_HALF] = half;
+        d[GD_REACH] = half + GORGE_WALL_REACH + GORGE_WALL_JITTER;
+        d[GD_FLOOR] = floorDy;
+        d[GD_VERTS] = n;
+        d[GD_LENGTH] = length;
+        d[GD_ACTIVE_TO] = length;
+        d[GD_DEPTH] = GORGE_MIN_DEPTH;
+        d[GD_MID_NX] = 1.0;
+        gorgeBounds(d);
+        return d;
+    }
+
+    /** The gorge data array of the GORGE site at offset o. */
+    static double[] gorgeData(double[] s, int o, double[][] paths) {
+        return paths[(int) s[o + EXTRA_B]];
+    }
+
+    /** The stretch of a gorge's block path it cuts in (GD_ACTIVE_FROM to GD_ACTIVE_TO), as flat x, z pairs. */
+    static double[] gorgeActivePath(double[] d) {
+        int n = (int) d[GD_VERTS];
+        double from = d[GD_ACTIVE_FROM];
+        double to = d[GD_ACTIVE_TO];
+        double[] out = new double[2 * (n + 2)];
+        int k = 0;
+        for (int i = 0; i + 1 < n; i++) {
+            int v = GD_HEADER + 3 * i;
+            double s0 = d[v + 2];
+            double s1 = d[v + 5];
+            if (s1 < from || s0 > to || s1 <= s0) {
+                continue;
+            }
+            double a = Math.max(0.0, (from - s0) / (s1 - s0));
+            double b = Math.min(1.0, (to - s0) / (s1 - s0));
+            if (k == 0) {
+                out[k++] = d[v] + (d[v + 3] - d[v]) * a;
+                out[k++] = d[v + 1] + (d[v + 4] - d[v + 1]) * a;
+            }
+            out[k++] = d[v] + (d[v + 3] - d[v]) * b;
+            out[k++] = d[v + 1] + (d[v + 4] - d[v + 1]) * b;
+        }
+        return Arrays.copyOf(out, k);
+    }
+
+    /** Block distance from column (x, z) to the gorge's whole block path. */
+    private static double gorgeDistance(double[] d, int x, int z) {
+        int n = (int) d[GD_VERTS];
+        double best = Double.MAX_VALUE;
+        for (int i = 0; i + 1 < n; i++) {
+            int v = GD_HEADER + 3 * i;
+            double ax = d[v];
+            double az = d[v + 1];
+            double vx = d[v + 3] - ax;
+            double vz = d[v + 4] - az;
+            double lenSq = vx * vx + vz * vz;
+            double t = lenSq > 0 ? Math.max(0.0, Math.min(1.0, ((x - ax) * vx + (z - az) * vz) / lenSq)) : 0.0;
+            double ex = x - (ax + vx * t);
+            double ez = z - (az + vz * t);
+            best = Math.min(best, ex * ex + ez * ez);
+        }
+        return Math.sqrt(best);
+    }
+
+    /** Block distance from column (x, z) to the stretch of the gorge's path it cuts in. */
+    static double gorgeActiveDistance(double[] d, double x, double z) {
+        int n = (int) d[GD_VERTS];
+        double from = d[GD_ACTIVE_FROM];
+        double to = d[GD_ACTIVE_TO];
+        double best = Double.MAX_VALUE;
+        for (int i = 0; i + 1 < n; i++) {
+            int v = GD_HEADER + 3 * i;
+            double s0 = d[v + 2];
+            double s1 = d[v + 5];
+            if (s1 < from || s0 > to || s1 <= s0) {
+                continue;
+            }
+            double a = Math.max(0.0, (from - s0) / (s1 - s0));
+            double b = Math.min(1.0, (to - s0) / (s1 - s0));
+            double vx = d[v + 3] - d[v];
+            double vz = d[v + 4] - d[v + 1];
+            best = Math.min(best, IslandLayout.distanceToSegment(x, z, d[v] + vx * a, d[v + 1] + vz * a, d[v] + vx * b, d[v + 1] + vz * b));
+        }
+        return best;
+    }
+
+    private static boolean inGorgeBounds(double[] d, int x, int z) {
+        return x >= d[GD_MIN_X] && x <= d[GD_MAX_X] && z >= d[GD_MIN_Z] && z <= d[GD_MAX_Z];
+    }
+
+    /**
+     * The gorge's surface at column (x, z), or NaN past its reach or off the stretch it cuts (whose bounds, footprint
+     * and keep-clear distances all measure the same stretch). Nearest point on the block path without
+     * allocating: the floor line at its arclength plus the floor's jitter, and past the half-width the stepped wall at
+     * the jittered distance. Never above the natural top.
+     */
+    private static double gorgeTop(double[] d, int x, int z, double top, double macroNoise, double topNoise) {
+        int n = (int) d[GD_VERTS];
+        double best = Double.MAX_VALUE;
+        double bestS = 0.0;
+        for (int i = 0; i + 1 < n; i++) {
+            int v = GD_HEADER + 3 * i;
+            double ax = d[v];
+            double az = d[v + 1];
+            double vx = d[v + 3] - ax;
+            double vz = d[v + 4] - az;
+            double lenSq = vx * vx + vz * vz;
+            double t = lenSq > 0 ? ((x - ax) * vx + (z - az) * vz) / lenSq : 0.0;
+            t = Math.max(0.0, Math.min(1.0, t));
+            double ex = x - (ax + vx * t);
+            double ez = z - (az + vz * t);
+            double dSq = ex * ex + ez * ez;
+            if (dSq < best) {
+                best = dSq;
+                bestS = d[v + 2] + t * (d[v + 5] - d[v + 2]);
+            }
+        }
+        double reach = d[GD_REACH];
+        // Only the stretch it cuts: past it the floor stands over the ground, and other features may sit there.
+        if (best >= reach * reach || bestS < d[GD_ACTIVE_FROM] || bestS > d[GD_ACTIVE_TO]) {
+            return Double.NaN;
+        }
+        if (Double.isNaN(macroNoise)) {
+            macroNoise = IslandVolume.surfaceNoise2D(x, z);
+            topNoise = IslandSurface.topSurfaceNoise(x, z);
+        }
+        double floor = d[GD_FLOOR] + d[GD_SLOPE] * (bestS - d[GD_MID_S]) + gorgeFloorJitter(topNoise);
+        double dist = Math.sqrt(best) + gorgeWallJitter(macroNoise);
+        return Math.min(top, floor + gorgeWall(dist, d[GD_HALF]));
+    }
+
+    /** {@link #deepRamp} for one gorge: 1 out to its reach plus the corners, easing off past them. */
+    private static double gorgeDeepRamp(double[] d, int x, int z) {
+        double margin = POND_RAMP_CORNERS + POND_RAMP_FALLOFF;
+        if (x < d[GD_MIN_X] - margin || x > d[GD_MAX_X] + margin || z < d[GD_MIN_Z] - margin || z > d[GD_MAX_Z] + margin) {
+            return 0.0;
+        }
+        // The whole path: past the stretch it cuts the floor stands over the ground, and a full ramp deep under it changes nothing.
+        double over = gorgeDistance(d, x, z) - d[GD_REACH] - POND_RAMP_CORNERS;
+        if (over <= 0.0) {
+            return 1.0;
+        }
+        if (over >= POND_RAMP_FALLOFF) {
+            return 0.0;
+        }
+        double t = (POND_RAMP_FALLOFF - over) / POND_RAMP_FALLOFF;
+        return t * t * (3.0 - 2.0 * t);
+    }
+
+    /** True when a feature of the given reach at block column (bx, bz) would meet an earlier gorge's reach. */
+    private static boolean gorgeTooClose(Placer p, int bx, int bz, double reach) {
+        double[] s = p.sites;
+        for (int o = 0; o < p.count * STRIDE; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.GORGE.ordinal()) {
+                continue;
+            }
+            double[] d = p.paths.get((int) s[o + EXTRA_B]);
+            if (gorgeActiveDistance(d, bx, bz) < reach + d[GD_REACH]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when a river (block vertices as x, z, arclength triples, and its pool) would come near an earlier gorge:
+     * within {@link #GORGE_RIVER_GAP}, or close enough that its valley or pool would meet the gorge's walls.
+     */
+    private static boolean riverMeetsGorge(Placer p, double[] verts, double valley, int poolX, int poolZ, double poolReach) {
+        double[] s = p.sites;
+        double[] riverPath = null;
+        for (int o = 0; o < p.count * STRIDE; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.GORGE.ordinal()) {
+                continue;
+            }
+            double[] d = p.paths.get((int) s[o + EXTRA_B]);
+            if (riverPath == null) {
+                riverPath = new double[verts.length / 3 * 2];
+                for (int i = 0; i < verts.length / 3; i++) {
+                    riverPath[2 * i] = verts[3 * i];
+                    riverPath[2 * i + 1] = verts[3 * i + 1];
+                }
+            }
+            double need = Math.max(GORGE_RIVER_GAP, valley + d[GD_REACH]);
+            if (polylineGap(riverPath, gorgeActivePath(d)) < need
+                    || gorgeActiveDistance(d, poolX, poolZ) < Math.max(GORGE_RIVER_GAP, poolReach + d[GD_REACH])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when any sampled column of the gorge's cut (its active stretch out to the reach plus two blocks) lies on
+     * another island's body, satellites or islets, on this island's own satellites or islets, or on a land bridge:
+     * there the density merge would put another contribution's ground in the cut. Cell lookups only, safe in a build.
+     */
+    private static boolean gorgeTouchesOtherIsland(CellularIslandDensityFunction.IslandLayout l, double[] d,
+            double[] core, double cover) {
+        double grow = cover + 4.0;
+        double minX = Double.MAX_VALUE;
+        double minZ = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxZ = -Double.MAX_VALUE;
+        for (int i = 0; i + 1 < core.length; i += 2) {
+            minX = Math.min(minX, core[i]);
+            maxX = Math.max(maxX, core[i]);
+            minZ = Math.min(minZ, core[i + 1]);
+            maxZ = Math.max(maxZ, core[i + 1]);
+        }
+        ArrayList<CellularIslandDensityFunction.IslandLayout> others = new ArrayList<>();
+        ArrayList<CellularIslandDensityFunction.IslandLayout[]> bridges = new ArrayList<>();
+        neighbours(l, minX - grow, minZ - grow, maxX + grow, maxZ + grow, others, bridges);
+        if (others.isEmpty() && bridges.isEmpty() && l.islets.length == 0 && !IslandLayout.hasSatellites(l)) {
+            return false;
+        }
+        double reach = d[GD_REACH] + 2.0;
+        int n = (int) d[GD_VERTS];
+        double[] verts = Arrays.copyOfRange(d, GD_HEADER, GD_HEADER + 3 * n);
+        for (double s = d[GD_ACTIVE_FROM]; s <= d[GD_ACTIVE_TO] + 1e-9; s += GORGE_ACROSS_STEP) {
+            double[] pt = pointAt(verts, s);
+            for (double off = -reach; off <= reach + 1e-9; off += GORGE_ACROSS_STEP) {
+                if (blocked(l, others, bridges, pt[0] - pt[3] * off, pt[1] + pt[2] * off)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -604,7 +1377,8 @@ public final class IslandFeatures {
         if (p.check(Type.SINKHOLE, wx, wz, radius, WATER_MIN_NORM, WATER_MAX_NORM, null) != null) {
             return false;
         }
-        if (riverTooClose(p, bx, bz, reach) || sinkholeTouchesOtherIsland(l, bx, bz, wx, wz, radius, reach)) {
+        if (gorgeTooClose(p, bx, bz, reach) || riverTooClose(p, bx, bz, reach)
+                || sinkholeTouchesOtherIsland(l, bx, bz, wx, wz, radius, reach)) {
             return false;
         }
         double floorDy = sinkholeFloor(p, bx, bz, r, depth);
@@ -819,7 +1593,7 @@ public final class IslandFeatures {
     }
 
     /**
-     * 0 to 3 ponds per land island, each roll trying up to {@link #FEATURE_TRIES} positions. A candidate is drawn
+     * 0 to 3 ponds per land island, each roll trying up to {@link #POND_TRIES} positions. A candidate is drawn
      * in warped space, moved onto its nearest column, and must then pass the shared rules with a radius covering
      * its whole shaping, and the terrain check in {@link #pondLevel}, which sets its water level.
      */
@@ -827,7 +1601,7 @@ public final class IslandFeatures {
         CellularIslandDensityFunction.IslandLayout l = p.layout;
         int rolls = rng.nextInt(POND_MAX_ROLL + 1);
         for (int i = 0; i < rolls; i++) {
-            for (int t = 0; t < FEATURE_TRIES; t++) {
+            for (int t = 0; t < POND_TRIES; t++) {
                 double r = POND_MIN_RADIUS + rng.nextDouble() * (POND_MAX_RADIUS - POND_MIN_RADIUS);
                 double reach = pondReach(r);
                 double a = rng.nextDouble() * (Math.PI * 2.0);
@@ -860,7 +1634,8 @@ public final class IslandFeatures {
                 if (p.check(Type.POND, wx, wz, radius, WATER_MIN_NORM, WATER_MAX_NORM, null) != null) {
                     continue;
                 }
-                if (pondTooClose(p, bx, bz, reach) || riverTooClose(p, bx, bz, reach) || sinkholeTooClose(p, bx, bz, reach)
+                if (pondTooClose(p, bx, bz, reach) || gorgeTooClose(p, bx, bz, reach) || riverTooClose(p, bx, bz, reach)
+                        || sinkholeTooClose(p, bx, bz, reach)
                         || touchesOtherIsland(l, bx, bz, wx, wz, warpedCover(bx, bz, wx, wz, reach), reach)) {
                     continue;
                 }
@@ -1128,12 +1903,32 @@ public final class IslandFeatures {
      */
     public static double surfaceAdjust(CellularIslandDensityFunction.IslandLayout l, int x, int z, double wx, double wz,
             double top) {
+        return surfaceAdjust(l, x, z, wx, wz, top, Double.NaN, Double.NaN);
+    }
+
+    /**
+     * {@link #surfaceAdjust} with the column's macro and top surface noises, which {@link IslandSurface#top} has
+     * already computed for the natural surface (a gorge's floor and walls move with them). NaN: computed if needed.
+     */
+    static double surfaceAdjust(CellularIslandDensityFunction.IslandLayout l, int x, int z, double wx, double wz,
+            double top, double macroNoise, double topNoise) {
         double[] s = sites(l);
         if (s.length == 0) {
             return top;
         }
         for (int o = 0; o < s.length; o += STRIDE) {
             int type = (int) s[o + TYPE];
+            if (type == Type.GORGE.ordinal()) {
+                // Every later feature keeps its reach clear of the gorge's (gorgeTooClose), so one feature shapes a column.
+                double[] d = gorgeData(s, o, l.featurePaths);
+                if (inGorgeBounds(d, x, z)) {
+                    double shaped = gorgeTop(d, x, z, top, macroNoise, topNoise);
+                    if (!Double.isNaN(shaped)) {
+                        return shaped;
+                    }
+                }
+                continue;
+            }
             if (type == Type.RIVER.ordinal()) {
                 double[] d = riverData(s, o, l.featurePaths);
                 if (inRiverBounds(d, x, z)) {
@@ -1331,8 +2126,9 @@ public final class IslandFeatures {
         double ramp = 0.0;
         for (int o = 0; o < s.length; o += STRIDE) {
             int type = (int) s[o + TYPE];
-            if (type == Type.RIVER.ordinal()) {
-                ramp = Math.max(ramp, riverDeepRamp(riverData(s, o, l.featurePaths), x, z));
+            if (type == Type.RIVER.ordinal() || type == Type.GORGE.ordinal()) {
+                ramp = Math.max(ramp, type == Type.RIVER.ordinal() ? riverDeepRamp(riverData(s, o, l.featurePaths), x, z)
+                        : gorgeDeepRamp(gorgeData(s, o, l.featurePaths), x, z));
                 if (ramp >= 1.0) {
                     return 1.0;
                 }
@@ -1512,6 +2308,9 @@ public final class IslandFeatures {
             verts[3 * n - 2] = poolZ;
             verts[3 * n - 1] = verts[3 * n - 4] + seg;
             length = verts[3 * n - 1];
+        }
+        if (riverMeetsGorge(p, verts, half + RIVER_VALLEY, poolX, poolZ, riverPoolReach(poolR))) {
+            return false;
         }
         double poolPhase = pondPhase(poolX, poolZ);
         double poolDepth = RIVER_MIN_DEPTH + columnHash(poolX, poolZ, 0x165667B19E3779F9L) * (RIVER_MAX_DEPTH - RIVER_MIN_DEPTH);
@@ -2383,7 +3182,8 @@ public final class IslandFeatures {
     /**
      * True when a SINKHOLE, GORGE, SPRING, POND or RIVER footprint comes within reach blocks of the column: for a
      * thing of radius R centred here, pass R plus any margin. Bounding boxes reject far sites before any path math.
-     * Ponds, sinkholes and rivers are measured in blocks, out to their banks (a river's pool too) or lip.
+     * Ponds, sinkholes, rivers and gorges are measured in blocks, out to their banks (a river's pool too), lip, or a
+     * gorge's whole reach along the stretch it cuts.
      */
     public static boolean featureNear(int x, int z, double reach) {
         CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutContaining(x, z);
@@ -2415,6 +3215,13 @@ public final class IslandFeatures {
             if (Type.of(s[o + TYPE]) == Type.RIVER) {
                 if (x > fp[f] - reach && z > fp[f + 1] - reach && x < fp[f + 2] + reach && z < fp[f + 3] + reach
                         && riverBankNear(riverData(s, o, paths), x, z, reach)) {
+                    return true;
+                }
+                continue;
+            }
+            if (Type.of(s[o + TYPE]) == Type.GORGE) {
+                if (x > fp[f] - reach && z > fp[f + 1] - reach && x < fp[f + 2] + reach && z < fp[f + 3] + reach
+                        && gorgeActiveDistance(gorgeData(s, o, paths), x, z) < fp[f + 4] + reach) {
                     return true;
                 }
                 continue;

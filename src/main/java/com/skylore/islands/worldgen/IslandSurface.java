@@ -113,7 +113,8 @@ public final class IslandSurface {
     static double top(CellularIslandDensityFunction.IslandLayout layout, double wx, double wz, double normDist,
             double angle, double smoothHoriz, double macroNoise, double topSurfaceNoise, int x, int z) {
         double baseTop = baseTop(layout, normDist, angle, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
-        return IslandFeatures.surfaceAdjust(layout, x, z, wx, wz, carved(layout, wx, wz, normDist, baseTop));
+        return IslandFeatures.surfaceAdjust(layout, x, z, wx, wz, carved(layout, wx, wz, normDist, baseTop),
+                macroNoise, topSurfaceNoise);
     }
 
     private static double carved(CellularIslandDensityFunction.IslandLayout layout, double wx, double wz, double normDist,
