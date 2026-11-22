@@ -13,8 +13,9 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Pond and river water lies open to the sky: wherever noise fill puts fluid at a feature's level, no stone sits in
- * the 6 blocks above it. Run under the default config and the pack's (cell 512, altitude 60-260, radius 65-230).
+ * Pond and river water lies open to the sky: no stone sits in the 6 blocks over the level of any pond column that
+ * holds water, or of any river column where noise fill really places fluid at the level. Run under the default
+ * config and the pack's (cell 512, altitude 60-260, radius 65-230).
  *
  * <p>The in-game roofed pond at -1295,2293 (pack config) was not a density fault: the probe there is open. Its lid
  * came from the beardifier, at junctions of trial chambers that had been sunk 71 blocks without them (see
@@ -109,11 +110,14 @@ class OpenWaterTest {
                         continue;
                     }
                     int level = w.waterLevel;
-                    // Only where noise fill really places fluid at the level; bank stone that holds a shore column is 5b-2's.
-                    if (TerrainProbe.solid(x, level, z) || fill(x, level, z) != ChunkGenColumnCache.FILL_FLUID) {
+                    boolean fluid = !TerrainProbe.solid(x, level, z) && fill(x, level, z) == ChunkGenColumnCache.FILL_FLUID;
+                    if (fluid) {
+                        open++;
+                    } else if (site.type == Type.RIVER) {
+                        // River banks can still lift stone over a channel-edge column at the level (the symptom 5b-2
+                        // fixed for ponds); rivers are held only where fluid is really placed.
                         continue;
                     }
-                    open++;
                     for (int y = level + 1; y <= level + HEADROOM; y++) {
                         assertFalse(TerrainProbe.solid(x, y, z), "ground at y " + y + " over water at level " + level
                                 + " at " + x + "," + z + ", " + site.where());

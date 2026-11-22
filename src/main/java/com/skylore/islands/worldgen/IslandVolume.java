@@ -119,7 +119,7 @@ public final class IslandVolume {
                 contrib.smoothHoriz = Math.cos(normDist * (Math.PI / 2.0));
                 fillBodyThickness(contrib, layout, wx, wz, x, z, angle, phase1, normDist);
                 contrib.setNoiseScale(IslandFeatures.noiseDamping(layout, x, z, wx, wz));
-                contrib.deepRamp = rimDeepRamp(normDist);
+                contrib.deepRamp = Math.max(rimDeepRamp(normDist), IslandFeatures.deepRamp(layout, x, z));
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
                 contrib.bowlRim4 = layout.archetype == 4 && normDist >= 0.68 && normDist <= 0.90;
                 contrib.bowlDeep4 = layout.archetype == 4 && normDist < 0.72;

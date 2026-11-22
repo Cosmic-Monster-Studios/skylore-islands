@@ -383,7 +383,22 @@ class IslandFeaturesTest {
     @Test
     void pondRatesMatch() {
         // Controller ruling (Task 5): the spec only says "0-3 per island"; the old 1.5 mean was a guess, and
-        // containment and natural-looking terrain outrank count. On default config the mean must lie in [0.45, 2.1].
+        // containment and natural-looking terrain outrank count. Controller ruling (Task 5b-2): banks within 2 blocks
+        // per block ("doesn't look odd" outranks pond count), so the default-config floor drops from 0.45 to 0.35.
+        double mean = pondMean("default");
+        assertTrue(mean >= 0.35 && mean <= 2.1, "POND mean on default config " + mean);
+    }
+
+    @Test
+    void pondRatesMatchOnPackConfig() {
+        // Controller ruling (Task 5b-2): under the pack's config (cell 512, altitude 60-260, radius 65-230) the mean
+        // must lie in [0.35, 2.1] ponds per eligible island.
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        double mean = pondMean("pack");
+        assertTrue(mean >= 0.35 && mean <= 2.1, "POND mean on pack config " + mean);
+    }
+
+    private static double pondMean(String config) {
         int eligible = 0;
         int total = 0;
         for (IslandLayout l : layouts(RATE_LAYOUTS)) {
@@ -394,8 +409,8 @@ class IslandFeaturesTest {
         }
         assertTrue(eligible > 30, "too few eligible islands: " + eligible);
         double mean = total / (double) eligible;
-        System.out.println("POND mean on default config: " + total + "/" + eligible + " = " + mean);
-        assertTrue(mean >= 0.45 && mean <= 2.1, "POND mean " + total + "/" + eligible + " = " + mean);
+        System.out.println("POND mean on " + config + " config: " + total + "/" + eligible + " = " + mean);
+        return mean;
     }
 
     @Test
@@ -723,7 +738,8 @@ class IslandFeaturesTest {
 
     private static IslandLayout plainLayout() {
         IslandLayout l = TerrainProbe.findLayout(x -> isLand(x) && !x.mega && x.baseRadius >= 70
-                && !IslandVolume.hasThroughArch(x) && !IslandVolume.hasHangingShelf(x) && !IslandVolume.islandHasRiver(x), 40);
+                && !IslandVolume.hasThroughArch(x) && !IslandVolume.hasHangingShelf(x) && !IslandVolume.islandHasRiver(x)
+                && !IslandFeatures.hasSite(x, Type.POND), 40);
         assertNotNull(l, "no plain land island");
         return l;
     }

@@ -156,9 +156,13 @@ class RiverTest {
                 for (int o : ponds) {
                     int bx = (int) s[o + IslandFeatures.HEADING];
                     int bz = (int) s[o + IslandFeatures.EXTRA_B];
-                    int reach = (int) Math.ceil(IslandFeatures.pondReach(s[o + IslandFeatures.EXTRA_A]));
+                    double pondReach = IslandFeatures.pondReach(s[o + IslandFeatures.EXTRA_A]);
+                    int reach = (int) Math.ceil(pondReach);
                     for (int x = bx - reach; x <= bx + reach; x += 2) {
                         for (int z = bz - reach; z <= bz + reach; z += 2) {
+                            if (Math.hypot(x - bx, z - bz) >= pondReach) {
+                                continue; // the box corners lie past the pond's shaping, where only the river shapes
+                            }
                             cols.add(new int[] {x, z});
                             var w = warp(x, z);
                             actual.add(IslandFeatures.surfaceAdjust(l, x, z, w.wx, w.wz, 20.0));

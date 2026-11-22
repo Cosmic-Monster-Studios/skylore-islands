@@ -87,10 +87,19 @@ public final class IslandFeatures {
     // Ponds. The island warp stretches distances by 0.3x to 2x over a pond's width, so a pond is drawn in block
     // space around its centre column: HEADING and EXTRA_B hold that column's x and z, EXTRA_A the base radius.
     // X and Z are the column's warped position. RADIUS is the warped distance covering the pond out to the end
-    // of its bank floor (r * 1.2 + POND_BANK in blocks): everything containment relies on, so the placer's rules
-    // keep other sites off it. The fade beyond the bank (out to POND_REACH) is not covered; pondTooClose keeps
-    // ponds' whole reaches apart. Depth and outline phase are hashed from the column.
-    public static final double POND_MIN_RADIUS = 6.0;
+    // of its bank floor (r * 1.2 + POND_SHORE_RING + POND_BANK in blocks, see pondBankRadius): everything
+    // containment relies on, so the placer's rules keep other sites off it. The fan beyond the bank (out to
+    // POND_REACH) is not covered; pondTooClose keeps ponds' whole reaches apart. Depth and outline phase are hashed
+    // from the column.
+    //
+    // Terrain is interpolated from corners 4 blocks apart, so the bed is carved under the level out to the end of the
+    // shore ring and the ring's floor patch builds the bank column by column: the water's edge follows the outline,
+    // not the corners. Bank distances (POND_BANK, POND_REACH, the cut) count from the ring's outer edge.
+    /**
+     * Smallest base radius. The narrowest lobe (r * 0.8 = 6.4) still spans more than three 4-block terrain cells
+     * across, and with the ring the carve reaches a full cell past the water, so no outline is a corner-made box.
+     */
+    public static final double POND_MIN_RADIUS = 8.0;
     public static final double POND_MAX_RADIUS = 14.0;
     /** The outline swings this fraction either side of the base radius. */
     public static final double POND_WOBBLE = 0.2;
@@ -99,17 +108,35 @@ public final class IslandFeatures {
     /** Rim points, at this multiple of the outline, set the level one block under the lowest. */
     public static final double POND_RIM = 1.15;
     public static final int POND_RIM_POINTS = 24;
+    /** Least depth of the carve under the level anywhere inside the outline, easing to 0 across the shore ring. */
+    static final double POND_EDGE_DEPTH = 1.5;
     /** Dry columns this far past the shore still get a water column, for its floor patch. */
     public static final double POND_SHORE_RING = 2.0;
-    /** Past the shore the ground stays at least a block over the level for this far, then falls away. */
+    /** Past the carve the ground stays at least a block over the level for this far, then falls away. */
     public static final double POND_BANK = 4.0;
+    /** How fast a river pool's bank floor falls away (ponds fall at POND_MAX_BANK_STEP, see shapePondFan). */
     public static final double POND_BANK_FALL = 1.0;
-    /** Ground higher than the bank is cut back to this slope (blocks up per block out). */
-    public static final double POND_CUT_SLOPE = 2.0;
-    /** All shaping ends this far past the shore, fading back to natural ground over the last POND_FADE blocks. */
-    public static final double POND_REACH = 8.0;
-    public static final double POND_FADE = 3.0;
-    /** Where the fade starts, natural ground may sit this far under the bank floor or over the cut. */
+    /** Ground higher than the bank is cut back to this slope (blocks up per block out) for POND_GENTLE_CUT blocks. */
+    public static final double POND_CUT_SLOPE = 1.0;
+    public static final double POND_GENTLE_CUT = 2.0;
+    /** A river's terminal pool keeps the steeper cut it was tuned with (Task 6). */
+    static final double RIVER_POOL_CUT_SLOPE = 2.0;
+    /**
+     * Steepest step allowed along a bank ray, from the shore ring out through the fan to natural ground. Sites
+     * that would need more (a wall where the slope is cut, or a drop past the bank floor) are rejected.
+     */
+    static final double POND_MAX_BANK_STEP = 1.5;
+    /** The deep ramp covers a pond's reach plus one terrain cell of corners, then eases off over this many blocks. */
+    private static final double POND_RAMP_CORNERS = 4.0;
+    private static final double POND_RAMP_FALLOFF = 4.0;
+    /** Bank rays tested per site; samples along each are a block apart. */
+    private static final int POND_BANK_RAYS = 24;
+    /** All pond shaping ends this far past the carve: room for the cut and the floor to fan out to natural ground. */
+    public static final double POND_REACH = 14.0;
+    /** A river's terminal pool: shaping ends this far past its carve, fading back over the last RIVER_POOL_FADE. */
+    static final double RIVER_POOL_REACH = 8.0;
+    static final double RIVER_POOL_FADE = 3.0;
+    /** River pools: where the fade starts, natural ground may sit this far under the bank floor or over the cut. */
     private static final double POND_DAM_SLACK = 2.5;
     private static final double POND_CUT_SLACK = 3.5;
     /** 3D noise scale near a pond: POND_DAMP inside POND_DAMP_INNER radii, back to 1 at POND_DAMP_OUTER radii. */
@@ -421,7 +448,7 @@ public final class IslandFeatures {
                 double eff = p.effectiveRadius(Math.cos(a), Math.sin(a));
                 // Draw only where the footprint can fit; the placer still checks it exactly.
                 // The disc's far side meets the island edge where the outline is narrowest nearby, not at this angle.
-                double cover = POND_TYPICAL_STRETCH * (r * (1.0 + POND_WOBBLE) + POND_BANK) + 2.0;
+                double cover = POND_TYPICAL_STRETCH * pondBankRadius(r) + 2.0;
                 double nearMin = eff;
                 for (int k = -4; k <= 4; k++) {
                     double b = a + k * 0.15;
@@ -538,12 +565,12 @@ public final class IslandFeatures {
 
     /** Block distance from a pond's centre to the end of its bank floor, whatever the outline does. */
     static double pondBankRadius(double r) {
-        return r * (1.0 + POND_WOBBLE) + POND_BANK;
+        return r * (1.0 + POND_WOBBLE) + POND_SHORE_RING + POND_BANK;
     }
 
     /** Block distance from a pond's centre at which all its shaping has ended, whatever the outline does. */
     static double pondReach(double r) {
-        return r * (1.0 + POND_WOBBLE) + POND_REACH;
+        return r * (1.0 + POND_WOBBLE) + POND_SHORE_RING + POND_REACH;
     }
 
     /** The largest warped distance from (wx, wz) to the block circle of radius reach around (bx, bz), plus slack. */
@@ -567,10 +594,45 @@ public final class IslandFeatures {
     private static double pondLevel(Placer p, int bx, int bz, double r) {
         double phase = pondPhase(bx, bz);
         double level = rimLevel(p, bx, bz, r, phase);
-        if (Double.isNaN(level) || !basinFits(p, bx, bz, r, phase, pondDepth(bx, bz), level)) {
+        if (Double.isNaN(level) || !pondBankFits(p, bx, bz, r, phase, level)
+                || !bedFits(p, bx, bz, r, phase, pondDepth(bx, bz), level)) {
             return Double.NaN;
         }
         return level;
+    }
+
+    /**
+     * True when the pond's banks stay gentle: along {@link #POND_BANK_RAYS} rays from the shore ring out to the end
+     * of the shaping, the shaped ground ({@link #shapePondFan}) never steps more than {@link #POND_MAX_BANK_STEP}
+     * between samples a block apart, except where both samples are natural ground the fan left alone. Natural
+     * ground still outside the fan at {@link #POND_REACH} shows up as a step at the last sample.
+     */
+    private static boolean pondBankFits(Placer p, int bx, int bz, double r, double phase, double level) {
+        double ld = level - p.layout.altitude;
+        for (int i = 0; i < POND_BANK_RAYS; i++) {
+            double a = i * (Math.PI * 2.0 / POND_BANK_RAYS);
+            double cos = Math.cos(a);
+            double sin = Math.sin(a);
+            double from = pondOutline(r, phase, cos, sin) + POND_SHORE_RING;
+            double prev = ld + 1.0;
+            double prevNatural = ld + 1.0;
+            for (int out = 0; out <= (int) POND_REACH; out++) {
+                double d = from + out;
+                double t = p.baseTopAt(bx + cos * d, bz + sin * d);
+                if (t == Double.NEGATIVE_INFINITY) {
+                    return false;
+                }
+                double shaped = shapePondFan(ld, out, t);
+                double step = Math.abs(shaped - prev);
+                // Natural ground left alone on both sides (a TerrainSteps ledge) is not ours to judge.
+                if (step > POND_MAX_BANK_STEP + 1e-9 && !(shaped == t && prev == prevNatural)) {
+                    return false;
+                }
+                prev = shaped;
+                prevNatural = t;
+            }
+        }
+        return true;
     }
 
     /** One block under the lowest of {@link #POND_RIM_POINTS} rim points at {@link #POND_RIM} times the outline, or NaN off the island. */
@@ -598,9 +660,9 @@ public final class IslandFeatures {
         double ld = level - p.layout.altitude;
         // Where the fade starts, natural ground must sit near the bank limits, so the fade back to it stays gentle
         // and the bank, not the fade, decides the shape.
-        double fadeFrom = POND_REACH - POND_FADE;
+        double fadeFrom = RIVER_POOL_REACH - RIVER_POOL_FADE;
         double lo = ld + 1.0 - POND_BANK_FALL * (fadeFrom - POND_BANK);
-        double hi = ld + 1.0 + POND_CUT_SLOPE * fadeFrom;
+        double hi = ld + 1.0 + RIVER_POOL_CUT_SLOPE * fadeFrom;
         for (int i = 0; i < 32; i++) {
             double a = i * (Math.PI * 2.0 / 32);
             double cos = Math.cos(a);
@@ -611,7 +673,12 @@ public final class IslandFeatures {
                 return false;
             }
         }
-        // Inside, natural ground may dip a little under the bed but no further: deep holes would undercut the bank.
+        return bedFits(p, bx, bz, r, phase, depth, level);
+    }
+
+    /** Inside, natural ground may dip a little under the bed but no further: deep holes would undercut the bank. */
+    private static boolean bedFits(Placer p, int bx, int bz, double r, double phase, double depth, double level) {
+        double ld = level - p.layout.altitude;
         for (int i = 0; i <= 12; i++) {
             double a = i * (Math.PI * 2.0 / 12);
             double f = i == 12 ? 0.0 : 0.5;
@@ -664,12 +731,11 @@ public final class IslandFeatures {
     }
 
     /**
-     * The surface thickness at column (x, z) with ponds cut in, for {@link IslandSurface#top}. Inside the outline
-     * the bed sits below the water level by depth * (1 - (d/r)^2), never above the natural ground. Past the shore
-     * the ground is held between a floor one block over the level (falling away after {@link #POND_BANK}) and a
-     * bank that climbs {@link #POND_CUT_SLOPE} blocks per block, then fades back to natural ground by
-     * {@link #POND_REACH}. Ponds work in block space (see the pond constants) and read x and z; the warped point
-     * is there for features that live in warped space.
+     * The surface thickness at column (x, z) with ponds and rivers cut in, for {@link IslandSurface#top}. Out to
+     * the end of a pond's shore ring the bed sits under the level by depth * (1 - (d/carve)^2), and at least
+     * {@link #POND_EDGE_DEPTH} inside the outline, never above the natural ground. Past the carve the ground is
+     * held in the fan of {@link #shapePondFan} out to {@link #POND_REACH}. Ponds work in block space (see the pond
+     * constants) and read x and z; the warped point is there for features that live in warped space.
      */
     public static double surfaceAdjust(CellularIslandDensityFunction.IslandLayout l, int x, int z, double wx, double wz,
             double top) {
@@ -708,39 +774,63 @@ public final class IslandFeatures {
     private static double shapePond(double[] s, int o, int altitude, double dx, double dz, double d, double top) {
         double cos = d > 1e-9 ? dx / d : 1.0;
         double sin = d > 1e-9 ? dz / d : 0.0;
+        // The bed runs under the level to the ring's outer edge; the ring's floor patch makes the bank there. Water
+        // keeps POND_EDGE_DEPTH right up to the outline, so interpolation toward the bank cannot lift the bed through it.
         double rw = pondOutline(s, o, cos, sin);
+        double carve = rw + POND_SHORE_RING;
         double ld = s[o + LEVEL] - altitude;
-        double out = d - rw;
+        double out = d - carve;
         if (out < 0.0) {
-            double f = d / rw;
-            return Math.min(top, ld - pondDepth(s, o) * (1.0 - f * f));
+            double f = d / carve;
+            double edge = d < rw ? POND_EDGE_DEPTH : POND_EDGE_DEPTH * (carve - d) / POND_SHORE_RING;
+            return Math.min(top, ld - Math.max(pondDepth(s, o) * (1.0 - f * f), edge));
         }
-        return shapePondBank(ld, out, top);
+        return shapePondFan(ld, out, top);
     }
 
-    /** Ground out blocks past a basin's shore: between the bank floor and the cut, fading back to natural ground. */
-    private static double shapePondBank(double ld, double out, double top) {
+    /**
+     * Pond ground out blocks past the carve: natural ground held between a floor and a cut that fan out from a
+     * block over the level until they meet it. The floor stays put for {@link #POND_BANK}, then falls
+     * {@link #POND_MAX_BANK_STEP} per block; the cut climbs {@link #POND_CUT_SLOPE} per block for
+     * {@link #POND_GENTLE_CUT} blocks, then {@link #POND_MAX_BANK_STEP}. There is no fade: {@link #pondBankFits}
+     * rejects a site whose natural ground at {@link #POND_REACH} still lies outside the fan.
+     */
+    static double shapePondFan(double ld, double out, double top) {
         if (out >= POND_REACH) {
             return top;
         }
+        double lo = ld + 1.0 - POND_MAX_BANK_STEP * Math.max(0.0, out - POND_BANK);
+        double hi = ld + 1.0 + POND_CUT_SLOPE * Math.min(out, POND_GENTLE_CUT)
+                + POND_MAX_BANK_STEP * Math.max(0.0, out - POND_GENTLE_CUT);
+        return Math.max(lo, Math.min(hi, top));
+    }
+
+    /**
+     * Ground out blocks past a basin's carve: between the bank floor and the cut (cutSlope blocks up per block),
+     * fading back to natural ground.
+     */
+    private static double shapePondBank(double ld, double out, double top, double cutSlope) {
+        if (out >= RIVER_POOL_REACH) {
+            return top;
+        }
         double lo = ld + 1.0 - POND_BANK_FALL * Math.max(0.0, out - POND_BANK);
-        double hi = ld + 1.0 + POND_CUT_SLOPE * out;
+        double hi = ld + 1.0 + cutSlope * out;
         double shaped = Math.max(lo, Math.min(hi, top));
-        double fadeFrom = POND_REACH - POND_FADE;
+        double fadeFrom = RIVER_POOL_REACH - RIVER_POOL_FADE;
         if (out <= fadeFrom) {
             return shaped;
         }
-        double t = (out - fadeFrom) / POND_FADE;
+        double t = (out - fadeFrom) / RIVER_POOL_FADE;
         t = t * t * (3.0 - 2.0 * t);
         return shaped + (top - shaped) * t;
     }
 
     /**
      * The pond or river water column here, or null. Columns inside a pond's outline (or a river's channel or pool)
-     * hold water from their bed up to the level. Dry columns up to {@link #POND_SHORE_RING} past the shore also
-     * get a column, with the bed at most one block over the level: noise fill lays its floor patch under every
-     * water column, which seals the shore wherever interpolation would leave the bank a block short. River sills
-     * get a dry column whose bed is the upper level. Consulted before bowl and swamp water.
+     * hold water from their bed up to the level. Dry columns up to {@link #POND_SHORE_RING} past the shore get a
+     * column whose bed is one block over the level: the carve lies under the level there, and noise fill lays its
+     * floor patch under every water column, so the patch builds the bank column by column. River sills get a dry
+     * column whose bed is the upper level. Consulted before bowl and swamp water.
      */
     public static CellularIslandDensityFunction.WaterColumn waterColumn(CellularIslandDensityFunction.IslandLayout l,
             int x, int z, double wx, double wz) {
@@ -775,13 +865,16 @@ public final class IslandFeatures {
             if (d - rw >= POND_SHORE_RING) {
                 continue;
             }
+            int level = (int) s[o + LEVEL];
+            if (d >= rw) {
+                // Shore ring: the carve lies under the level here, and the floor patch builds the bank at level + 1.
+                return new CellularIslandDensityFunction.WaterColumn(level + 1, level, false);
+            }
             double top = shapedTop(l, x, z, wx, wz);
             if (Double.isNaN(top)) {
                 return null;
             }
-            int level = (int) s[o + LEVEL];
-            int bed = Math.min((int) Math.floor(l.altitude + top), level + 1);
-            return new CellularIslandDensityFunction.WaterColumn(bed, level, false);
+            return new CellularIslandDensityFunction.WaterColumn(Math.min((int) Math.floor(l.altitude + top), level), level, false);
         }
         return null;
     }
@@ -828,6 +921,41 @@ public final class IslandFeatures {
             scale = Math.min(scale, basinDamping(s[o + EXTRA_A], x - s[o + HEADING], z - s[o + EXTRA_B]));
         }
         return scale;
+    }
+
+    /**
+     * {@link IslandVolume}'s deep ramp at column (x, z): 1 over a pond's whole shaping and the corner columns around
+     * it, easing to 0 over {@link #POND_RAMP_FALLOFF} more blocks. A pond's banks climb up to
+     * {@link #POND_MAX_BANK_STEP} per block, so corner columns 4 apart differ by 6; without the ramp through the
+     * middle of the column, density more than 8 blocks under the surface is not a distance, and interpolation turns
+     * those slopes into 3- and 4-block steps.
+     */
+    public static double deepRamp(CellularIslandDensityFunction.IslandLayout l, int x, int z) {
+        double[] s = sites(l);
+        if (s.length == 0) {
+            return 0.0;
+        }
+        double ramp = 0.0;
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.POND.ordinal()) {
+                continue;
+            }
+            double full = pondReach(s[o + EXTRA_A]) + POND_RAMP_CORNERS;
+            double outer = full + POND_RAMP_FALLOFF;
+            double dx = x - s[o + HEADING];
+            double dz = z - s[o + EXTRA_B];
+            double dSq = dx * dx + dz * dz;
+            if (dSq >= outer * outer) {
+                continue;
+            }
+            double d = Math.sqrt(dSq);
+            if (d <= full) {
+                return 1.0;
+            }
+            double t = (outer - d) / POND_RAMP_FALLOFF;
+            ramp = Math.max(ramp, t * t * (3.0 - 2.0 * t));
+        }
+        return ramp;
     }
 
     private static double basinDamping(double r, double dx, double dz) {
@@ -1309,14 +1437,16 @@ public final class IslandFeatures {
     /**
      * Block distances from a river's pool centre, whatever the outline does: to the end of its bank floor, and to
      * where all its shaping has ended. The pool's carve runs {@link #RIVER_SHORE_RING} past its outline and its bank
-     * starts there, so both sit that much further out than a pond's.
+     * starts there, as a pond's does; its shaping ends {@link #RIVER_POOL_REACH} past the carve.
      */
     static double riverPoolBank(double poolR) {
-        return pondBankRadius(poolR) + RIVER_SHORE_RING;
+        // The pool is carved to its outline plus the ring like a pond, so it shares the pond's bank radius.
+        return pondBankRadius(poolR);
     }
 
+    /** Block distance from a pool's centre at which its shaping has ended (the pond rule with the pool's reach). */
     static double riverPoolReach(double poolR) {
-        return pondReach(poolR) + RIVER_SHORE_RING;
+        return poolR * (1.0 + POND_WOBBLE) + RIVER_SHORE_RING + RIVER_POOL_REACH;
     }
 
     static double riverPoolReach(double[] d) {
@@ -1470,7 +1600,7 @@ public final class IslandFeatures {
             return Math.min(top, bed);
         }
         // Pool bank first, so the channel's bank floor (never under the pool's) has the last word beside the channel.
-        double t = shapePondBank(ldPool, dp - poolCarve, top);
+        double t = shapePondBank(ldPool, dp - poolCarve, top, RIVER_POOL_CUT_SLOPE);
         double out = dist - carve;
         double valley = RIVER_VALLEY - RIVER_SHORE_RING;
         if (out < valley) {
@@ -1589,7 +1719,7 @@ public final class IslandFeatures {
         int minRad = SkyloreConfig.minIslandRadius();
         int maxRad = SkyloreConfig.maxIslandRadius();
         // Warped box of the whole reach: the core grown by the radius and the valley at double stretch.
-        double grow = radius + 2.0 * (RIVER_VALLEY + POND_REACH);
+        double grow = radius + 2.0 * (RIVER_VALLEY + RIVER_POOL_REACH);
         double minX = Double.MAX_VALUE;
         double minZ = Double.MAX_VALUE;
         double maxX = -Double.MAX_VALUE;
