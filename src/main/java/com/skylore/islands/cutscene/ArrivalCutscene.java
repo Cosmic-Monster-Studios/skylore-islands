@@ -163,6 +163,11 @@ public final class ArrivalCutscene {
                 player.getYRot(), 0.0F);
     }
 
+    /** Whether the arrival cutscene is queued, playing or still has to land this player. */
+    public static boolean busy(ServerPlayer player) {
+        return SESSIONS.containsKey(player.getUUID()) || player.getPersistentData().getBoolean(ARRIVING_TAG);
+    }
+
     /** Whether a cutscene is playing that still waits for its crash site. */
     public static boolean awaitingSite(ServerPlayer player) {
         Session session = SESSIONS.get(player.getUUID());

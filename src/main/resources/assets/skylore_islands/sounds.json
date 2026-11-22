@@ -223,5 +223,14 @@
         "preload": true
       }
     ]
+  },
+  "music.title": {
+    "sounds": [
+      {
+        "name": "skylore_islands:music/title",
+        "stream": false,
+        "preload": true
+      }
+    ]
   }
 }

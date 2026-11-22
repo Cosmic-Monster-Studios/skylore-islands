@@ -15,6 +15,8 @@ public class SkyloreConfig {
         public final ModConfigSpec.BooleanValue crashIslandsEnabled;
         public final ModConfigSpec.BooleanValue arrivalCutscene;
         public final ModConfigSpec.BooleanValue arrivalCutsceneSkippable;
+        public final ModConfigSpec.BooleanValue titleCutscene;
+        public final ModConfigSpec.BooleanValue titleCutsceneSkippable;
         public final ModConfigSpec.BooleanValue crashIslandSkipOriginCell;
         public final ModConfigSpec.IntValue crashCraterRadius;
         public final ModConfigSpec.IntValue crashMinTreeLogs;
@@ -88,6 +90,12 @@ public class SkyloreConfig {
             arrivalCutsceneSkippable = builder
                     .comment("Let players hold Space to skip the arrival cutscene.")
                     .define("arrivalCutsceneSkippable", true);
+            titleCutscene = builder
+                    .comment("Allow the title cutscene (/skylore_islands title <player>): a pull back from the player with the title card. Off by default; packs turn it on.")
+                    .define("titleCutscene", false);
+            titleCutsceneSkippable = builder
+                    .comment("Let players hold Space to skip the title cutscene.")
+                    .define("titleCutsceneSkippable", true);
             builder.pop();
 
             builder.push("treasure");
@@ -200,6 +208,14 @@ public class SkyloreConfig {
 
     public static boolean arrivalCutsceneSkippable() {
         return !loaded() || SERVER.arrivalCutsceneSkippable.get();
+    }
+
+    public static boolean titleCutscene() {
+        return loaded() && SERVER.titleCutscene.get();
+    }
+
+    public static boolean titleCutsceneSkippable() {
+        return !loaded() || SERVER.titleCutsceneSkippable.get();
     }
 
     public static boolean crashIslandSkipOriginCell() {

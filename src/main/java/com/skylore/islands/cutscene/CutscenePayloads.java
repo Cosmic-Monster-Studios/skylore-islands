@@ -11,7 +11,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
-/** The two messages the arrival cutscene needs: server tells the client what to play, the client says where it is. */
+/** The two messages the cutscenes need: server tells the client what to play, the client says where it is. */
 public final class CutscenePayloads {
     /**
      * OFFER: wait until no screen is open, then answer READY. BEGIN: play it for this species. SITE: the crash site
@@ -21,12 +21,23 @@ public final class CutscenePayloads {
     public static final int BEGIN = 1;
     public static final int SITE = 2;
     public static final int STOP = 3;
+    /** Title cutscene: TITLE_OFFER plays it once no screen is open; TITLE_STOP drops it. */
+    public static final int TITLE_OFFER = 4;
+    public static final int TITLE_STOP = 5;
 
     /** READY: origin picked, start. SNAP: the sky change. IMPACT: the ship hits. END: done or skipped. */
     public static final int READY = 0;
     public static final int SNAP = 1;
     public static final int END = 2;
     public static final int IMPACT = 3;
+    /** Title cutscene: TITLE_READY it started playing; TITLE_END it reached the cut or was skipped. */
+    public static final int TITLE_READY = 4;
+    public static final int TITLE_END = 5;
+
+    /** Whether a message belongs to the title cutscene rather than the arrival one. */
+    public static boolean isTitle(int kind) {
+        return kind >= TITLE_OFFER;
+    }
 
     /**
      * What the client does with a message. The client-side mod class sets it; common code naming the client's
@@ -71,7 +82,11 @@ public final class CutscenePayloads {
         registrar.playToServer(ToServer.TYPE, ToServer.CODEC,
                 (payload, context) -> context.enqueueWork(() -> {
                     if (context.player() instanceof ServerPlayer player) {
-                        ArrivalCutscene.receive(player, payload.kind());
+                        if (isTitle(payload.kind())) {
+                            TitleCutscene.receive(player, payload.kind());
+                        } else {
+                            ArrivalCutscene.receive(player, payload.kind());
+                        }
                     }
                 }));
     }

@@ -27,6 +27,8 @@ public class CrashIslandSavedData extends SavedData {
     private final Set<Long> builtCells = new HashSet<>();
     private final Map<Long, BlockPos> sites = new HashMap<>();
     private final Set<UUID> sawCutscene = new HashSet<>();
+    /** Players owed the title cutscene: kept until they have seen it through, so offline players get it at login. */
+    private final Set<UUID> pendingTitle = new HashSet<>();
     /** Sites chosen for a crash that hasn't happened yet: the arrival cutscene blasts the crater on impact. */
     private final Set<Long> unbuilt = new HashSet<>();
 
@@ -69,6 +71,9 @@ public class CrashIslandSavedData extends SavedData {
         for (Tag uuid : saw) {
             data.sawCutscene.add(NbtUtils.loadUUID(uuid));
         }
+        for (Tag uuid : tag.getList("pendingTitle", Tag.TAG_INT_ARRAY)) {
+            data.pendingTitle.add(NbtUtils.loadUUID(uuid));
+        }
         return data;
     }
 
@@ -108,6 +113,11 @@ public class CrashIslandSavedData extends SavedData {
             saw.add(NbtUtils.createUUID(uuid));
         }
         tag.put("sawCutscene", saw);
+        ListTag titles = new ListTag();
+        for (UUID uuid : pendingTitle) {
+            titles.add(NbtUtils.createUUID(uuid));
+        }
+        tag.put("pendingTitle", titles);
         tag.putLongArray("unbuilt", unbuilt.stream().mapToLong(Long::longValue).toArray());
         return tag;
     }
@@ -185,6 +195,25 @@ public class CrashIslandSavedData extends SavedData {
 
     public void markSawCutscene(UUID uuid) {
         if (sawCutscene.add(uuid)) {
+            setDirty();
+        }
+    }
+
+    /** Queues the title cutscene for a player; false if it was already queued. */
+    public boolean queueTitle(UUID uuid) {
+        boolean added = pendingTitle.add(uuid);
+        if (added) {
+            setDirty();
+        }
+        return added;
+    }
+
+    public boolean titlePending(UUID uuid) {
+        return pendingTitle.contains(uuid);
+    }
+
+    public void clearTitle(UUID uuid) {
+        if (pendingTitle.remove(uuid)) {
             setDirty();
         }
     }

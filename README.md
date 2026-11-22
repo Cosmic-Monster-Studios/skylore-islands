@@ -24,6 +24,7 @@ Needs a **new world**. Existing terrain wont regenerate.
 - Water stays in bowls / lakes / rivers. It shouldnt sheet off the rim into the sky.
 - Each player crash lands on there own forested island on first join: a scorched impact crater, a wrecked ship and a Black Box with a bare starter kit (loot table `skylore_islands:chests/black_box`). The island is picked at random, 3000 to 10000 blocks from the world spawn point, and everyone on the server is told when someone comes down (not where). With the arrival cutscene on, each player watches their own ship go down first, on servers too.
 - Falling into the void gets you an updraft back toward land (slow falling).
+- A title cutscene packs can fire with `/skylore_islands title <player-or-uuid>`: the camera pulls back from the player, the title card comes up and it snaps back on the music's last hit. Offline players get it at their next login. Off by default, see [docs/title-cutscene.md](docs/title-cutscene.md).
 
 ---
 
@@ -48,6 +49,8 @@ Server config is `config/skylore_islands-server.toml` (world `serverconfig` afte
     minIslandRadius = 40
     minDistance = 3000
     maxDistance = 10000
+    titleCutscene = false
+    titleCutsceneSkippable = true
 
 [treasure]
     skyCacheChance = 40

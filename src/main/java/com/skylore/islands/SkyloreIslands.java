@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.cutscene.ArrivalCutscene;
 import com.skylore.islands.cutscene.CutscenePayloads;
+import com.skylore.islands.cutscene.TitleCutscene;
 import com.skylore.islands.event.ChunkOccupancyHandler;
 import com.skylore.islands.event.CrashIslandHandler;
 import com.skylore.islands.event.IslandSpawnHandler;
@@ -42,6 +43,7 @@ public class SkyloreIslands {
         NeoForge.EVENT_BUS.register(VoidFallProtectionHandler.class);
         NeoForge.EVENT_BUS.register(PlayerTasks.class);
         NeoForge.EVENT_BUS.register(ArrivalCutscene.class);
+        NeoForge.EVENT_BUS.register(TitleCutscene.class);
 
         LOGGER.info("Skylore Islands 1.21.1 initialized — expansive 3D cellular sky islands active.");
     }
