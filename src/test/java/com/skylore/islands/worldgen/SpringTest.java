@@ -5,6 +5,7 @@ import com.skylore.islands.worldgen.IslandFeatures.Type;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.WaterColumn;
+import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -152,10 +153,13 @@ class SpringTest {
     }
 
     static List<Spring> springsNearOrigin(int wanted) {
+        // useSeed binds the overworld salt: keep the caller's, so holdsInTheNether searches the Nether layout.
+        long salt = CellularIslandDensityFunction.layoutSalt();
         TerrainProbe.useSeed(TerrainProbe.SEED + 1);
         TerrainProbe.layoutOfCell(0, 0);
         com.skylore.islands.worldgen.IslandLayout.layoutContaining(0, 0);
         TerrainProbe.useSeed(TerrainProbe.SEED);
+        CellularIslandDensityFunction.setLayoutSalt(salt);
         List<Spring> out = new ArrayList<>();
         for (int r = 0; r <= 60 && out.size() < wanted; r++) {
             for (int cx = -r; cx <= r && out.size() < wanted; cx++) {
@@ -309,6 +313,16 @@ class SpringTest {
         try {
             List<Spring> nether = springsNearOrigin(8);
             assertEquals(8, nether.size(), "not enough Nether springs near the origin");
+            assertTrue(CellularIslandDensityFunction.usingNetherLayout(), "the search must keep the Nether layout");
+            assertEquals(Blocks.LAVA.defaultBlockState(), CellularIslandDensityFunction.basinFluid(), "Nether springs hold lava");
+            List<Spring> overworld;
+            CellularIslandDensityFunction.setLayoutSalt(CellularIslandDensityFunction.OVERWORLD_SALT);
+            try {
+                overworld = springsNearOrigin(8);
+            } finally {
+                CellularIslandDensityFunction.setLayoutSalt(CellularIslandDensityFunction.NETHER_SALT);
+            }
+            assertNotEquals(overworld.get(0).where(), nether.get(0).where(), "the Nether springs are not the overworld's");
             checkContainment(nether);
             checkTicks(nether);
             checkOutline(nether);
@@ -316,6 +330,29 @@ class SpringTest {
             CellularIslandDensityFunction.setLayoutSalt(CellularIslandDensityFunction.OVERWORLD_SALT);
             springsNearOrigin(0);
         }
+    }
+
+    /**
+     * Hot springs don't freeze (Task 11b): springPoolAt holds on exactly the pool columns, which the generation-time
+     * freeze (SnowAndFreezeFeatureMixin) skips, and the mixin applies to the feature class.
+     */
+    @Test
+    void springPoolsDontFreeze() {
+        int wet = 0;
+        for (Spring s : springs) {
+            int[] b = s.box();
+            for (int x = b[0]; x <= b[2]; x++) {
+                for (int z = b[1]; z <= b[3]; z++) {
+                    boolean pool = s.poolOf(x, z) >= 0;
+                    assertEquals(pool, IslandFeatures.springPoolAt(x, z), "springPoolAt at " + x + "," + z + ", " + s.where());
+                    wet += pool ? 1 : 0;
+                }
+            }
+        }
+        assertTrue(wet > SPRINGS * 50, "too few pool columns: " + wet);
+        // Loading the feature class applies the mixin (a missing target fails here, injectors require 1).
+        assertNotNull(new net.minecraft.world.level.levelgen.feature.SnowAndFreezeFeature(
+                net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration.CODEC));
     }
 
     /**
@@ -695,6 +732,38 @@ class SpringTest {
         }
         // Some directions run into the next pool's rims and bank patches (all water columns) and find no dry column.
         assertTrue(checked > SPRINGS * 3 * 4, "too few rim columns checked: " + checked);
+        // Every rim column, saddles between pools included, lies inside the footprint (Task 11b: the saddle lens).
+        int rims = 0;
+        for (Spring s : springs) {
+            int[] b = s.box();
+            for (int x = b[0]; x <= b[2]; x++) {
+                for (int z = b[1]; z <= b[3]; z++) {
+                    if (s.rim(x, z)) {
+                        assertTrue(IslandFeatures.springFootprintDistance(s.data(), x, z) < 0.0, "rim outside the footprint at " + x + "," + z
+                                + ", " + s.where());
+                        assertTrue(IslandFeatures.featureNear(x, z, 0.0), "rim not a feature column at " + x + "," + z + ", " + s.where());
+                        rims++;
+                    }
+                }
+            }
+        }
+        assertTrue(rims > SPRINGS * 20, "too few rim columns: " + rims);
+        // The worst case: two of the largest pools as far apart as the generator allows, the widest gap between their
+        // outlines. Every rim column of the saddle between them is still inside the footprint.
+        double r = IslandFeatures.SPRING_MAX_RADIUS;
+        double gap = IslandFeatures.springWidestGap();
+        double apart = 2.0 * r * (1.0 + IslandFeatures.SPRING_WOBBLE) + IslandFeatures.SPRING_GAP + 0.75 + Math.sqrt(0.5);
+        double[] d = IslandFeatures.springDataFor(new double[] {1000, 2000, r, 100, gap, 1000 + apart, 2000, r, 99, gap});
+        int saddle = 0;
+        for (int x = 990; x <= 1000 + (int) apart + 10; x++) {
+            for (int z = 1985; z <= 2015; z++) {
+                if (IslandFeatures.springColumnKindAt(d, x, z) == IslandFeatures.SPRING_COL_RIM) {
+                    assertTrue(IslandFeatures.springFootprintDistance(d, x, z) < 0.0, "saddle rim outside the footprint at " + x + "," + z);
+                    saddle++;
+                }
+            }
+        }
+        assertTrue(saddle > 20, "too few saddle rim columns: " + saddle);
     }
 
     /** True when a footprint other than the spring's own comes within reach of the column. */

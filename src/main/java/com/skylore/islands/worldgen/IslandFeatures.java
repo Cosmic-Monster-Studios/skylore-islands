@@ -1024,7 +1024,7 @@ public final class IslandFeatures {
             if (Type.of(s[o + TYPE]) == Type.SPRING) {
                 // The whole chain in blocks: each pool out to the end of its bank (springFootprintDistance).
                 double[] d = springData(s, o, paths);
-                double grow = springBankRadius(SPRING_MAX_RADIUS);
+                double grow = springBankRadius(SPRING_MAX_RADIUS) + SPRING_SADDLE_PAD;
                 out[f] = Double.MAX_VALUE;
                 out[f + 1] = Double.MAX_VALUE;
                 out[f + 2] = -Double.MAX_VALUE;
@@ -2636,6 +2636,16 @@ public final class IslandFeatures {
         return d;
     }
 
+    /** {@link #springColumnKind} of column (x, z) for a data array: SPRING_COL_NONE, _WET or _RIM (tests). */
+    static int springColumnKindAt(double[] d, int x, int z) {
+        return springColumnKind(d, SD_HEADER, (int) d[SD_POOLS], x, z, new int[2]);
+    }
+
+    /** The widest centre-line gap between two consecutive pool outlines (tests). */
+    static double springWidestGap() {
+        return springMaxGap();
+    }
+
     static double[] springData(double[] s, int o, double[][] paths) {
         return paths[(int) s[o + EXTRA_B]];
     }
@@ -2677,12 +2687,22 @@ public final class IslandFeatures {
         return springOutline(d[o + SP_R], springPhase((int) d[o + SP_X], (int) d[o + SP_Z]), cos, sin);
     }
 
-    /** Block distance from column (x, z) to the nearest pool's bank edge ({@link #springBankRadius}); negative inside one. */
+    /**
+     * Grows each pool's footprint so it covers the saddle between consecutive pools (Task 10 minor): a saddle column
+     * lies within gap + SPRING_RIM of the two outlines together, so within half that of the nearer one, which is at
+     * most this much past its bank's radius.
+     */
+    static final double SPRING_SADDLE_PAD = Math.max(0.0, (springMaxGap() + SPRING_RIM) * 0.5 - SPRING_RIM - SPRING_BANK);
+
+    /**
+     * Block distance from column (x, z) to the nearest pool's footprint edge ({@link #springBankRadius} plus
+     * {@link #SPRING_SADDLE_PAD}, so saddles between pools are inside); negative inside one.
+     */
     static double springFootprintDistance(double[] d, int x, int z) {
         double best = Double.MAX_VALUE;
         for (int i = 0; i < (int) d[SD_POOLS]; i++) {
             int o = SD_HEADER + i * SD_STRIDE;
-            best = Math.min(best, Math.hypot(x - d[o + SP_X], z - d[o + SP_Z]) - springBankRadius(d[o + SP_R]));
+            best = Math.min(best, Math.hypot(x - d[o + SP_X], z - d[o + SP_Z]) - springBankRadius(d[o + SP_R]) - SPRING_SADDLE_PAD);
         }
         return best;
     }
@@ -5158,6 +5178,29 @@ public final class IslandFeatures {
             }
             double[] d = springData(s, o, l.featurePaths);
             if (inSpringBounds(d, x, z, 0.0) && springColumnKind(d, SD_HEADER, (int) d[SD_POOLS], x, z, out) == SPRING_COL_RIM) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when (x, z) holds a spring pool's water (inside a pool's outline): a hot spring, which must not freeze. A
+     * column lookup like {@link #springRimAt}; the layout salt must be bound.
+     */
+    public static boolean springPoolAt(int x, int z) {
+        CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutContaining(x, z);
+        if (l == null) {
+            return false;
+        }
+        double[] s = sites(l);
+        int[] out = SPRING_SCRATCH.get();
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.SPRING.ordinal()) {
+                continue;
+            }
+            double[] d = springData(s, o, l.featurePaths);
+            if (inSpringBounds(d, x, z, 0.0) && springColumnKind(d, SD_HEADER, (int) d[SD_POOLS], x, z, out) == SPRING_COL_WET) {
                 return true;
             }
         }
