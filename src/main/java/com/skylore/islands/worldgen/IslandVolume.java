@@ -119,6 +119,7 @@ public final class IslandVolume {
                 contrib.smoothHoriz = Math.cos(normDist * (Math.PI / 2.0));
                 fillBodyThickness(contrib, layout, wx, wz, x, z, angle, phase1, normDist);
                 contrib.setNoiseScale(IslandFeatures.noiseDamping(layout, x, z, wx, wz));
+                contrib.deepRamp = rimDeepRamp(normDist);
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
                 contrib.bowlRim4 = layout.archetype == 4 && normDist >= 0.68 && normDist <= 0.90;
                 contrib.bowlDeep4 = layout.archetype == 4 && normDist < 0.72;
@@ -147,6 +148,19 @@ public final class IslandVolume {
         column.minY = minY;
         column.maxY = maxY;
         return column;
+    }
+
+    /** Rim columns carry the edge ramp through their middle: none inside RIM_RAMP_FROM, all of it from RIM_RAMP_TO. */
+    static final double RIM_RAMP_FROM = 0.75;
+    static final double RIM_RAMP_TO = 0.9;
+
+    /** {@link ColumnContrib#deepRamp} for a body column at this normDist, eased in with a smoothstep. */
+    static double rimDeepRamp(double normDist) {
+        if (normDist <= RIM_RAMP_FROM) {
+            return 0.0;
+        }
+        double t = Math.min(1.0, (normDist - RIM_RAMP_FROM) / (RIM_RAMP_TO - RIM_RAMP_FROM));
+        return t * t * (3.0 - 2.0 * t);
     }
 
     public static void fillBodyThickness(ColumnContrib contrib, CellularIslandDensityFunction.IslandLayout layout, double wx, double wz,
@@ -270,6 +284,17 @@ public final class IslandVolume {
     }
 
     /**
+     * {@link #edgeRamp} for the island body, with the ramp's top value carried on through the middle of the column
+     * by deepRamp (0 to 1, per column). In thin rim columns smoothHoriz is small, so without it the middle sits
+     * barely over zero while the ramp lifts the top and bottom; interpolated against the -1 corners just outside
+     * the shape, the wall pinches in at the middle and leaves overhanging lips and floating chips.
+     */
+    private static double bodyRamp(double inner, double noise, double distTop, double distBottom, double deepRamp) {
+        double edge = Math.min(distTop, distBottom);
+        return Math.max(inner, noise + (edge < FADE_BLOCKS ? edge * (1.0 / FADE_BLOCKS) : deepRamp));
+    }
+
+    /**
      * Highest Y where this column's density can be positive, or Integer.MIN_VALUE if nowhere.
      * Mirrors the upper gates in {@link #evaluateColumnDensity}; above it every sample is -1.
      */
@@ -358,8 +383,8 @@ public final class IslandVolume {
                             double vertFactor = dy > 0.0
                                     ? 1.0 - (dy / Math.max(1.0, c.topThickness))
                                     : 1.0 - (-dy / Math.max(1.0, bottomThickness));
-                            bestDensity = Math.max(bestDensity, edgeRamp(c.smoothHoriz * vertFactor + bodyNoise, bodyNoise,
-                                    c.topThickness - dy, dy + bottomThickness));
+                            bestDensity = Math.max(bestDensity, bodyRamp(c.smoothHoriz * vertFactor + bodyNoise, bodyNoise,
+                                    c.topThickness - dy, dy + bottomThickness, c.deepRamp));
                         } else {
                             bestDensity = Math.max(bestDensity, bodyNoise - (-dy - bottomThickness) * (1.0 / FADE_BLOCKS));
                         }
@@ -526,6 +551,8 @@ public final class IslandVolume {
         /** 0.14 and 5.5 times noiseScale, kept ready so a sample pays no extra multiply. */
         double bodyNoiseAmp = BODY_NOISE;
         double detailNoiseAmp = DETAIL_NOISE;
+        /** Density floor over noise in the middle of the column, past the edge ramp: 0 inland, 1 at the rim. */
+        double deepRamp;
         int satCount;
         /** Up to 3 satellites first, then islets fill the remaining slots. */
         final ColumnSat[] sats = new ColumnSat[6];

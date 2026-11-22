@@ -4,6 +4,9 @@ import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class SurfaceFadeTest {
@@ -53,7 +56,7 @@ class SurfaceFadeTest {
         int chips = 0;
         for (int x = l.centerX; x < l.centerX + 64; x++) {
             for (int z = l.centerZ; z < l.centerZ + 64; z++) {
-                // Rim chips (normDist 0.9 and over) are known and left to a later polish task.
+                // The rim (normDist 0.9 and over) is thin enough for this window to reach the underside; noRimChips covers it.
                 IslandVolume.ColumnContrib c = ownContrib(l, x, z);
                 if (c == null || !c.onBody || c.normDist >= 0.9) {
                     continue;
@@ -70,6 +73,90 @@ class SurfaceFadeTest {
             }
         }
         assertEquals(0, chips, "floating chips near surface");
+    }
+
+    /**
+     * No floating chips on steep rim walls: over 16 plain land islands, blocks with air under them and 2 under and
+     * ground within 6 under that, in the top 6 blocks of a rim column (own normDist 0.85 to 1). At most 3 on any
+     * island, and none on at least 14.
+     */
+    @Test
+    void noRimChips() {
+        TerrainProbe.useSeed(TerrainProbe.SEED);
+        List<IslandLayout> islands = new ArrayList<>();
+        for (int r = 0; r <= 40 && islands.size() < 16; r++) {
+            for (int cx = -r; cx <= r && islands.size() < 16; cx++) {
+                for (int cz = -r; cz <= r && islands.size() < 16; cz++) {
+                    if (Math.max(Math.abs(cx), Math.abs(cz)) != r) {
+                        continue;
+                    }
+                    IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                    if (l != null && !l.mega && l.baseRadius >= 90 && (l.archetype == 0 || l.archetype == 2 || l.archetype == 3)) {
+                        islands.add(l);
+                    }
+                }
+            }
+        }
+        assertEquals(16, islands.size(), "not enough plain land islands");
+        int clean = 0;
+        int worst = 0;
+        StringBuilder report = new StringBuilder();
+        for (IslandLayout l : islands) {
+            int chips = rimChips(l);
+            report.append(String.format("  %d,%d r%d a%d: %d%n", l.centerX, l.centerZ, l.baseRadius, l.archetype, chips));
+            if (chips == 0) {
+                clean++;
+            }
+            worst = Math.max(worst, chips);
+        }
+        System.out.print("rim chips per island:\n" + report);
+        assertTrue(worst <= 3, "an island has " + worst + " rim chips:\n" + report);
+        assertTrue(clean >= 14, "only " + clean + " of 16 islands have no rim chips:\n" + report);
+    }
+
+    private static int rimChips(IslandLayout l) {
+        int reach = (int) Math.ceil(l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 4;
+        int chips = 0;
+        for (int x = l.centerX - reach; x <= l.centerX + reach; x++) {
+            for (int z = l.centerZ - reach; z <= l.centerZ + reach; z++) {
+                IslandVolume.ColumnContrib c = ownContrib(l, x, z);
+                if (c == null || !c.onBody || c.normDist < 0.85) {
+                    continue;
+                }
+                int from = IslandVolume.solidTopY(x, z);
+                if (from == Integer.MIN_VALUE) {
+                    continue;
+                }
+                int top = Integer.MIN_VALUE;
+                for (int y = Math.min(from, TerrainProbe.MAX_Y - 1); y >= TerrainProbe.MIN_Y; y--) {
+                    if (TerrainProbe.solid(x, y, z)) {
+                        top = y;
+                        break;
+                    }
+                }
+                if (top == Integer.MIN_VALUE) {
+                    continue;
+                }
+                // A chip floats over ground: air under it for 2 blocks, then ground within 6 blocks under it. The
+                // island's own underside (nothing below) is not a chip; rim columns are thin enough to reach it.
+                for (int y = top; y > top - 6; y--) {
+                    if (TerrainProbe.solid(x, y, z) && !TerrainProbe.solid(x, y - 1, z) && !TerrainProbe.solid(x, y - 2, z)
+                            && groundUnder(x, y - 3, z)) {
+                        chips++;
+                    }
+                }
+            }
+        }
+        return chips;
+    }
+
+    private static boolean groundUnder(int x, int y, int z) {
+        for (int d = 0; d < 6; d++) {
+            if (TerrainProbe.solid(x, y - d, z)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
