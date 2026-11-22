@@ -93,7 +93,8 @@ public abstract class FlowingFluidMixin {
             if (below.isSolid()) {
                 return true;
             }
-            if (!below.isAir() && below.getFluidState().is(fluidState.getType())) {
+            // isSame, not is: the spreading state is flowing, a still pool below is the source fluid.
+            if (!below.isAir() && below.getFluidState().getType().isSame(fluidState.getType())) {
                 return true;
             }
         }

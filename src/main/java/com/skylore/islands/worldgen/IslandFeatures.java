@@ -159,10 +159,32 @@ public final class IslandFeatures {
     // X and Z are the source column's warped position, RADIUS the warped cover of the channel plus bank and the
     // pool's bank, LEVEL the source level, HEADING the half-width.
     //
-    // The water level steps down along the path. Every step is sealed by a dry sill: a strip across the channel
-    // whose bed is at the upper level, so the floor patch noise fill lays under it is stone at both levels whatever
-    // interpolation does. A source next to air would flow, and a flowing cell between two sources turns into a
-    // source itself, so an open step front would creep downstream; the sill keeps both pools still.
+    // The water level steps down along the path, and at every step the upper water spills over a short sill and
+    // falls into the next stretch. Vanilla rules decide the arrangement (FlowingFluid.getNewLiquid): a non-source
+    // cell turns into a source when two or more horizontal neighbours are sources and the block under it is solid
+    // or a source. A sill is a band of arclength on the block grid, so on any diagonal reach it is a staircase whose
+    // cells touch two upstream cells. Water has to stay put on the first fluid tick and on every one after, and noise
+    // fill places it with no tick scheduled, so every placed cell is already what a tick makes of it.
+    //
+    // At a step from the upper level U to the lower level L = U - 2 (every drop is RIVER_MAX_DROP):
+    // - Sill: channel columns within RIVER_SILL_WIDTH / 2 of the step's arclength, one block along the path. Its top
+    //   is stone at U - 1 (the floor patch, U - 4 .. U - 1; the carve below is kept within its reach), and the upper
+    //   water lies over it as sources at U: the column is WaterColumn(U - 1, U). A flowing cell there would turn
+    //   into a source at every staircase corner anyway.
+    // - Lip: each lower channel column that touches a sill column (4-neighbour). It holds a flowing cell of amount 7
+    //   at U, and falling water from U - 1 down to the lower water at L. The flowing cell sits on falling water,
+    //   which is neither solid nor a source, so it never turns into a source however many sill sources touch it;
+    //   it can't spread down (water never replaces water) and, with water under it, it doesn't spread sideways. The
+    //   falling cell has water above and no source beside it (the sill side is stone, the rest is air at U - 1), so
+    //   it stays falling and, standing on water, doesn't spread either. That is why drops are always 2: over a
+    //   1-block drop the cell at U sits on the lower water's sources, and on a diagonal it would turn into a source
+    //   and creep down the whole lower reach.
+    // - Sources never touch air: upstream they meet sources, sill columns, or the bank; a sill's sources meet the
+    //   upper water, the lip, or the bank. Banks keep the upper level RIVER_BANK_LAG past the step, so every column
+    //   beside sill or lip water is stone at U.
+    // - The carve has no sill in it (interpolation would smear a raised sill into a dry dam several blocks long):
+    //   the sill and the bank are built column by column by floor patches, and the bed stays within the sill's patch
+    //   for RIVER_BELOW_SILL past the step.
     public static final double RIVER_MIN_HALF = 2.0;
     public static final double RIVER_MAX_HALF = 4.0;
     /** Depth below the level at the channel's centre line; 2 for the narrowest channel, 3 for the widest. */
@@ -177,7 +199,7 @@ public final class IslandFeatures {
     public static final double RIVER_STEP_GRID = 3.0;
     /** Planner cost of a step, so it prefers fewer, bigger drops. */
     private static final double RIVER_STEP_COST = 3.0;
-    /** The largest single drop between two reaches. */
+    /** Every step drops exactly this much: a 1-block drop can't spill without source creep (see above). */
     public static final int RIVER_MAX_DROP = 2;
     /** Valley walls: at most level + 1 + slope * (d - half), blended back to natural ground by d = half + valley. */
     public static final double RIVER_VALLEY = 12.0;
@@ -187,10 +209,12 @@ public final class IslandFeatures {
     public static final double RIVER_BANK = 4.0;
     /** Dry columns this far past the channel edge still get a water column, for its floor patch. */
     public static final double RIVER_SHORE_RING = 2.0;
-    /** Width, along the path, of the dry sill that seals each step. */
-    public static final double RIVER_SILL_WIDTH = 2.0;
-    /** Downstream of a sill the bed stays within the sill's floor patch for this far. */
-    public static final double RIVER_BELOW_SILL = 4.0;
+    /** Length, along the path, of the sill the upper water spills over. */
+    public static final double RIVER_SILL_WIDTH = 1.0;
+    /** Downstream of a step the bed stays within the sill's floor patch for this far: corners up to 4 blocks away in x and z. */
+    public static final double RIVER_BELOW_SILL = 6.0;
+    /** Banks keep the upper level this far past a step: past the sill (half its width) and the lip (one block), plus a block. */
+    public static final double RIVER_BANK_LAG = 2.5;
     /** A path that does not suit the ground gets one more chance with its source this far down the first segment. */
     private static final double RIVER_HEAD_TRIM = 4.0;
     /** 3D noise scale: RIVER_DAMP within half + RIVER_DAMP_REACH, back to 1 at the valley's edge. */
@@ -227,6 +251,8 @@ public final class IslandFeatures {
     public static final int RIVER_SILL = 2;
     public static final int RIVER_POOL = 3;
     public static final int RIVER_SHORE = 4;
+    /** A channel column just past a sill that holds the spill: flowing water at the upper level, falling below it. */
+    public static final int RIVER_LIP = 5;
 
     /** River data layout (block space). Vertices (x, z, arclength) start at RD_HEADER; steps (arclength, level after) follow. */
     public static final int RD_MIN_X = 0;
@@ -1215,13 +1241,17 @@ public final class IslandFeatures {
         for (int e = 0; e <= reaches; e++) {
             double b = Math.min(length, e * RIVER_STEP_GRID);
             edges[e] = b;
-            boolean clear = e > 0 && e < reaches && b - w > 0.5 && b + w < length - poolMax - 0.5;
+            // Downstream, the lip reaches a block past the sill (it must not meet the pool), and the bank columns
+            // beside the sill another block (they must read the upper level: no arclength jump at a bend).
+            double past = w + 1.0;
+            boolean clear = e > 0 && e < reaches && b - w > 0.5 && b + past < length - poolMax - 0.5;
             for (int i = 1; i + 1 < n && clear; i++) {
                 double h1 = Math.atan2(verts[3 * i + 1] - verts[3 * i - 2], verts[3 * i] - verts[3 * i - 3]);
                 double h2 = Math.atan2(verts[3 * i + 4] - verts[3 * i + 1], verts[3 * i + 3] - verts[3 * i]);
                 double turn = Math.abs(Math.IEEEremainder(h2 - h1, Math.PI * 2.0));
                 double delta = (half + RIVER_SHORE_RING + 1.0) * Math.tan(Math.min(turn, Math.toRadians(80)) * 0.5);
-                clear = Math.abs(b - verts[3 * i + 2]) >= delta + w + 0.5;
+                double v = verts[3 * i + 2];
+                clear = b < v ? v - b >= delta + past + 0.5 : b - v >= delta + w + 0.5;
             }
             open[e] = clear;
         }
@@ -1339,7 +1369,7 @@ public final class IslandFeatures {
 
     /**
      * Integer levels per reach: each at most upper[r], never rising, ending at pool, dropping only at open
-     * boundaries and by at most {@link #RIVER_MAX_DROP}. Among those, a small dynamic programme picks the one
+     * boundaries and always by {@link #RIVER_MAX_DROP}. Among those, a small dynamic programme picks the one
      * that keeps every reach closest under its ground (squared cut) with the fewest steps. Two steps are at least
      * two reaches ({@link #RIVER_SAMPLE} blocks) apart. Null when no such levels exist.
      */
@@ -1368,7 +1398,7 @@ public final class IslandFeatures {
                 }
                 double cut = upper[r] - (pool + l);
                 double here = cut * cut;
-                for (int drop = 0; drop <= RIVER_MAX_DROP; drop++) {
+                for (int drop = 0; drop <= RIVER_MAX_DROP; drop += RIVER_MAX_DROP) {
                     int nl = l - drop;
                     if (nl < 0 || (drop > 0 && !open[r + 1])) {
                         continue;
@@ -1498,6 +1528,11 @@ public final class IslandFeatures {
         return level;
     }
 
+    /** The bank's level at arclength s: the upper level until {@link #RIVER_BANK_LAG} past each step. */
+    static int riverBankLevelAt(double[] d, double s) {
+        return riverLevelAt(d, s - RIVER_BANK_LAG);
+    }
+
     /** The step whose sill covers arclength s, or -1. */
     private static int sillAt(double[] d, double s) {
         int so = riverStepOffset(d);
@@ -1505,6 +1540,35 @@ public final class IslandFeatures {
         for (int j = 0; j < steps; j++) {
             if (Math.abs(s - d[so + RD_STEP_STRIDE * j]) < d[so + RD_STEP_STRIDE * j + 2]) {
                 return j;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * The step whose lip channel column (x, z) at arclength s is: just past the step's sill and touching one of its
+     * sill columns (4-neighbour), or -1. A 4-step moves the arclength by at most a block, so only columns less than
+     * a block past the sill can touch it.
+     */
+    private static int lipStep(double[] d, int x, int z, double s) {
+        int so = riverStepOffset(d);
+        int steps = (int) d[RD_STEPS];
+        for (int j = 0; j < steps; j++) {
+            double sigma = d[so + RD_STEP_STRIDE * j];
+            double w = d[so + RD_STEP_STRIDE * j + 2];
+            if (s < sigma + w || s >= sigma + w + 1.0) {
+                continue;
+            }
+            for (int k = 0; k < 4; k++) {
+                int nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0);
+                int nz = z + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                double[] nn = riverNearest(d, nx, nz);
+                double pdx = nx - d[RD_POOL_X];
+                double pdz = nz - d[RD_POOL_Z];
+                double dp = Math.sqrt(pdx * pdx + pdz * pdz);
+                if (nn[0] < d[RD_HALF] && Math.abs(nn[1] - sigma) < w && dp >= poolOutline(d, pdx, pdz, dp)) {
+                    return j;
+                }
             }
         }
         return -1;
@@ -1520,7 +1584,7 @@ public final class IslandFeatures {
                 dist > 1e-9 ? dx / dist : 1.0, dist > 1e-9 ? dz / dist : 0.0);
     }
 
-    /** Which part of the river column (x, z) belongs to: {@link #RIVER_NONE}, channel, sill, pool or shore ring. */
+    /** Which part of the river column (x, z) belongs to: {@link #RIVER_NONE}, channel, sill, lip, pool or shore ring. */
     static int riverPart(double[] d, int x, int z) {
         if (!inRiverBounds(d, x, z)) {
             return RIVER_NONE;
@@ -1530,16 +1594,19 @@ public final class IslandFeatures {
         double pdz = z - d[RD_POOL_Z];
         double dp = Math.sqrt(pdx * pdx + pdz * pdz);
         double rw = poolOutline(d, pdx, pdz, dp);
-        return riverPart(d, near[0], near[1], dp, rw);
+        return riverPart(d, x, z, near[0], near[1], dp, rw);
     }
 
-    private static int riverPart(double[] d, double dist, double s, double dp, double rw) {
+    private static int riverPart(double[] d, int x, int z, double dist, double s, double dp, double rw) {
         double half = d[RD_HALF];
         if (dp < rw) {
             return RIVER_POOL;
         }
         if (dist < half) {
-            return sillAt(d, s) >= 0 ? RIVER_SILL : RIVER_CHANNEL;
+            if (sillAt(d, s) >= 0) {
+                return RIVER_SILL;
+            }
+            return lipStep(d, x, z, s) >= 0 ? RIVER_LIP : RIVER_CHANNEL;
         }
         if (dist - half < RIVER_SHORE_RING || dp - rw < RIVER_SHORE_RING) {
             return RIVER_SHORE;
@@ -1552,8 +1619,8 @@ public final class IslandFeatures {
      * the carve is wider than the water: the bed parabola (depth * (1 - (d / carve)^2) under the level) runs out to
      * the shore ring's outer edge, about 1.5 under the level where the water ends. The shore ring's floor patch
      * then builds the bank at level + 1 column by column, so the water's edge follows the water columns, not the
-     * corners. A sill is flat at the upper level; just below a sill the bed stays within the sill's floor patch.
-     * Past the ring the ground is held between a floor one block over the level and valley walls climbing
+     * corners. There is no sill in the carve (the sill is a floor patch); around a step the bed stays within the
+     * sill's floor patch. Past the ring the ground is held between a floor one block over the bank's level and valley walls climbing
      * {@link #RIVER_VALLEY_SLOPE} per block, blended back to natural ground by half + {@link #RIVER_VALLEY}. The
      * pool is carved the same way around its outline.
      */
@@ -1584,14 +1651,9 @@ public final class IslandFeatures {
         if (inPool || inChannel) {
             double bed = Double.MAX_VALUE;
             if (inChannel) {
-                int j = sillAt(d, s);
-                if (j >= 0) {
-                    bed = levelAbove(d, j) - alt + 0.5;
-                } else {
-                    double f = dist / carve;
-                    bed = riverLevelAt(d, s) - alt - d[RD_DEPTH] * (1.0 - f * f);
-                    bed = Math.max(bed, belowSillFloor(d, s) - alt);
-                }
+                double f = dist / carve;
+                bed = riverLevelAt(d, s) - alt - d[RD_DEPTH] * (1.0 - f * f);
+                bed = Math.max(bed, belowSillFloor(d, s) - alt);
             }
             if (inPool) {
                 double f = dp / poolCarve;
@@ -1604,7 +1666,7 @@ public final class IslandFeatures {
         double out = dist - carve;
         double valley = RIVER_VALLEY - RIVER_SHORE_RING;
         if (out < valley) {
-            double ld = riverLevelAt(d, s) - alt;
+            double ld = riverBankLevelAt(d, s) - alt;
             double lo = ld + 1.0 - Math.max(0.0, out - RIVER_BANK);
             // The brief's valley wall: level + 1 + slope * (d - half).
             double hi = ld + 1.0 + RIVER_VALLEY_SLOPE * (dist - half);
@@ -1621,16 +1683,17 @@ public final class IslandFeatures {
     }
 
     /**
-     * The lowest bed allowed at arclength s: within {@link #RIVER_BELOW_SILL} downstream of a sill, three blocks
-     * under the sill top, so the sill's 4-block floor patch reaches the bed beside it. Negative infinity elsewhere.
+     * The lowest bed allowed at arclength s: from a sill to {@link #RIVER_BELOW_SILL} past its step, three blocks
+     * under the sill top (U - 1), so the sill's 4-block floor patch reaches the ground under it. Upstream the bed
+     * is never deeper than that. Negative infinity elsewhere.
      */
     private static double belowSillFloor(double[] d, double s) {
         int so = riverStepOffset(d);
         int steps = (int) d[RD_STEPS];
         for (int j = 0; j < steps; j++) {
             double sigma = d[so + RD_STEP_STRIDE * j];
-            if (s >= sigma && s < sigma + RIVER_BELOW_SILL) {
-                return levelAbove(d, j) - 3.0;
+            if (s >= sigma - d[so + RD_STEP_STRIDE * j + 2] && s < sigma + RIVER_BELOW_SILL) {
+                return levelAbove(d, j) - 1.0 - 3.0;
             }
         }
         return Double.NEGATIVE_INFINITY;
@@ -1643,13 +1706,14 @@ public final class IslandFeatures {
         double pdz = z - d[RD_POOL_Z];
         double dp = Math.sqrt(pdx * pdx + pdz * pdz);
         double rw = poolOutline(d, pdx, pdz, dp);
-        int part = riverPart(d, near[0], near[1], dp, rw);
+        int part = riverPart(d, x, z, near[0], near[1], dp, rw);
         if (part == RIVER_NONE) {
             return null;
         }
         if (part == RIVER_SILL) {
-            int j = sillAt(d, near[1]);
-            return new CellularIslandDensityFunction.WaterColumn(levelAbove(d, j), (int) d[riverStepOffset(d) + RD_STEP_STRIDE * j + 1], false);
+            // Stone to a block under the upper level, the upper water over it.
+            int upper = levelAbove(d, sillAt(d, near[1]));
+            return new CellularIslandDensityFunction.WaterColumn(upper - 1, upper, false);
         }
         double top = shapedTop(l, x, z, wx, wz);
         if (Double.isNaN(top)) {
@@ -1662,15 +1726,28 @@ public final class IslandFeatures {
         if (part == RIVER_CHANNEL) {
             return new CellularIslandDensityFunction.WaterColumn(ground, riverLevelAt(d, near[1]), false);
         }
-        // Shore ring: the carve lies under the level here, and the floor patch builds the bank at level + 1.
+        if (part == RIVER_LIP) {
+            // The lower water, with the spill over it: falling water from the lower level up to the upper one.
+            int upper = levelAbove(d, lipStep(d, x, z, near[1]));
+            return new CellularIslandDensityFunction.WaterColumn(ground, riverLevelAt(d, near[1]), false,
+                    ground - CellularIslandDensityFunction.WaterColumn.FLOOR_PATCH_DEPTH, upper);
+        }
+        // Shore ring: the carve lies under the level here, and the floor patch builds the bank at level + 1, down to
+        // the deepest bed beside it (a ring column can take its ground from the channel's corners). Past a step the
+        // bank keeps the upper level a little longer; its patch still reaches as deep as the water here.
         int level = Integer.MIN_VALUE;
+        int low = Integer.MAX_VALUE;
         if (near[0] - d[RD_HALF] < RIVER_SHORE_RING) {
-            level = riverLevelAt(d, near[1]);
+            level = riverBankLevelAt(d, near[1]);
+            low = riverLevelAt(d, near[1]);
         }
         if (dp - rw < RIVER_SHORE_RING) {
             level = Math.max(level, (int) d[RD_POOL_LEVEL]);
+            low = Math.min(low, (int) d[RD_POOL_LEVEL]);
         }
-        return new CellularIslandDensityFunction.WaterColumn(level + 1, level, false);
+        return new CellularIslandDensityFunction.WaterColumn(level + 1, level, false,
+                low - (int) Math.ceil(RIVER_MAX_DEPTH) - 1,
+                CellularIslandDensityFunction.WaterColumn.NO_SPILL);
     }
 
     private static double riverDamping(double[] d, int x, int z) {

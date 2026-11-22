@@ -14,6 +14,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.material.Fluids;
 
 public class CellularIslandDensityFunction implements DensityFunction.SimpleFunction {
 
@@ -73,6 +74,27 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
 
     public static BlockState basinFluid() {
         return usingNetherLayout() ? Blocks.LAVA.defaultBlockState() : Blocks.WATER.defaultBlockState();
+    }
+
+    /**
+     * A river spill cell: flowing basin fluid of amount 7, what a tick makes of a cell beside a source with
+     * falling fluid under it (lava's drop-off is 1 in the ultra-warm Nether too).
+     */
+    public static BlockState basinSpill() {
+        return usingNetherLayout() ? SpillStates.LAVA_SPILL : SpillStates.WATER_SPILL;
+    }
+
+    /** Falling basin fluid, under a spill cell. */
+    public static BlockState basinFall() {
+        return usingNetherLayout() ? SpillStates.LAVA_FALL : SpillStates.WATER_FALL;
+    }
+
+    /** Built on first use, so tests that never place blocks don't touch the fluid registry. */
+    private static final class SpillStates {
+        static final BlockState WATER_SPILL = Fluids.FLOWING_WATER.getFlowing(7, false).createLegacyBlock();
+        static final BlockState WATER_FALL = Fluids.FLOWING_WATER.getFlowing(8, true).createLegacyBlock();
+        static final BlockState LAVA_SPILL = Fluids.FLOWING_LAVA.getFlowing(7, false).createLegacyBlock();
+        static final BlockState LAVA_FALL = Fluids.FLOWING_LAVA.getFlowing(8, true).createLegacyBlock();
     }
 
     private final int cellSize;
@@ -287,10 +309,31 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         public final int waterLevel;
         public final boolean oceanBowl;
 
+        /**
+         * Noise fill lays a stone floor patch over interpolation gaps for floorBottomY &lt; y &lt;= seabedY: by default
+         * {@link #FLOOR_PATCH_DEPTH} deep, deeper for a river bank that stands over water further down.
+         */
+        public final int floorBottomY;
+        /**
+         * A river spill (see IslandFeatures, rivers): flowing fluid at y == spillY and falling fluid for
+         * waterLevel &lt; y &lt; spillY. {@link #NO_SPILL} elsewhere.
+         */
+        public final int spillY;
+
+        /** final_density is interpolated, so the stone floor can sit a little below the exact seabed. */
+        public static final int FLOOR_PATCH_DEPTH = 4;
+        public static final int NO_SPILL = Integer.MIN_VALUE;
+
         public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl) {
+            this(seabedY, waterLevel, oceanBowl, seabedY - FLOOR_PATCH_DEPTH, NO_SPILL);
+        }
+
+        public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl, int floorBottomY, int spillY) {
             this.seabedY = seabedY;
             this.waterLevel = waterLevel;
             this.oceanBowl = oceanBowl;
+            this.floorBottomY = floorBottomY;
+            this.spillY = spillY;
         }
     }
 

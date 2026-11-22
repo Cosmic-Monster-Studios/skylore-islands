@@ -100,13 +100,34 @@ class RiverTest {
         return ChunkGenColumnCache.basinFill(x, y, z);
     }
 
-    /** Stone, the floor patch, or fluid: anything water does not flow into. */
-    private static boolean holds(int x, int y, int z) {
-        return TerrainProbe.solid(x, y, z) || fill(x, y, z) != ChunkGenColumnCache.FILL_NONE;
+    /** What the game holds at a block: noise fill wins over interpolated stone (NoiseChunkMixin sees null for solid). */
+    private static final int AIR = 0;
+    private static final int STONE = 1;
+    private static final int SOURCE = 2;
+    private static final int SPILL = 3;
+    private static final int FALL = 4;
+
+    private static int game(int x, int y, int z) {
+        switch (fill(x, y, z)) {
+            case ChunkGenColumnCache.FILL_FLOOR:
+                return STONE;
+            case ChunkGenColumnCache.FILL_FLUID:
+                return SOURCE;
+            case ChunkGenColumnCache.FILL_SPILL:
+                return SPILL;
+            case ChunkGenColumnCache.FILL_FALL:
+                return FALL;
+            default:
+                return TerrainProbe.solid(x, y, z) ? STONE : AIR;
+        }
+    }
+
+    private static boolean water(int g) {
+        return g == SOURCE || g == SPILL || g == FALL;
     }
 
     private static boolean wet(int part) {
-        return part == IslandFeatures.RIVER_CHANNEL || part == IslandFeatures.RIVER_POOL;
+        return part == IslandFeatures.RIVER_CHANNEL || part == IslandFeatures.RIVER_POOL || part == IslandFeatures.RIVER_LIP;
     }
 
     @Test
@@ -195,12 +216,19 @@ class RiverTest {
         assertTrue(inBox > 0, "no pond column inside a river's bounding box: the test would pass vacuously");
     }
 
+    /**
+     * Against what the game places: no source touches air (below or beside), so a river only spills where it is
+     * built to; spill and falling cells sit only in a sill's lip columns, on water or solid ground; every step has
+     * a spill on its lip; and every 8 blocks of path have open water.
+     */
     private static void checkContainment(List<River> rivers) {
         for (River r : rivers) {
             double[] d = r.data();
             double length = d[IslandFeatures.RD_LENGTH];
             int bins = (int) Math.ceil(length / 8.0) + 1;
             int[] open = new int[bins];
+            int steps = (int) d[IslandFeatures.RD_STEPS];
+            int[] spills = new int[steps];
             int columns = 0;
             for (int x = (int) d[IslandFeatures.RD_MIN_X]; x <= d[IslandFeatures.RD_MAX_X]; x++) {
                 for (int z = (int) d[IslandFeatures.RD_MIN_Z]; z <= d[IslandFeatures.RD_MAX_Z]; z++) {
@@ -214,7 +242,9 @@ class RiverTest {
                     assertNotNull(game, "the game misses the river at " + x + "," + z + ", " + r.where());
                     assertEquals(w.waterLevel, game.waterLevel, "the game reads the river's level at " + x + "," + z + ", " + r.where());
                     assertEquals(w.seabedY, game.seabedY, "the game reads the river's bed at " + x + "," + z + ", " + r.where());
-                    if (!wet(part)) {
+                    assertEquals(w.spillY, game.spillY, "the game reads the river's spill at " + x + "," + z + ", " + r.where());
+                    if (!wet(part) && part != IslandFeatures.RIVER_SILL) {
+                        assertEquals(WaterColumn.NO_SPILL, w.spillY, "spill off the lip at " + x + "," + z + ", " + r.where());
                         continue;
                     }
                     columns++;
@@ -222,33 +252,151 @@ class RiverTest {
                     int surface = TerrainProbe.surfaceY(x, z);
                     assertTrue(surface <= w.waterLevel + 2, "ground at " + surface + " over water " + w.waterLevel + " at " + x + "," + z + ", " + r.where());
                     double s = IslandFeatures.riverNearest(d, x, z)[1];
-                    for (int y = w.seabedY + 1; y <= w.waterLevel; y++) {
-                        if (TerrainProbe.solid(x, y, z) || fill(x, y, z) != ChunkGenColumnCache.FILL_FLUID) {
+                    int top = Math.max(w.waterLevel, w.spillY);
+                    for (int y = w.seabedY + 1; y <= top; y++) {
+                        int g = game(x, y, z);
+                        if (g == SPILL || g == FALL) {
+                            assertEquals(IslandFeatures.RIVER_LIP, part, "flowing water off the lip at " + x + "," + y + "," + z + ", " + r.where());
+                            assertTrue(game(x, y - 1, z) != AIR, "flowing water over air at " + x + "," + y + "," + z + ", " + r.where());
+                            if (g == SPILL) {
+                                spills[stepOf(d, s)]++;
+                            }
                             continue;
                         }
-                        assertTrue(holds(x, y - 1, z), "fluid over air at " + x + "," + y + "," + z + ", " + r.where());
+                        if (g != SOURCE) {
+                            continue;
+                        }
+                        assertTrue(game(x, y - 1, z) != AIR, "fluid over air at " + x + "," + y + "," + z + ", " + r.where());
                         for (int[] side : SIDES) {
                             int nx = x + side[0];
                             int nz = z + side[1];
-                            assertTrue(holds(nx, y, nz),
+                            assertTrue(game(nx, y, nz) != AIR,
                                     "fluid beside air at " + x + "," + y + "," + z + " toward " + side[0] + "," + side[1] + ", " + r.where());
                             WaterColumn other = IslandWater.waterColumnAt(nx, nz);
                             if (other != null && r.part(nx, nz) == IslandFeatures.RIVER_NONE) {
                                 fail("river fluid touches other water at " + nx + "," + nz + ", " + r.where());
                             }
                         }
-                        if (y == w.waterLevel && !holds(x, y + 1, z)) {
+                        if (y == w.waterLevel && game(x, y + 1, z) == AIR) {
                             open[Math.min(bins - 1, (int) (Math.max(0.0, s) / 8.0))]++;
                         }
                     }
                 }
             }
             assertTrue(columns > 0, "no water columns: " + r.where());
+            for (int j = 0; j < steps; j++) {
+                assertTrue(spills[j] > 0, "no spill at step " + j + " of " + r.where());
+            }
             // Water along the whole path: every 8 blocks of river has open water, not a stone-filled channel.
             for (int b = 0; b + 1 < bins; b++) {
                 assertTrue(open[b] >= 4, "only " + open[b] + " open water blocks at " + (b * 8) + " to " + (b * 8 + 8)
                         + " blocks along " + r.where());
             }
+        }
+    }
+
+    /** The step whose spill a lip column at arclength s belongs to: the last step at or before s. */
+    private static int stepOf(double[] d, double s) {
+        int so = IslandFeatures.riverStepOffset(d);
+        int j = 0;
+        for (int i = 0; i < (int) d[IslandFeatures.RD_STEPS]; i++) {
+            if (d[so + IslandFeatures.RD_STEP_STRIDE * i] <= s) {
+                j = i;
+            }
+        }
+        return j;
+    }
+
+    /** The block column on the path at arclength s. */
+    private static int[] pathColumn(double[] d, double s) {
+        int n = (int) d[IslandFeatures.RD_VERTS];
+        int v = IslandFeatures.RD_HEADER;
+        int i = 0;
+        while (i + 2 < n && s > d[v + 3 * (i + 1) + 2]) {
+            i++;
+        }
+        double s0 = d[v + 3 * i + 2];
+        double s1 = d[v + 3 * i + 5];
+        double f = s1 > s0 ? Math.max(0.0, Math.min(1.0, (s - s0) / (s1 - s0))) : 0.0;
+        return new int[] {(int) Math.round(d[v + 3 * i] + (d[v + 3 * i + 3] - d[v + 3 * i]) * f),
+                (int) Math.round(d[v + 3 * i + 1] + (d[v + 3 * i + 4] - d[v + 3 * i + 1]) * f)};
+    }
+
+    /**
+     * One flowing stream, not a chain of pools: walking the path a block at a time, the top block of the centre
+     * column is water everywhere except at most one block in a row.
+     */
+    @Test
+    void riverIsContinuous() {
+        checkContinuous(rivers);
+    }
+
+    @Test
+    void riverIsContinuousOnPackConfig() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        checkContinuous(riversNearOrigin(RIVERS));
+    }
+
+    private static void checkContinuous(List<River> rivers) {
+        for (River r : rivers) {
+            double[] d = r.data();
+            int top = (int) d[IslandFeatures.RD_LEVEL0] + 6;
+            int bottom = (int) d[IslandFeatures.RD_POOL_LEVEL] - 8;
+            int run = 0;
+            for (double s = 0.0; s <= d[IslandFeatures.RD_LENGTH]; s += 1.0) {
+                int[] c = pathColumn(d, s);
+                int g = AIR;
+                int y = top;
+                for (; y >= bottom && g == AIR; y--) {
+                    g = game(c[0], y, c[1]);
+                }
+                run = water(g) ? 0 : run + 1;
+                assertTrue(run <= 1, "no water at the surface for " + run + " blocks up to " + c[0] + "," + (y + 1) + "," + c[1]
+                        + " (" + (int) s + " blocks along), " + r.where());
+            }
+        }
+    }
+
+    /**
+     * Vanilla water ticks (modelled by {@link FluidSim}) leave every river as placed: each placed flowing cell is
+     * already what a tick makes of it, and no source creeps out over a sill, a bank or the island.
+     */
+    @Test
+    void spillsHoldUnderFluidTicks() {
+        checkTicks(rivers);
+    }
+
+    @Test
+    void spillsHoldUnderFluidTicksOnPackConfig() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        checkTicks(riversNearOrigin(RIVERS));
+    }
+
+    private static void checkTicks(List<River> rivers) {
+        for (River r : rivers) {
+            double[] d = r.data();
+            FluidSim sim = new FluidSim((x, y, z) -> switch (game(x, y, z)) {
+                case STONE -> FluidSim.SOLID;
+                case SOURCE -> FluidSim.SOURCE;
+                case SPILL -> FluidSim.flowing(7, false);
+                case FALL -> FluidSim.flowing(8, true);
+                default -> FluidSim.AIR;
+            });
+            List<int[]> start = new ArrayList<>();
+            for (int x = (int) d[IslandFeatures.RD_MIN_X]; x <= d[IslandFeatures.RD_MAX_X]; x++) {
+                for (int z = (int) d[IslandFeatures.RD_MIN_Z]; z <= d[IslandFeatures.RD_MAX_Z]; z++) {
+                    int part = r.part(x, z);
+                    if (!wet(part) && part != IslandFeatures.RIVER_SILL) {
+                        continue;
+                    }
+                    WaterColumn w = featureColumn(r, x, z);
+                    for (int y = w.seabedY + 1; y <= Math.max(w.waterLevel, w.spillY); y++) {
+                        start.add(new int[] {x, y, z});
+                    }
+                }
+            }
+            FluidSim.Problem p = sim.run(start, 2_000_000);
+            assertNull(p, () -> p + ", " + r.where());
         }
     }
 
@@ -297,6 +445,7 @@ class RiverTest {
         }
     }
 
+    /** The pond rule: the floor patch under every water column reaches the ground. */
     @Test
     void waterNotFloating() {
         for (River r : rivers) {
@@ -308,8 +457,11 @@ class RiverTest {
                     }
                     WaterColumn w = featureColumn(r, x, z);
                     int surface = TerrainProbe.surfaceY(x, z);
-                    assertTrue(TerrainProbe.solid(x, w.seabedY, z) || w.seabedY - surface <= 4,
-                            "seabed " + w.seabedY + " over surface " + surface + " at " + x + "," + z + ", " + r.where());
+                    // The floor patch fills floorBottomY < y <= seabedY (4 deep, deeper on banks that hold the upper
+                    // level past a step): it must reach the ground.
+                    assertTrue(TerrainProbe.solid(x, w.seabedY, z) || surface >= w.floorBottomY,
+                            "seabed " + w.seabedY + " (patch to " + (w.floorBottomY + 1) + ") over surface " + surface
+                                    + " at " + x + "," + z + " (part " + r.part(x, z) + "), " + r.where());
                 }
             }
         }

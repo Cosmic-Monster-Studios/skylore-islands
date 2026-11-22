@@ -12,7 +12,8 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * Fills sky ocean basins and crater lakes with water source blocks with per-block precision.
+ * Fills sky ocean basins and crater lakes with water source blocks with per-block precision, and lays river
+ * spills (flowing and falling water, see IslandFeatures).
  * Runs for every block of every filled chunk, so it is one cache lookup and no allocation.
  */
 @Mixin(NoiseChunk.class)
@@ -34,6 +35,10 @@ public abstract class NoiseChunkMixin {
                         : Blocks.STONE.defaultBlockState();
             case ChunkGenColumnCache.FILL_FLUID:
                 return CellularIslandDensityFunction.basinFluid();
+            case ChunkGenColumnCache.FILL_SPILL:
+                return CellularIslandDensityFunction.basinSpill();
+            case ChunkGenColumnCache.FILL_FALL:
+                return CellularIslandDensityFunction.basinFall();
             default:
                 return original;
         }

@@ -49,12 +49,13 @@ public final class ChunkGenColumnCache {
     public static final int FILL_NONE = 0;
     public static final int FILL_FLOOR = 1;
     public static final int FILL_FLUID = 2;
-    /** final_density is interpolated, so the stone floor can sit a little below the exact seabed. */
-    private static final int FLOOR_PATCH_DEPTH = 4;
-
+    /** Falling basin fluid: under a river's spill cell, down to the lower water. */
+    public static final int FILL_FALL = 3;
+    /** Flowing basin fluid (amount 7, not falling): a river's spill cell, just past a sill at the upper level. */
+    public static final int FILL_SPILL = 4;
     /**
-     * What noise fill should put at an air block: nothing, a basin floor patch, or basin fluid.
-     * One cache lookup per block, and an early out for chunks with no interior water.
+     * What noise fill should put at a block: nothing, a basin floor patch, basin fluid, or a river spill's
+     * flowing or falling fluid. One cache lookup per block, and an early out for chunks with no interior water.
      */
     public static int basinFill(int x, int y, int z) {
         State state = STATE.get();
@@ -77,13 +78,20 @@ public final class ChunkGenColumnCache {
         if (water == null) {
             return FILL_NONE;
         }
-        if (y <= water.seabedY && y > water.seabedY - FLOOR_PATCH_DEPTH) {
+        if (y <= water.seabedY && y > water.floorBottomY) {
             return FILL_FLOOR;
         }
-        if (!CellularIslandDensityFunction.couldHaveWaterAtY(y) || state.layouts[idx] == null) {
+        if (!CellularIslandDensityFunction.couldHaveWaterAtY(y) || state.layouts[idx] == null || y <= water.seabedY) {
             return FILL_NONE;
         }
-        return y > water.seabedY && y <= water.waterLevel ? FILL_FLUID : FILL_NONE;
+        if (y <= water.waterLevel) {
+            return FILL_FLUID;
+        }
+        // Over the water: only a river lip's spill (spillY is NO_SPILL everywhere else).
+        if (y > water.spillY) {
+            return FILL_NONE;
+        }
+        return y == water.spillY ? FILL_SPILL : FILL_FALL;
     }
 
     /**
@@ -110,13 +118,16 @@ public final class ChunkGenColumnCache {
         for (int i = 0; i < 256; i++) {
             CellularIslandDensityFunction.WaterColumn water = state.water[i];
             if (water != null) {
-                top = Math.max(top, Math.max(water.waterLevel, water.seabedY));
+                top = Math.max(top, Math.max(Math.max(water.waterLevel, water.seabedY), water.spillY));
             }
         }
         return top;
     }
 
-    /** Columns outside the prepared chunk: same rules through the per-column lookups. */
+    /**
+     * Columns outside the prepared chunk: basin fluid through the per-column lookups. Noise fill always prepares its
+     * own chunk first, so floor patches and spills are never asked for here.
+     */
     private static int slowBasinFill(int x, int y, int z) {
         if (!CellularIslandDensityFunction.couldHaveWaterAtY(y)) {
             return FILL_NONE;
