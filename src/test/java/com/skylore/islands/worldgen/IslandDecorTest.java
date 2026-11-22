@@ -290,9 +290,9 @@ class IslandDecorTest {
             assertEquals(tor.toString(), IslandDecorFeature.Tor.of(seed).toString(), "shape depends on the seed only");
             assertTrue(tor.count >= 2 && tor.count <= 5, "boulders " + tor.count);
             counts.add(tor.count);
-            assertTrue(tor.radius[0] >= 2.2 && tor.radius[0] <= 3.2, "ground boulder radius " + tor.radius[0]);
+            assertTrue(tor.radius[0] >= 2.3 && tor.radius[0] <= 3.0, "ground boulder radius " + tor.radius[0]);
             for (int k = 1; k < tor.count; k++) {
-                assertTrue(tor.radius[k] >= 1.0 && tor.radius[k] <= 2.4, "radius " + tor.radius[k]);
+                assertTrue(tor.radius[k] >= 1.1 && tor.radius[k] <= 2.1, "radius " + tor.radius[k]);
             }
             int top = Integer.MIN_VALUE;
             int bottom = Integer.MAX_VALUE;
@@ -344,30 +344,43 @@ class IslandDecorTest {
         assertEquals(Set.of(2, 3, 4, 5), counts, "all boulder counts occur");
         assertTrue(tallest <= 7, "tors stay low: tallest " + tallest);
         assertTrue(aspect / n >= 1.3, "tors are wider than tall: " + aspect / n);
-        assertTrue(withGap >= n / 5, "gaps between boulders in only " + withGap + " of " + n);
+        assertTrue(withGap >= n / 3, "gaps between boulders in only " + withGap + " of " + n);
         assertTrue(withOverhang >= n / 10, "stacked overhangs in only " + withOverhang + " of " + n);
     }
 
     /**
-     * No overworld tor block is one that dirt or moss disks and ores target (stone, the stone variants, deepslate,
-     * dirt): a later neighbouring chunk's decoration writes into a tor's chunk, and Geophilic's coarse-dirt disks over
-     * #moss_replaceable capped a stone tor with coarse dirt (see torPalette). Within a boulder the blocks mix: most
-     * boulders of ten or more blocks hold at least two kinds, and both main kinds are common overall.
+     * Tor rock is natural stone that the pack's dirt and moss disks and ores don't target (fix round 1): smooth basalt,
+     * calcite and dripstone, none of them stone, a stone variant, deepslate, a dirt-tag block or cobblestone (which read
+     * as a man-made pile in game). A neighbouring chunk's later decoration writes into a tor's chunk, and Geophilic's
+     * coarse-dirt disks over #moss_replaceable capped a stone tor (see torPalette). Each boulder mixes its blocks (two
+     * kinds or more in nearly all boulders of ten blocks or more), boulders differ in their main rock, and all three
+     * rocks are common overall.
      */
     @Test
-    void torPaletteMixesAndAvoidsDiskTargets() {
+    void torPaletteIsNaturalAndAvoidsDiskTargets() {
         BlockState[] palette = IslandDecorFeature.torPalette(false);
+        assertEquals(Set.of(Blocks.SMOOTH_BASALT, Blocks.CALCITE, Blocks.DRIPSTONE_BLOCK),
+                Set.of(palette[0].getBlock(), palette[1].getBlock(), palette[2].getBlock()));
         Set<Block> banned = Set.of(Blocks.STONE, Blocks.ANDESITE, Blocks.GRANITE, Blocks.DIORITE, Blocks.TUFF, Blocks.DEEPSLATE,
-                Blocks.DIRT, Blocks.COARSE_DIRT, Blocks.GRASS_BLOCK, Blocks.PODZOL, Blocks.ROOTED_DIRT, Blocks.CALCITE);
+                Blocks.DIRT, Blocks.COARSE_DIRT, Blocks.GRASS_BLOCK, Blocks.PODZOL, Blocks.ROOTED_DIRT, Blocks.MOSS_BLOCK,
+                Blocks.COBBLESTONE, Blocks.MOSSY_COBBLESTONE);
         for (BlockState b : palette) {
-            assertFalse(banned.contains(b.getBlock()), "tor block a disk or ore targets: " + b.getBlock());
+            assertFalse(banned.contains(b.getBlock()), "tor block a disk or ore targets, or man-made: " + b.getBlock());
         }
         SplittableRandom rng = new SplittableRandom(3);
         int[] totals = new int[palette.length];
         int boulders = 0;
         int mixed = 0;
+        Set<Integer> mains = new HashSet<>();
+        int toursWithTwoRocks = 0;
         for (int i = 0; i < 200; i++) {
             IslandDecorFeature.Tor tor = IslandDecorFeature.Tor.of(rng.nextInt());
+            Set<Integer> own = new HashSet<>();
+            for (int k = 0; k < tor.count; k++) {
+                mains.add(tor.rock[k]);
+                own.add(tor.rock[k]);
+            }
+            toursWithTwoRocks += own.size() >= 2 ? 1 : 0;
             int[][] perBoulder = new int[tor.count][palette.length];
             for (int dx = -8; dx <= 8; dx++) {
                 for (int dz = -8; dz <= 8; dz++) {
@@ -400,10 +413,50 @@ class IslandDecorTest {
         for (int v : totals) {
             all += v;
         }
-        System.out.println("tor blocks: " + java.util.Arrays.toString(totals) + "; mixed boulders " + mixed + " of " + boulders);
+        System.out.println("tor blocks: " + java.util.Arrays.toString(totals) + "; mixed boulders " + mixed + " of " + boulders
+                + "; tors with boulders of two main rocks " + toursWithTwoRocks + " of 200");
         assertTrue(mixed >= 0.9 * boulders, "boulders mix their blocks: " + mixed + " of " + boulders);
-        assertTrue(totals[0] > 0.25 * all && totals[1] > 0.25 * all, "both main blocks are common: " + java.util.Arrays.toString(totals));
-        assertTrue(totals[2] > 0.03 * all && totals[2] < 0.2 * all, "a few blocks of the third kind: " + java.util.Arrays.toString(totals));
+        assertEquals(Set.of(0, 1, 2), mains, "every rock is some boulder's main rock");
+        assertTrue(toursWithTwoRocks >= 60, "boulders of a tor differ: " + toursWithTwoRocks);
+        for (int v : totals) {
+            assertTrue(v > 0.1 * all, "every rock is common: " + java.util.Arrays.toString(totals));
+        }
+    }
+
+    /**
+     * The ground plane a tor follows (fix round 1): a flat ring gives a level plane at its height, a sloping ring the
+     * slope (so a tor on a hillside isn't buried uphill), a too-steep ring is clamped, one odd ring point (a roof, a
+     * hole) moves the centre at most 2 from the median, and too few valid points give no plane.
+     */
+    @Test
+    void torGroundPlaneFollowsTheSlope() {
+        boolean[] all = new boolean[8];
+        java.util.Arrays.fill(all, true);
+        int[] flat = {70, 70, 70, 70, 70, 70, 70, 70};
+        double[] p = IslandDecorFeature.fitGround(flat, all, 8);
+        assertEquals(70.0, p[0], 1e-9);
+        assertEquals(0.0, p[1], 1e-9);
+        assertEquals(0.0, p[2], 1e-9);
+        int[] slope = new int[8];
+        for (int i = 0; i < 8; i++) {
+            double a = i * Math.PI / 4;
+            slope[i] = 70 + (int) Math.round(0.5 * Math.round(Math.cos(a) * 8));
+        }
+        p = IslandDecorFeature.fitGround(slope, all, 8);
+        assertEquals(70.0, p[0], 0.3);
+        assertEquals(0.5, p[1], 0.1, "slope along x");
+        assertEquals(0.0, p[2], 0.1);
+        int[] steep = new int[8];
+        for (int i = 0; i < 8; i++) {
+            steep[i] = 70 + 3 * (int) Math.round(Math.sin(i * Math.PI / 4) * 8);
+        }
+        p = IslandDecorFeature.fitGround(steep, all, 8);
+        assertEquals(1.0, Math.hypot(p[1], p[2]), 1e-9, "clamped");
+        int[] roof = {70, 70, 70, 70, 90, 70, 70, 70};
+        p = IslandDecorFeature.fitGround(roof, all, 8);
+        assertTrue(Math.abs(p[0] - 70.0) <= 2.0 + 1e-9, "one odd point: centre " + p[0]);
+        boolean[] few = {true, false, true, false, true, false, false, false};
+        assertNull(IslandDecorFeature.fitGround(flat, few, 8));
     }
 
     @Test
