@@ -88,21 +88,27 @@ class IslandSurfaceTest {
     }
 
     /**
-     * Steps must not build walls. Some ground is already steep before any stepping (where the domain warp
-     * stretches a rim, adjacent columns can differ by 5 or 6 blocks), so the check has two parts: where the
-     * unstepped surface changes by 3 or less between neighbours, the stepped surface never changes by more
-     * than 5; and stepping never adds more than 2.5 blocks to any neighbour difference.
+     * Steps must not build walls, with a bound derived from the curve rather than tuned to islands. The step
+     * shift (stepped minus raw) is at most max|g(f)-f| * s * strength = 0.2271 * 6 * 1 = 1.363 in magnitude,
+     * so between any two neighbouring columns the stepped difference exceeds the raw difference by at most
+     * twice that, 2.725, however steep the raw ground is (3.0 here leaves room for step height and strength
+     * drifting slightly between neighbours). Hence stepped <= 5 wherever raw <= 2.2. Checked on every
+     * neighbour pair, steep ones included, on one island of each stepped archetype and a mega island.
      */
     @Test
     void noWallsTallerThanFive() {
         TerrainProbe.useSeed(TerrainProbe.SEED);
-        IslandLayout plain = TerrainProbe.findLayout(l -> l.archetype == 0 && !l.mega, 60);
-        IslandLayout terraced = TerrainProbe.findLayout(l -> l.archetype == 3 && !l.mega, 60);
-        IslandLayout mega = TerrainProbe.findLayout(l -> l.mega, 120);
-        assertNotNull(plain);
-        assertNotNull(terraced);
-        assertNotNull(mega);
-        for (IslandLayout l : new IslandLayout[] {plain, terraced, mega}) {
+        java.util.List<IslandLayout> islands = new java.util.ArrayList<>();
+        for (int a : new int[] {0, 1, 2, 3, 5}) {
+            final int arch = a;
+            IslandLayout l = TerrainProbe.findLayout(x -> x.archetype == arch && !x.mega, 120);
+            assertNotNull(l, "no archetype " + a + " island");
+            islands.add(l);
+        }
+        IslandLayout megaIsland = TerrainProbe.findLayout(l -> l.mega, 120);
+        assertNotNull(megaIsland);
+        islands.add(megaIsland);
+        for (IslandLayout l : islands) {
             int r = l.baseRadius;
             int w = 2 * r + 1;
             double[][] top = new double[w][w];
@@ -115,7 +121,7 @@ class IslandSurfaceTest {
                     double[] g = geometry(l, x, z);
                     if (g != null && g[2] < 0.92) {
                         top[i][j] = IslandSurface.top(l, x, z, g[0], g[1], g[2], g[3], g[4]);
-                        raw[i][j] = unsteppedTop(l, g[0], g[1], x, z, g[3], 0, g[2], g[4]);
+                        raw[i][j] = unsteppedTop(l, g[0], g[1], x, z, g[3], ((l.cellHash >> 16) & 0xFF) * 0.025, g[2], g[4]);
                         ok[i][j] = true;
                     }
                 }
@@ -136,7 +142,7 @@ class IslandSurfaceTest {
                         }
                         double stepped = Math.abs(top[i2][j2] - top[i][j]);
                         double before = Math.abs(raw[i2][j2] - raw[i][j]);
-                        if (before <= 3.0) {
+                        if (before <= 2.2) {
                             worstOnGentle = Math.max(worstOnGentle, stepped);
                         }
                         worstAdded = Math.max(worstAdded, stepped - before);
@@ -147,7 +153,7 @@ class IslandSurfaceTest {
             String who = "archetype " + l.archetype + " mega=" + l.mega;
             assertTrue(checked > 1000, "too few pairs on " + who + ": " + checked);
             assertTrue(worstOnGentle <= 5.0, "wall of " + worstOnGentle + " on gentle ground, " + who);
-            assertTrue(worstAdded <= 2.5, "steps added " + worstAdded + " to a neighbour difference, " + who);
+            assertTrue(worstAdded <= 3.0, "steps added " + worstAdded + " to a neighbour difference, " + who);
         }
     }
 

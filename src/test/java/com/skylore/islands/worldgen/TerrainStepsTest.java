@@ -77,4 +77,28 @@ class TerrainStepsTest {
             }
         }
     }
+
+    @Test
+    void shiftBoundedByCurveDeviation() {
+        for (double s : HEIGHTS) {
+            for (double t = 0; t <= 80; t += 0.05) {
+                assertTrue(Math.abs(TerrainSteps.apply(t, s, 1.0) - t) <= 0.2271 * s + 1e-6, "t=" + t + " s=" + s);
+            }
+        }
+    }
+
+    @Test
+    void strengthRisesWithSlope() {
+        int zeroes = 0;
+        for (int x = -1000; x < 1000; x += 37) {
+            for (int z = -1000; z < 1000; z += 37) {
+                double flat = TerrainSteps.strengthAt(x, z, 0.0, false);
+                assertTrue(TerrainSteps.strengthAt(x, z, 1.0, false) >= flat);
+                if (flat == 0.0) {
+                    zeroes++;
+                }
+            }
+        }
+        assertTrue(zeroes > 0, "no sampled column reaches strength 0 on flat ground");
+    }
 }
