@@ -431,8 +431,9 @@ class GorgeTest {
                     double dist = near[0] + IslandFeatures.GORGE_WALL_JITTER
                             * Math.max(-1, Math.min(1, IslandVolume.surfaceNoise2D(x, z) / 20.0));
                     // The half-width and the step grid's phase wander along the path (Task 11b).
-                    double h = IslandFeatures.gorgeHalfAt(d[IslandFeatures.GD_HEADER], d[IslandFeatures.GD_HEADER + 1], half, near[1]);
-                    double ph = IslandFeatures.gorgePhaseAt(d[IslandFeatures.GD_HEADER], d[IslandFeatures.GD_HEADER + 1], near[1]);
+                    double ws = IslandFeatures.gorgeWanderS(d, x, z, near[0]);
+                    double h = IslandFeatures.gorgeHalfAt(d[IslandFeatures.GD_HEADER], d[IslandFeatures.GD_HEADER + 1], half, ws);
+                    double ph = IslandFeatures.gorgePhaseAt(d[IslandFeatures.GD_HEADER], d[IslandFeatures.GD_HEADER + 1], ws);
                     double wall = dist <= h ? 0.0 : TerrainSteps.apply((dist - h) * 2.5 + ph, 4.0, 0.9) - TerrainSteps.apply(ph, 4.0, 0.9);
                     assertEquals(Math.min(ns[0], floor + wall), ns[1], 1e-9, "at " + x + "," + z + ": " + g.where());
                     if (ns[1] < ns[0]) {
@@ -518,6 +519,57 @@ class GorgeTest {
         assertTrue(meanStd >= 0.8, "the wall foot runs too parallel to the path: std " + meanStd);
         assertTrue(halfSpan >= 3.0 && halfSpan <= 2.0 * IslandFeatures.GORGE_HALF_WANDER + 1e-9, "half-width span " + halfSpan);
         assertTrue(phaseSpan >= 4.0 && phaseSpan <= 2.0 * IslandFeatures.GORGE_PHASE_WANDER + 1e-9, "phase span " + phaseSpan);
+    }
+
+    /**
+     * No seam at the bends (fix round 1): the wander is read at an arclength blended across segments, so between
+     * 4-neighbour columns in a gorge's reach the half-width changes by at most 1 block and the step phase by at most 2.
+     * Read at the nearest point's arclength instead, both jump across the bisector inside every bend. And the designed
+     * surface changes by at most 5 between neighbours (measured 4.6; 5.6 with the nearest point's arclength).
+     */
+    @Test
+    void wallsHaveNoSeamAtBends() {
+        double worstHalf = 0.0;
+        double worstPhase = 0.0;
+        double worstTop = 0.0;
+        int pairs = 0;
+        for (Gorge g : gorges) {
+            double[] d = g.data();
+            double x0 = d[IslandFeatures.GD_HEADER];
+            double z0 = d[IslandFeatures.GD_HEADER + 1];
+            for (int x = (int) d[IslandFeatures.GD_MIN_X]; x <= d[IslandFeatures.GD_MAX_X]; x++) {
+                for (int z = (int) d[IslandFeatures.GD_MIN_Z]; z <= d[IslandFeatures.GD_MAX_Z]; z++) {
+                    double[] near = g.nearest(x, z);
+                    if (near[0] >= g.reach()) {
+                        continue;
+                    }
+                    double s = IslandFeatures.gorgeWanderS(d, x, z, near[0]);
+                    double[] ns = RiverTest.naturalAndShaped(g.layout, x, z);
+                    for (int[] side : new int[][] {{1, 0}, {0, 1}}) {
+                        int nx = x + side[0];
+                        int nz = z + side[1];
+                        double[] nn = g.nearest(nx, nz);
+                        if (nn[0] >= g.reach()) {
+                            continue;
+                        }
+                        double t = IslandFeatures.gorgeWanderS(d, nx, nz, nn[0]);
+                        worstHalf = Math.max(worstHalf, Math.abs(IslandFeatures.gorgeHalfAt(x0, z0, g.half(), s) - IslandFeatures.gorgeHalfAt(x0, z0, g.half(), t)));
+                        worstPhase = Math.max(worstPhase, Math.abs(IslandFeatures.gorgePhaseAt(x0, z0, s) - IslandFeatures.gorgePhaseAt(x0, z0, t)));
+                        double[] other = RiverTest.naturalAndShaped(g.layout, nx, nz);
+                        if (ns != null && other != null && onOwnIsland(g, x, z) && onOwnIsland(g, nx, nz)
+                                && !otherShaping(g, x, z) && !otherShaping(g, nx, nz) && (ns[1] < ns[0] || other[1] < other[0])) {
+                            worstTop = Math.max(worstTop, Math.abs(ns[1] - other[1]));
+                        }
+                        pairs++;
+                    }
+                }
+            }
+        }
+        System.out.println("gorge neighbour changes over " + pairs + " pairs: half " + worstHalf + ", phase " + worstPhase + ", top " + worstTop);
+        assertTrue(pairs > 10000, "too few pairs: " + pairs);
+        assertTrue(worstHalf <= 1.0, "half-width seam of " + worstHalf);
+        assertTrue(worstPhase <= 2.0, "phase seam of " + worstPhase);
+        assertTrue(worstTop <= 5.0, "designed surface jumps " + worstTop);
     }
 
     /**

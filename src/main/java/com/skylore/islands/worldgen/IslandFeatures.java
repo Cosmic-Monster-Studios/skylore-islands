@@ -1478,6 +1478,41 @@ public final class IslandFeatures {
         return 0.7 * Math.sin(s * (Math.PI * 2.0 / GORGE_WANDER_LONG) + a) + 0.3 * Math.sin(s * (Math.PI * 2.0 / GORGE_WANDER_SHORT) + b);
     }
 
+    /** Segments within this much of the nearest one share the wander's arclength (see {@link #gorgeWanderS}). */
+    static final double GORGE_WANDER_BLEND = 6.0;
+
+    /**
+     * The arclength the wall's wander is read at, for column (x, z) at block distance nearest from the path: each
+     * segment's nearest-point arclength, weighted by (1 - (d_i - nearest) / GORGE_WANDER_BLEND)^2. On the inside of a
+     * bend the nearest point jumps from one segment to the next across the bisector, which would put a seam in the
+     * terraces; blended, the arclength runs smoothly across it. Elsewhere only the nearest segment counts (or several
+     * sharing a vertex, at the same arclength).
+     */
+    static double gorgeWanderS(double[] d, int x, int z, double nearest) {
+        int n = (int) d[GD_VERTS];
+        double sum = 0.0;
+        double weights = 0.0;
+        for (int i = 0; i + 1 < n; i++) {
+            int v = GD_HEADER + 3 * i;
+            double ax = d[v];
+            double az = d[v + 1];
+            double vx = d[v + 3] - ax;
+            double vz = d[v + 4] - az;
+            double lenSq = vx * vx + vz * vz;
+            double t = lenSq > 0 ? ((x - ax) * vx + (z - az) * vz) / lenSq : 0.0;
+            t = Math.max(0.0, Math.min(1.0, t));
+            double di = Math.hypot(x - (ax + vx * t), z - (az + vz * t));
+            double f = 1.0 - (di - nearest) / GORGE_WANDER_BLEND;
+            if (f <= 0.0) {
+                continue;
+            }
+            double w = f * f;
+            sum += w * (d[v + 2] + t * (d[v + 5] - d[v + 2]));
+            weights += w;
+        }
+        return weights > 0.0 ? sum / weights : 0.0;
+    }
+
     /** The floor's half-width at arclength s: the gorge's own, wandering by up to {@link #GORGE_HALF_WANDER}. */
     static double gorgeHalfAt(double x0, double z0, double half, double s) {
         return Math.max(GORGE_MIN_WANDER_HALF, half + GORGE_HALF_WANDER * gorgeWander(x0, z0, s, 0x2545F4914F6CDD1DL));
@@ -1643,7 +1678,8 @@ public final class IslandFeatures {
         double dist = Math.sqrt(best) + gorgeWallJitter(macroNoise);
         double x0 = d[GD_HEADER];
         double z0 = d[GD_HEADER + 1];
-        return Math.min(top, floor + gorgeWall(dist, gorgeHalfAt(x0, z0, d[GD_HALF], bestS), gorgePhaseAt(x0, z0, bestS)));
+        double ws = gorgeWanderS(d, x, z, Math.sqrt(best));
+        return Math.min(top, floor + gorgeWall(dist, gorgeHalfAt(x0, z0, d[GD_HALF], ws), gorgePhaseAt(x0, z0, ws)));
     }
 
     /** {@link #deepRamp} for one gorge: 1 out to its reach plus the corners, easing off past them. */
