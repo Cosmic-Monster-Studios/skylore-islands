@@ -357,6 +357,43 @@ public final class StructureIslandPolicy {
         return samples == 0 ? 0.0 : (double) voids / samples;
     }
 
+    /** A piece counts as standing in the island's surface layer when its box reaches from this far under the ground... */
+    public static final int FEATURE_BAND_BELOW = 8;
+    /** ...to this far over it (a piece wholly higher, like a fortress bridge, or deeper, like a mineshaft, doesn't). */
+    public static final int FEATURE_BAND_ABOVE = 2;
+    /** Blocks kept between a piece's box and a feature's footprint. */
+    public static final double FEATURE_MARGIN = 2.0;
+
+    /**
+     * True when any piece standing in the island's surface layer (its box reaches from FEATURE_BAND_BELOW under the
+     * ground at its centre to FEATURE_BAND_ABOVE over it) meets a feature footprint: a pond or river out to its bank, a
+     * waterfall's ledge, a spring chain, a sinkhole's lip or a gorge's cut ({@link IslandFeatures#featureNear}, the
+     * footprint index). One ground sample and one footprint query per piece, at the structure start, never per block.
+     * The layout salt must be bound for the level.
+     */
+    public static boolean piecesMeetFeature(List<StructurePiece> pieces, SurfaceSampler surface, int floorY) {
+        for (StructurePiece piece : pieces) {
+            BoundingBox box = piece.getBoundingBox();
+            int ground = surface.surfaceAt((box.minX() + box.maxX()) >> 1, (box.minZ() + box.maxZ()) >> 1);
+            if (ground <= floorY || box.minY() > ground + FEATURE_BAND_ABOVE || box.maxY() < ground - FEATURE_BAND_BELOW) {
+                continue;
+            }
+            if (boxMeetsFeature(box.minX(), box.minZ(), box.maxX(), box.maxZ())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when a feature footprint comes within {@link #FEATURE_MARGIN} of the block box (inclusive bounds), measured
+     * from the box's centre column with half its diagonal as reach: a circle around the box, so never less than the box.
+     */
+    public static boolean boxMeetsFeature(int minX, int minZ, int maxX, int maxZ) {
+        double reach = Math.hypot(maxX - minX + 1, maxZ - minZ + 1) * 0.5 + FEATURE_MARGIN;
+        return IslandFeatures.featureNear((minX + maxX) >> 1, (minZ + maxZ) >> 1, reach);
+    }
+
     /** Sink at most this far when settling a floating structure onto the ground. */
     public static final int MAX_SETTLE = 40;
 

@@ -137,6 +137,12 @@ public abstract class StructureMixin {
                         pieces.offsetPiecesVertically(-sink);
                     }
                 }
+                // Never on an island feature (ponds, rivers, waterfall ledges, springs, sinkholes, gorges): a structure
+                // there would wall off or drain the water, or stand over a hole. Rejected at this spot.
+                if (StructureIslandPolicy.piecesMeetFeature(pieceList, ground, floorY)) {
+                    cir.setReturnValue(Optional.empty());
+                    return;
+                }
                 cir.setReturnValue(Optional.of(new Structure.GenerationStub(pos, Either.right(pieces))));
             }
             if ((Object) this instanceof WoodlandMansionStructure) {
