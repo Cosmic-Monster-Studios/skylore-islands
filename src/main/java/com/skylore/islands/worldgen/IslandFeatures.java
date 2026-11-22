@@ -141,7 +141,7 @@ public final class IslandFeatures {
     /** Depth below the level at the channel's centre line; 2 for the narrowest channel, 3 for the widest. */
     public static final double RIVER_MIN_DEPTH = 2.0;
     public static final double RIVER_MAX_DEPTH = 3.0;
-    /** Level samples along the path, and the largest single drop between two reaches. */
+    /** Smallest distance between two steps along the path (two step-grid cells). */
     public static final double RIVER_SAMPLE = 6.0;
     /**
      * Candidate step positions sit every RIVER_STEP_GRID blocks, and two steps are at least two grid cells
@@ -150,6 +150,7 @@ public final class IslandFeatures {
     public static final double RIVER_STEP_GRID = 3.0;
     /** Planner cost of a step, so it prefers fewer, bigger drops. */
     private static final double RIVER_STEP_COST = 3.0;
+    /** The largest single drop between two reaches. */
     public static final int RIVER_MAX_DROP = 2;
     /** Valley walls: at most level + 1 + slope * (d - half), blended back to natural ground by d = half + valley. */
     public static final double RIVER_VALLEY = 12.0;
@@ -681,8 +682,10 @@ public final class IslandFeatures {
             if (type == Type.RIVER.ordinal()) {
                 double[] d = riverData(s, o, l.featurePaths);
                 if (inRiverBounds(d, x, z)) {
-                    // Ponds keep their whole reach out of a river's (riverTooClose), so one feature shapes a column.
-                    return shapeRiver(d, l.altitude, x, z, top);
+                    double shaped = shapeRiverIfNear(d, l.altitude, x, z, top);
+                    if (!Double.isNaN(shaped)) {
+                        return shaped;
+                    }
                 }
                 continue;
             }
@@ -866,34 +869,32 @@ public final class IslandFeatures {
         double nEnd = RIVER_END_MIN_NORM + rng.nextDouble() * (RIVER_END_MAX_NORM - RIVER_END_MIN_NORM);
         double poolR = RIVER_POOL_MIN_RADIUS + rng.nextDouble() * (RIVER_POOL_MAX_RADIUS - RIVER_POOL_MIN_RADIUS);
         double slant = (rng.nextDouble() * 2.0 - 1.0) * RIVER_START_SLANT;
-        double[] jitter = new double[RIVER_MAX_SEGMENTS];
+        // One turn per segment after the first (the first leaves at the slant).
+        double[] jitter = new double[RIVER_MAX_SEGMENTS - 1];
         for (int i = 0; i < jitter.length; i++) {
             jitter[i] = (rng.nextDouble() * 2.0 - 1.0) * RIVER_JITTER;
         }
         double depth = RIVER_MIN_DEPTH + (half - RIVER_MIN_HALF) / (RIVER_MAX_HALF - RIVER_MIN_HALF) * (RIVER_MAX_DEPTH - RIVER_MIN_DEPTH);
 
         // Path in warped space, where normDist is natural.
-        double[] warped = new double[(segs + 1) * 2];
         double eff = p.effectiveRadius(Math.cos(a), Math.sin(a));
         double px = l.centerX + Math.cos(a) * n0 * eff;
         double pz = l.centerZ + Math.sin(a) * n0 * eff;
-        warped[0] = px;
-        warped[1] = pz;
         // The pool's bank stays inside RIVER_POOL_MAX_NORM: pull the end in on narrow islands.
         double endEff = p.effectiveRadius(Math.cos(a + slant * 0.5), Math.sin(a + slant * 0.5));
-        nEnd = Math.min(nEnd, RIVER_POOL_MAX_NORM - (pondBankRadius(poolR) * POND_TYPICAL_STRETCH + 1.0) / endEff);
+        nEnd = Math.min(nEnd, RIVER_POOL_MAX_NORM - (riverPoolBank(poolR) * POND_TYPICAL_STRETCH + 1.0) / endEff);
         if (nEnd < RIVER_END_MIN_NORM - 0.04) {
             return false;
         }
         // Segments of at least about 9 blocks: fewer of them on small islands.
         segs = Math.max(RIVER_MIN_SEGMENTS, Math.min(segs, (int) ((nEnd - n0) * endEff / 9.0)));
-        warped = new double[(segs + 1) * 2];
+        double[] warped = new double[(segs + 1) * 2];
         warped[0] = px;
         warped[1] = pz;
         double heading = a + slant;
         for (int i = 1; i <= segs; i++) {
             if (i > 1) {
-                heading += jitter[i - 1];
+                heading += jitter[i - 2];
             }
             double radial = Math.atan2(pz - l.centerZ, px - l.centerX);
             if (Math.abs(Math.IEEEremainder(heading - radial, Math.PI * 2.0)) > RIVER_MAX_OFF_RADIAL) {
@@ -936,7 +937,7 @@ public final class IslandFeatures {
             verts[3 * i + 2] = length;
         }
         // The pool's bank stays inside RIVER_POOL_MAX_NORM: slide the pool back along the last segment until it does.
-        double poolBank = pondBankRadius(poolR);
+        double poolBank = riverPoolBank(poolR);
         int poolX = (int) verts[3 * (n - 1)];
         int poolZ = (int) verts[3 * (n - 1) + 1];
         for (int slide = 0; !poolOnBody(p, poolX, poolZ, poolBank); slide++) {
@@ -1064,10 +1065,11 @@ public final class IslandFeatures {
 
     /**
      * Levels for a block path, packed into the river data array, or null when the ground does not suit. Ground
-     * is sampled every {@link #RIVER_GROUND_STEP} blocks across the channel and its shore. Steps may sit every
-     * {@link #RIVER_SAMPLE} blocks, but not near a bend (the nearest-point arclength jumps on its inner side) nor
-     * near the pool. Each reach sits a block under its lowest ground, the levels never rise downstream, the last
-     * reach is the pool, and walking back from the pool no step drops more than {@link #RIVER_MAX_DROP}.
+     * is sampled every {@link #RIVER_GROUND_STEP} blocks on the centre line and both banks. Reaches sit on a
+     * {@link #RIVER_STEP_GRID} grid, each at most a block under its lowest ground and never rising downstream; the
+     * last is the pool. {@link #stepLevels} then picks the levels: steps at least {@link #RIVER_SAMPLE} apart, none
+     * near a bend (the nearest-point arclength jumps on its inner side) or the pool, each at most
+     * {@link #RIVER_MAX_DROP}.
      */
     private static double[] riverLevels(Placer p, double[] verts, double half, double depth, double poolR, double poolRim) {
         int alt = p.layout.altitude;
@@ -1149,7 +1151,7 @@ public final class IslandFeatures {
                 data[so++] = w;
             }
         }
-        double reach = Math.max(half + RIVER_VALLEY, poolR * (1.0 + POND_WOBBLE) + POND_REACH) + 1.0;
+        double reach = Math.max(half + RIVER_VALLEY, riverPoolReach(poolR)) + 1.0;
         double minX = Double.MAX_VALUE;
         double minZ = Double.MAX_VALUE;
         double maxX = -Double.MAX_VALUE;
@@ -1210,8 +1212,8 @@ public final class IslandFeatures {
     /**
      * Integer levels per reach: each at most upper[r], never rising, ending at pool, dropping only at open
      * boundaries and by at most {@link #RIVER_MAX_DROP}. Among those, a small dynamic programme picks the one
-     * that keeps every reach closest under its ground (squared cut) with the fewest steps. Steps are at least two
-     * reaches apart. Null when no such levels exist.
+     * that keeps every reach closest under its ground (squared cut) with the fewest steps. Two steps are at least
+     * two reaches ({@link #RIVER_SAMPLE} blocks) apart. Null when no such levels exist.
      */
     private static int[] stepLevels(int[] upper, boolean[] open, int pool) {
         int m = upper.length;
@@ -1302,6 +1304,23 @@ public final class IslandFeatures {
     /** Offset of the first step (arclength, level after, sill half-width) in a river data array. */
     static int riverStepOffset(double[] d) {
         return RD_HEADER + 3 * (int) d[RD_VERTS];
+    }
+
+    /**
+     * Block distances from a river's pool centre, whatever the outline does: to the end of its bank floor, and to
+     * where all its shaping has ended. The pool's carve runs {@link #RIVER_SHORE_RING} past its outline and its bank
+     * starts there, so both sit that much further out than a pond's.
+     */
+    static double riverPoolBank(double poolR) {
+        return pondBankRadius(poolR) + RIVER_SHORE_RING;
+    }
+
+    static double riverPoolReach(double poolR) {
+        return pondReach(poolR) + RIVER_SHORE_RING;
+    }
+
+    static double riverPoolReach(double[] d) {
+        return riverPoolReach(d[RD_POOL_R]);
     }
 
     /** Block distance from a river's path at which all its valley shaping has ended. */
@@ -1408,15 +1427,26 @@ public final class IslandFeatures {
      * {@link #RIVER_VALLEY_SLOPE} per block, blended back to natural ground by half + {@link #RIVER_VALLEY}. The
      * pool is carved the same way around its outline.
      */
-    private static double shapeRiver(double[] d, int alt, int x, int z, double top) {
+    /**
+     * The river's shaping at a column inside its bounding box, or NaN outside its reach: the box's corners lie well
+     * off a bent path, where ponds may sit. riverTooClose keeps a pond's whole reach out of this reach, so one feature
+     * shapes a column. Kept out of {@link #surfaceAdjust} so that hot method stays small enough to inline.
+     */
+    private static double shapeRiverIfNear(double[] d, int alt, int x, int z, double top) {
         double[] near = riverNearest(d, x, z);
-        double dist = near[0];
-        double s = near[1];
-        double half = d[RD_HALF];
-        double carve = half + RIVER_SHORE_RING;
         double pdx = x - d[RD_POOL_X];
         double pdz = z - d[RD_POOL_Z];
         double dp = Math.sqrt(pdx * pdx + pdz * pdz);
+        if (near[0] >= riverReach(d) && dp >= riverPoolReach(d)) {
+            return Double.NaN;
+        }
+        return shapeRiver(d, alt, near[0], near[1], pdx, pdz, dp, top);
+    }
+
+    private static double shapeRiver(double[] d, int alt, double dist, double s, double pdx, double pdz, double dp,
+            double top) {
+        double half = d[RD_HALF];
+        double carve = half + RIVER_SHORE_RING;
         double poolCarve = poolOutline(d, pdx, pdz, dp) + RIVER_SHORE_RING;
         double ldPool = d[RD_POOL_LEVEL] - alt;
         boolean inPool = dp < poolCarve;
@@ -1524,7 +1554,7 @@ public final class IslandFeatures {
 
     /** True when the river's channel plus bank, or its pool's bank, comes within reach blocks of the column. */
     private static boolean riverBankNear(double[] d, int x, int z, double reach) {
-        if (Math.hypot(x - d[RD_POOL_X], z - d[RD_POOL_Z]) < pondBankRadius(d[RD_POOL_R]) + reach) {
+        if (Math.hypot(x - d[RD_POOL_X], z - d[RD_POOL_Z]) < riverPoolBank(d[RD_POOL_R]) + reach) {
             return true;
         }
         return riverNearest(d, x, z)[0] < d[RD_HALF] + RIVER_BANK + reach;
@@ -1538,7 +1568,7 @@ public final class IslandFeatures {
                 continue;
             }
             double[] d = p.paths.get((int) s[o + EXTRA_B]);
-            if (Math.hypot(bx - d[RD_POOL_X], bz - d[RD_POOL_Z]) < reach + pondReach(d[RD_POOL_R])
+            if (Math.hypot(bx - d[RD_POOL_X], bz - d[RD_POOL_Z]) < reach + riverPoolReach(d)
                     || riverNearest(d, bx, bz)[0] < reach + riverReach(d)) {
                 return true;
             }
@@ -1629,7 +1659,7 @@ public final class IslandFeatures {
                 }
             }
         }
-        double poolReach = pondReach(d[RD_POOL_R]);
+        double poolReach = riverPoolReach(d);
         for (double rr = 0.0; rr <= poolReach + 2.0; rr += 3.0) {
             int m = Math.max(1, (int) Math.ceil(rr * Math.PI * 2.0 / 3.0));
             for (int i = 0; i < m; i++) {

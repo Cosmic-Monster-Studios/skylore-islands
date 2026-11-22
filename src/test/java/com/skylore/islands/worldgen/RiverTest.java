@@ -4,6 +4,7 @@ import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.IslandFeatures.Type;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.WaterColumn;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -51,14 +52,19 @@ class RiverTest {
 
     @BeforeAll
     static void findRivers() {
+        rivers = riversNearOrigin(RIVERS);
+        assertEquals(RIVERS, rivers.size(), "not enough rivers near the origin");
+    }
+
+    private static List<River> riversNearOrigin(int wanted) {
         TerrainProbe.useSeed(TerrainProbe.SEED + 1);
         TerrainProbe.layoutOfCell(0, 0);
         com.skylore.islands.worldgen.IslandLayout.layoutContaining(0, 0);
         TerrainProbe.useSeed(TerrainProbe.SEED);
-        rivers = new ArrayList<>();
-        for (int r = 0; r <= 40 && rivers.size() < RIVERS; r++) {
-            for (int cx = -r; cx <= r && rivers.size() < RIVERS; cx++) {
-                for (int cz = -r; cz <= r && rivers.size() < RIVERS; cz++) {
+        List<River> out = new ArrayList<>();
+        for (int r = 0; r <= 40 && out.size() < wanted; r++) {
+            for (int cx = -r; cx <= r && out.size() < wanted; cx++) {
+                for (int cz = -r; cz <= r && out.size() < wanted; cz++) {
                     if (Math.max(Math.abs(cx), Math.abs(cz)) != r) {
                         continue;
                     }
@@ -67,15 +73,20 @@ class RiverTest {
                         continue;
                     }
                     double[] s = IslandFeatures.sites(l);
-                    for (int o = 0; o < s.length && rivers.size() < RIVERS; o += IslandFeatures.STRIDE) {
+                    for (int o = 0; o < s.length && out.size() < wanted; o += IslandFeatures.STRIDE) {
                         if ((int) s[o + IslandFeatures.TYPE] == Type.RIVER.ordinal()) {
-                            rivers.add(new River(l, o));
+                            out.add(new River(l, o));
                         }
                     }
                 }
             }
         }
-        assertEquals(RIVERS, rivers.size(), "not enough rivers near the origin");
+        return out;
+    }
+
+    @AfterEach
+    void clearConfig() {
+        SkyloreConfig.clearTestOverride();
     }
 
     private static WaterColumn featureColumn(River r, int x, int z) {
@@ -100,6 +111,87 @@ class RiverTest {
 
     @Test
     void containmentHolds() {
+        checkContainment(rivers);
+    }
+
+    /** The same checks under the pack's config (cell 512, altitude 60-260, radius 65-230), where islands are bigger. */
+    @Test
+    void containmentHoldsOnPackConfig() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        List<River> pack = riversNearOrigin(RIVERS);
+        assertEquals(RIVERS, pack.size(), "not enough rivers near the origin on pack config");
+        checkContainment(pack);
+    }
+
+    /**
+     * A river's bounding box reaches well past its valley on a bent path, and ponds may sit there: their columns
+     * must get the pond's shaping, exactly as if the river were not there.
+     */
+    @Test
+    void pondsInsideRiverBoundsKeepTheirShape() {
+        int inBox = 0;
+        for (int cx = -40; cx <= 40; cx++) {
+            for (int cz = -40; cz <= 40; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l == null) {
+                    continue;
+                }
+                double[] s = IslandFeatures.sites(l);
+                double[][] paths = IslandFeatures.paths(l);
+                List<double[]> riverData = new ArrayList<>();
+                List<Integer> ponds = new ArrayList<>();
+                for (int o = 0; o < s.length; o += IslandFeatures.STRIDE) {
+                    if ((int) s[o] == Type.RIVER.ordinal()) {
+                        riverData.add(IslandFeatures.riverData(s, o, paths));
+                    } else if ((int) s[o] == Type.POND.ordinal()) {
+                        ponds.add(o);
+                    }
+                }
+                if (riverData.isEmpty() || ponds.isEmpty()) {
+                    continue;
+                }
+                // Columns of each pond's reach, with what surfaceAdjust gives now and with the river removed.
+                List<int[]> cols = new ArrayList<>();
+                List<Double> actual = new ArrayList<>();
+                for (int o : ponds) {
+                    int bx = (int) s[o + IslandFeatures.HEADING];
+                    int bz = (int) s[o + IslandFeatures.EXTRA_B];
+                    int reach = (int) Math.ceil(IslandFeatures.pondReach(s[o + IslandFeatures.EXTRA_A]));
+                    for (int x = bx - reach; x <= bx + reach; x += 2) {
+                        for (int z = bz - reach; z <= bz + reach; z += 2) {
+                            cols.add(new int[] {x, z});
+                            var w = warp(x, z);
+                            actual.add(IslandFeatures.surfaceAdjust(l, x, z, w.wx, w.wz, 20.0));
+                            for (double[] d : riverData) {
+                                if (x >= d[IslandFeatures.RD_MIN_X] && x <= d[IslandFeatures.RD_MAX_X]
+                                        && z >= d[IslandFeatures.RD_MIN_Z] && z <= d[IslandFeatures.RD_MAX_Z]) {
+                                    inBox++;
+                                }
+                            }
+                        }
+                    }
+                }
+                double[] pondOnly = new double[ponds.size() * IslandFeatures.STRIDE];
+                for (int i = 0; i < ponds.size(); i++) {
+                    System.arraycopy(s, ponds.get(i), pondOnly, i * IslandFeatures.STRIDE, IslandFeatures.STRIDE);
+                }
+                try {
+                    IslandFeatures.publish(l, pondOnly, new double[0][]);
+                    for (int i = 0; i < cols.size(); i++) {
+                        int[] c = cols.get(i);
+                        var w = warp(c[0], c[1]);
+                        assertEquals(IslandFeatures.surfaceAdjust(l, c[0], c[1], w.wx, w.wz, 20.0), actual.get(i), 0.0,
+                                "pond shaping lost at " + c[0] + "," + c[1] + " on cell " + cx + "," + cz);
+                    }
+                } finally {
+                    IslandFeatures.publish(l, s, paths);
+                }
+            }
+        }
+        assertTrue(inBox > 0, "no pond column inside a river's bounding box: the test would pass vacuously");
+    }
+
+    private static void checkContainment(List<River> rivers) {
         for (River r : rivers) {
             double[] d = r.data();
             double length = d[IslandFeatures.RD_LENGTH];
@@ -273,7 +365,7 @@ class RiverTest {
                 for (int z = (int) d[IslandFeatures.RD_MIN_Z]; z <= d[IslandFeatures.RD_MAX_Z]; z++) {
                     double[] near = IslandFeatures.riverNearest(d, x, z);
                     double pool = Math.hypot(x - d[IslandFeatures.RD_POOL_X], z - d[IslandFeatures.RD_POOL_Z]);
-                    if (near[0] > half + IslandFeatures.RIVER_BANK && pool > IslandFeatures.pondBankRadius(d[IslandFeatures.RD_POOL_R])) {
+                    if (near[0] > half + IslandFeatures.RIVER_BANK && pool > IslandFeatures.riverPoolBank(d[IslandFeatures.RD_POOL_R])) {
                         continue;
                     }
                     var w = warp(x, z);
@@ -353,7 +445,7 @@ class RiverTest {
                 double pool = Math.hypot(px - d[IslandFeatures.RD_POOL_X], pz - d[IslandFeatures.RD_POOL_Z]);
                 double pondReach = IslandFeatures.pondReach(s[o + IslandFeatures.EXTRA_A]);
                 assertTrue(gap >= pondReach + IslandFeatures.riverReach(d), "pond at " + px + "," + pz + " in the valley of " + r.where());
-                assertTrue(pool >= pondReach + IslandFeatures.pondReach(d[IslandFeatures.RD_POOL_R]), "pond at " + px + "," + pz + " on the pool of " + r.where());
+                assertTrue(pool >= pondReach + IslandFeatures.riverPoolReach(d), "pond at " + px + "," + pz + " on the pool of " + r.where());
             }
         }
     }
