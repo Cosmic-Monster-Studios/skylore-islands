@@ -15,6 +15,7 @@
     "OceanMonumentStructureMixin",
     "SkyWaterStructureMixin",
     "StructurePiecesBuilderAccessor",
+    "PoolElementStructurePieceMixin",
     "NoiseChunkMixin",
     "FlowingFluidMixin",
     "WorldCarverMixin",
