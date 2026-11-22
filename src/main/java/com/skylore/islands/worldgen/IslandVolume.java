@@ -158,7 +158,7 @@ public final class IslandVolume {
         double macroNoise = surfaceNoise2D(x, z);
 
         contrib.topThickness = IslandSurface.top(layout, wx, wz, normDist, angle, smoothHoriz, macroNoise,
-                IslandSurface.topSurfaceNoise(x, z));
+                IslandSurface.topSurfaceNoise(x, z), x, z);
         contrib.bottomBase = islandDepth * Math.pow(smoothHoriz, 1.35) + macroNoise * smoothHoriz;
         if (IslandLayout.isLargeLand(layout)) {
             contrib.bottomBase += spireDepth(x, z, smoothHoriz, contrib.bottomBase);

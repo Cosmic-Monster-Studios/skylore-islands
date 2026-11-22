@@ -38,6 +38,12 @@ class IslandSurfaceTest {
         }
     }
 
+    /**
+     * Guards everything except the step shaping itself: the old formula is kept verbatim minus the fixed
+     * terrace, with the shared step hook applied where the real code applies it. Ocean bowls and the
+     * archetype 1 lake interior never pass through the hook and negative tops come back untouched, so basins
+     * and water levels are still compared against the original arithmetic.
+     */
     @Test
     void topThicknessUnchangedByExtraction() {
         int compared = 0;
@@ -81,6 +87,70 @@ class IslandSurfaceTest {
         TerrainProbe.useSeed(TerrainProbe.SEED);
     }
 
+    /**
+     * Steps must not build walls. Some ground is already steep before any stepping (where the domain warp
+     * stretches a rim, adjacent columns can differ by 5 or 6 blocks), so the check has two parts: where the
+     * unstepped surface changes by 3 or less between neighbours, the stepped surface never changes by more
+     * than 5; and stepping never adds more than 2.5 blocks to any neighbour difference.
+     */
+    @Test
+    void noWallsTallerThanFive() {
+        TerrainProbe.useSeed(TerrainProbe.SEED);
+        IslandLayout plain = TerrainProbe.findLayout(l -> l.archetype == 0 && !l.mega, 60);
+        IslandLayout terraced = TerrainProbe.findLayout(l -> l.archetype == 3 && !l.mega, 60);
+        IslandLayout mega = TerrainProbe.findLayout(l -> l.mega, 120);
+        assertNotNull(plain);
+        assertNotNull(terraced);
+        assertNotNull(mega);
+        for (IslandLayout l : new IslandLayout[] {plain, terraced, mega}) {
+            int r = l.baseRadius;
+            int w = 2 * r + 1;
+            double[][] top = new double[w][w];
+            double[][] raw = new double[w][w];
+            boolean[][] ok = new boolean[w][w];
+            for (int i = 0; i < w; i++) {
+                for (int j = 0; j < w; j++) {
+                    int x = l.centerX - r + i;
+                    int z = l.centerZ - r + j;
+                    double[] g = geometry(l, x, z);
+                    if (g != null && g[2] < 0.92) {
+                        top[i][j] = IslandSurface.top(l, x, z, g[0], g[1], g[2], g[3], g[4]);
+                        raw[i][j] = unsteppedTop(l, g[0], g[1], x, z, g[3], 0, g[2], g[4]);
+                        ok[i][j] = true;
+                    }
+                }
+            }
+            int checked = 0;
+            double worstOnGentle = 0;
+            double worstAdded = 0;
+            for (int i = 0; i < w - 1; i++) {
+                for (int j = 0; j < w - 1; j++) {
+                    if (!ok[i][j]) {
+                        continue;
+                    }
+                    for (int[] d : new int[][] {{1, 0}, {0, 1}}) {
+                        int i2 = i + d[0];
+                        int j2 = j + d[1];
+                        if (!ok[i2][j2]) {
+                            continue;
+                        }
+                        double stepped = Math.abs(top[i2][j2] - top[i][j]);
+                        double before = Math.abs(raw[i2][j2] - raw[i][j]);
+                        if (before <= 3.0) {
+                            worstOnGentle = Math.max(worstOnGentle, stepped);
+                        }
+                        worstAdded = Math.max(worstAdded, stepped - before);
+                        checked++;
+                    }
+                }
+            }
+            String who = "archetype " + l.archetype + " mega=" + l.mega;
+            assertTrue(checked > 1000, "too few pairs on " + who + ": " + checked);
+            assertTrue(worstOnGentle <= 5.0, "wall of " + worstOnGentle + " on gentle ground, " + who);
+            assertTrue(worstAdded <= 2.5, "steps added " + worstAdded + " to a neighbour difference, " + who);
+        }
+    }
+
     /** Returns {wx, wz, normDist, angle, smoothHoriz} or null off the body. */
     private static double[] geometry(IslandLayout l, int x, int z) {
         com.skylore.islands.worldgen.IslandLayout.WarpedPoint wp = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z,
@@ -108,6 +178,17 @@ class IslandSurfaceTest {
     /** Verbatim copy of the pre-extraction fillBodyThickness top formula. */
     private static double oldTopThickness(IslandLayout layout, double wx, double wz, int x, int z, double angle,
             double phase1, double normDist, double smoothHoriz) {
+        return oldTopThickness(layout, wx, wz, x, z, angle, phase1, normDist, smoothHoriz, true);
+    }
+
+    /** The same surface with step shaping off, river carving included. */
+    private static double unsteppedTop(IslandLayout layout, double wx, double wz, int x, int z, double angle,
+            double phase1, double normDist, double smoothHoriz) {
+        return oldTopThickness(layout, wx, wz, x, z, angle, phase1, normDist, smoothHoriz, false);
+    }
+
+    private static double oldTopThickness(IslandLayout layout, double wx, double wz, int x, int z, double angle,
+            double phase1, double normDist, double smoothHoriz, boolean steps) {
         int archetype = layout.archetype;
         boolean isMega = layout.mega;
         long cellHash = layout.cellHash;
@@ -138,15 +219,18 @@ class IslandSurfaceTest {
             } else if (normDist < 0.78) {
                 double mountainRatio = (normDist - 0.45) / 0.33;
                 double mountainHeight = -4.0 + 36.0 * Math.sin(mountainRatio * (Math.PI / 2.0));
-                topThickness = mountainHeight + (topSurfaceNoise + macroNoise * 0.3) * smoothHoriz;
+                double mountain = mountainHeight + (topSurfaceNoise + macroNoise * 0.3) * smoothHoriz;
+                topThickness = steps ? IslandSurface.applySteps(layout, x, z, mountain, smoothHoriz) : mountain;
             } else {
                 double outerRatio = (normDist - 0.78) / 0.22;
                 double outerHeight = 32.0 * Math.cos(outerRatio * (Math.PI / 2.0));
-                topThickness = outerHeight + (topSurfaceNoise + macroNoise * 0.3) * smoothHoriz;
+                double outer = outerHeight + (topSurfaceNoise + macroNoise * 0.3) * smoothHoriz;
+                topThickness = steps ? IslandSurface.applySteps(layout, x, z, outer, smoothHoriz) : outer;
             }
         } else if (archetype == 5) {
             double swampNoise = FastNoise.noise2D(wx * 0.04, wz * 0.04, 801);
             double baseTop = (islandHeight * 0.6) * Math.pow(smoothHoriz, 0.7) + (topSurfaceNoise + macroNoise * 0.4) * smoothHoriz;
+            baseTop = steps ? IslandSurface.applySteps(layout, x, z, baseTop, smoothHoriz) : baseTop;
             if (normDist < 0.60 && swampNoise < -0.15) {
                 topThickness = baseTop - 3.0 * (-0.15 - swampNoise) * (1.0 - normDist / 0.60);
             } else {
@@ -163,13 +247,10 @@ class IslandSurfaceTest {
             if (archetype == 2 && IslandVolume.hasNetherSpine(layout)) {
                 baseTop *= 1.0 + 0.70 * Math.abs(Math.sin(5.0 * angle + phase1));
             }
-            if (archetype == 3 && !isMega) {
-                double step = IslandVolume.hasStrongTerrace(layout) ? 4.0 : 7.0;
-                baseTop = Math.floor(Math.max(0.0, baseTop) / step) * step;
-            }
             if (IslandVolume.hasAshPlateau(layout)) {
                 baseTop *= 0.55;
             }
+            baseTop = steps ? IslandSurface.applySteps(layout, x, z, baseTop, smoothHoriz) : baseTop;
             boolean hasRiver = ((cellHash >> 9) & 3) == 0 && layout.baseRadius >= 75;
             if (hasRiver && normDist < 0.55) {
                 double riverNoise = Math.abs(FastNoise.noise2D(wx * 0.012 + 500, wz * 0.012 + 500, 701));

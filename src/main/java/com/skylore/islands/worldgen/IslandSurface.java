@@ -22,18 +22,19 @@ public final class IslandSurface {
      */
     public static double baseTop(CellularIslandDensityFunction.IslandLayout layout, int x, int z, double wx, double wz,
             double normDist, double angle, double smoothHoriz) {
-        return baseTop(layout, normDist, angle, smoothHoriz, IslandVolume.surfaceNoise2D(x, z), topSurfaceNoise(x, z));
+        return baseTop(layout, normDist, angle, smoothHoriz, IslandVolume.surfaceNoise2D(x, z), topSurfaceNoise(x, z), x, z);
     }
 
     /** Same as the public overload with both surface noises already computed by the caller. */
     static double baseTop(CellularIslandDensityFunction.IslandLayout layout, double normDist, double angle,
-            double smoothHoriz, double macroNoise, double topSurfaceNoise) {
+            double smoothHoriz, double macroNoise, double topSurfaceNoise, int x, int z) {
         int archetype = layout.archetype;
         long cellHash = layout.cellHash;
         double islandHeight = layout.mega ? 80.0 : (archetype == 4 ? 48.0 : 34.0 + ((cellHash >> 3) & 15));
         double detail = topSurfaceNoise + macroNoise * 0.3;
 
         if (archetype == 4) {
+            // Ocean bowls are never stepped.
             if (normDist < 0.70) {
                 double seabedRatio = normDist / 0.70;
                 double basinDepth = 26.0 * (1.0 - Math.pow(seabedRatio, 1.5));
@@ -55,14 +56,16 @@ public final class IslandSurface {
             } else if (normDist < 0.78) {
                 double mountainRatio = (normDist - 0.45) / 0.33;
                 double mountainHeight = -4.0 + 36.0 * Math.sin(mountainRatio * (Math.PI / 2.0));
-                return mountainHeight + detail * smoothHoriz;
+                return applySteps(layout, x, z, mountainHeight + detail * smoothHoriz, smoothHoriz);
             } else {
                 double outerRatio = (normDist - 0.78) / 0.22;
                 double outerHeight = 32.0 * Math.cos(outerRatio * (Math.PI / 2.0));
-                return outerHeight + detail * smoothHoriz;
+                return applySteps(layout, x, z, outerHeight + detail * smoothHoriz, smoothHoriz);
             }
         } else if (archetype == 5) {
-            return (islandHeight * 0.6) * Math.pow(smoothHoriz, 0.7) + (topSurfaceNoise + macroNoise * 0.4) * smoothHoriz;
+            return applySteps(layout, x, z,
+                    (islandHeight * 0.6) * Math.pow(smoothHoriz, 0.7) + (topSurfaceNoise + macroNoise * 0.4) * smoothHoriz,
+                    smoothHoriz);
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;
@@ -76,25 +79,40 @@ public final class IslandSurface {
         if (archetype == 2 && IslandVolume.hasNetherSpine(layout)) {
             baseTop *= 1.0 + 0.70 * Math.abs(Math.sin(5.0 * angle + phase1));
         }
-        if (archetype == 3 && !layout.mega) {
-            double step = IslandVolume.hasStrongTerrace(layout) ? 4.0 : 7.0;
-            baseTop = Math.floor(Math.max(0.0, baseTop) / step) * step;
-        }
         if (IslandVolume.hasAshPlateau(layout)) {
             baseTop *= 0.55;
         }
-        return baseTop;
+        return applySteps(layout, x, z, baseTop, smoothHoriz);
+    }
+
+    /**
+     * Soft ledges on land (never below water level). Archetype 3 always steps strongly. Callers pass the
+     * archetype 1 and 5 land tops only; archetype 4 never reaches here.
+     */
+    static double applySteps(CellularIslandDensityFunction.IslandLayout layout, int x, int z, double top,
+            double smoothHoriz) {
+        if (top <= 0.0) {
+            return top;
+        }
+        boolean terraced = layout.archetype == 3;
+        double h = TerrainSteps.stepHeightAt(x, z);
+        if (terraced) {
+            double t = (h - TerrainSteps.MIN_STEP) / (TerrainSteps.MAX_STEP - TerrainSteps.MIN_STEP);
+            h = IslandVolume.hasStrongTerrace(layout) ? 3.0 + t : 4.0 + 2.0 * t;
+        }
+        double strength = TerrainSteps.strengthAt(x, z, 1.0 - smoothHoriz * smoothHoriz, terraced);
+        return TerrainSteps.apply(top, h, strength);
     }
 
     /** {@link #baseTop} plus river and swamp-pool carving. */
     public static double top(CellularIslandDensityFunction.IslandLayout layout, int x, int z, double wx, double wz,
             double normDist, double angle, double smoothHoriz) {
-        return top(layout, wx, wz, normDist, angle, smoothHoriz, IslandVolume.surfaceNoise2D(x, z), topSurfaceNoise(x, z));
+        return top(layout, wx, wz, normDist, angle, smoothHoriz, IslandVolume.surfaceNoise2D(x, z), topSurfaceNoise(x, z), x, z);
     }
 
     static double top(CellularIslandDensityFunction.IslandLayout layout, double wx, double wz, double normDist,
-            double angle, double smoothHoriz, double macroNoise, double topSurfaceNoise) {
-        double baseTop = baseTop(layout, normDist, angle, smoothHoriz, macroNoise, topSurfaceNoise);
+            double angle, double smoothHoriz, double macroNoise, double topSurfaceNoise, int x, int z) {
+        double baseTop = baseTop(layout, normDist, angle, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
         int archetype = layout.archetype;
         if (archetype == 5) {
             if (normDist < 0.60) {
