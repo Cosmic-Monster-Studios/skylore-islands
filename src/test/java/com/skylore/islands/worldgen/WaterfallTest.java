@@ -164,6 +164,13 @@ class WaterfallTest {
                 int part = r.part(x, z);
                 boolean lip = part == IslandFeatures.RIVER_FALL;
                 assertEquals(lip, IslandFeatures.isWaterfallColumn(x, z), "isWaterfallColumn at " + x + "," + z + ": " + r.where());
+                // The mixin's exemption: the fall only, over the pool (P < y <= U), never down through the bed and ledge.
+                int pl = (int) d[IslandFeatures.RD_POOL_LEVEL];
+                int up = (int) d[fo(d) + IslandFeatures.FD_UPPER];
+                for (int y = pl - 3; y <= up + 2; y++) {
+                    assertEquals(lip && y > pl && y <= up, IslandFeatures.isWaterfallBlock(x, y, z),
+                            "isWaterfallBlock at " + x + "," + y + "," + z + ": " + r.where());
+                }
                 if (part == IslandFeatures.RIVER_NONE || RiverTest.featureColumn(r, x, z) == null) {
                     continue;
                 }
@@ -493,6 +500,35 @@ class WaterfallTest {
                 checked++;
             }
             assertTrue(checked > 100, "too few ledge columns: " + r.where());
+        }
+    }
+
+    /**
+     * IslandVolume drops an island past its skip radius before adding its ledge, so every ledge column (the disc grown
+     * by LEDGE_ISLAND_GROW) must warp to within it, or the ledge's outer rock would be cut off under the pool.
+     */
+    @Test
+    void ledgeInsideSkipRadius() {
+        checkSkipRadius(falls);
+    }
+
+    @Test
+    void ledgeInsideSkipRadiusOnPackConfig() {
+        checkSkipRadius(packFalls());
+    }
+
+    private static void checkSkipRadius(List<River> rivers) {
+        for (River r : rivers) {
+            double[] d = r.data();
+            double skip = com.skylore.islands.worldgen.IslandLayout.layoutSkipRadius(r.layout());
+            for (int[] c : columns(d)) {
+                if (!IslandFeatures.ledgeNear(d, c[0], c[1], 0.0)) {
+                    continue;
+                }
+                var w = com.skylore.islands.worldgen.IslandLayout.warpedPoint(c[0], c[1], SkyloreConfig.cellSize());
+                assertTrue(Math.hypot(w.wx - r.layout().centerX, w.wz - r.layout().centerZ) <= skip,
+                        "ledge column " + c[0] + "," + c[1] + " past the skip radius: " + r.where());
+            }
         }
     }
 

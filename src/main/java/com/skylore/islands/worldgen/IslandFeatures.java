@@ -755,7 +755,10 @@ public final class IslandFeatures {
     public static final int FD_LEDGE_BASE = 8;
     public static final int FD_STRIDE = 9;
 
-    /** Per-layout ledge records ({@code featureLedges}): ledge x, z, radius, base y, mouth x, z, axis x, z, data index. */
+    /**
+     * Per-layout ledge records ({@code featureLedges}): ledge x, z, radius, base y, mouth x, z, axis x, z, data index,
+     * mouth level U, catch-pool level P.
+     */
     public static final int LG_X = 0;
     public static final int LG_Z = 1;
     public static final int LG_R = 2;
@@ -765,7 +768,9 @@ public final class IslandFeatures {
     public static final int LG_AXIS_X = 6;
     public static final int LG_AXIS_Z = 7;
     public static final int LG_DATA = 8;
-    public static final int LEDGE_STRIDE = 9;
+    public static final int LG_UPPER = 9;
+    public static final int LG_POOL = 10;
+    public static final int LEDGE_STRIDE = 11;
 
     private static final long SITE_SALT = 0x5EEDF00DL;
     private static final double[] NO_SITES = new double[0];
@@ -889,6 +894,8 @@ public final class IslandFeatures {
             out[at + LG_AXIS_X] = d[fo + FD_AXIS_X];
             out[at + LG_AXIS_Z] = d[fo + FD_AXIS_Z];
             out[at + LG_DATA] = s[o + EXTRA_B];
+            out[at + LG_UPPER] = d[fo + FD_UPPER];
+            out[at + LG_POOL] = d[RD_POOL_LEVEL];
         }
         return out;
     }
@@ -3631,7 +3638,8 @@ public final class IslandFeatures {
                 }
             }
         }
-        if (fallTouchesOtherIsland(l, lx, lz, r)) {
+        // IslandVolume drops the island past its skip radius before it adds a ledge: every ledge column stays inside it.
+        if (ledgePastSkipRadius(l, lx, lz, r + LEDGE_ISLAND_GROW) || fallTouchesOtherIsland(l, lx, lz, r)) {
             return false;
         }
         // The waterfall block, the catch pool, and bounds over the pool's reach and the ledge.
@@ -3765,6 +3773,32 @@ public final class IslandFeatures {
             return null;
         }
         return out;
+    }
+
+    /**
+     * True when any column of the disc (blocks) warps farther from the island's centre than its skip radius, past which
+     * {@code IslandVolume.buildColumnDensity} drops the island (and so the ledge) before adding contributions. Every
+     * column of the disc's rim and a ring halfway in is tested, so no column slips between samples.
+     */
+    static boolean ledgePastSkipRadius(CellularIslandDensityFunction.IslandLayout l, double cx, double cz, double rad) {
+        double skip = IslandLayout.layoutSkipRadius(l);
+        int r = (int) Math.ceil(rad);
+        for (int x = (int) Math.floor(cx) - r; x <= (int) Math.ceil(cx) + r; x++) {
+            for (int z = (int) Math.floor(cz) - r; z <= (int) Math.ceil(cz) + r; z++) {
+                double dx = x - cx;
+                double dz = z - cz;
+                double d = Math.sqrt(dx * dx + dz * dz);
+                if (d >= rad || d < rad * 0.5 - 1.0) {
+                    continue;
+                }
+                double wx = x + IslandLayout.warpOffsetX(x, z) - l.centerX;
+                double wz = z + IslandLayout.warpOffsetZ(x, z) - l.centerZ;
+                if (wx * wx + wz * wz > skip * skip) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -5012,11 +5046,24 @@ public final class IslandFeatures {
     }
 
     /**
-     * True on a rim waterfall's lip columns, the three that hold its spill and falling water: the only columns where
+     * True on a rim waterfall's lip columns, the three that hold its spill and falling water: the columns where
      * FlowingFluidMixin lets water fall into open air. One cached layout lookup, then an empty array for every island
      * without a waterfall; the layout salt must be bound.
      */
     public static boolean isWaterfallColumn(int x, int z) {
+        return waterfallFall(x, z, Integer.MIN_VALUE, false);
+    }
+
+    /**
+     * True for a block of a lip column's fall, over the catch pool and up to the spill (P &lt; y &lt;= U): the only
+     * blocks FlowingFluidMixin lets water fall into. Below the pool's level the exemption ends, so water dug down to
+     * through the pool's bed and the ledge is blocked like anywhere else.
+     */
+    public static boolean isWaterfallBlock(int x, int y, int z) {
+        return waterfallFall(x, z, y, true);
+    }
+
+    private static boolean waterfallFall(int x, int z, int y, boolean checkY) {
         CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutContaining(x, z);
         if (l == null || l.baseRadius < 75 || !eligible(Type.WATERFALL, l)) {
             return false;
@@ -5027,7 +5074,8 @@ public final class IslandFeatures {
             int az = (int) g[o + LG_AXIS_Z];
             int dx = x - (int) g[o + LG_MOUTH_X];
             int dz = z - (int) g[o + LG_MOUTH_Z];
-            if (dx * ax + dz * az == 1 && Math.abs(-dx * az + dz * ax) <= 1) {
+            if (dx * ax + dz * az == 1 && Math.abs(-dx * az + dz * ax) <= 1
+                    && (!checkY || (y > g[o + LG_POOL] && y <= g[o + LG_UPPER]))) {
                 return true;
             }
         }

@@ -47,11 +47,11 @@ public abstract class FlowingFluidMixin {
             ci.cancel();
             return;
         }
-        // A rim waterfall's lip columns are the one place water may fall into open air (onto its catch pool).
+        // A rim waterfall's lip columns, over its catch pool, are the one place water may fall into open air.
         if (direction == Direction.DOWN && blockState.isAir()
                 && !CellularIslandDensityFunction.isInsideWaterBasin(pos.getX(), pos.getY(), pos.getZ())
                 && !hasSupportWithin(level, pos, 3, fluidState)
-                && !IslandFeatures.isWaterfallColumn(pos.getX(), pos.getZ())) {
+                && !IslandFeatures.isWaterfallBlock(pos.getX(), pos.getY(), pos.getZ())) {
             ci.cancel();
         }
     }
