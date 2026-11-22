@@ -6,7 +6,6 @@ import com.skylore.islands.worldgen.ChunkOccupancy;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.ServerLevelAccessor;
@@ -20,9 +19,11 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Water must stay on islands. Flow into empty sky and long cliff sheets
+ * Fluids must stay on islands. Flow into empty sky and long cliff sheets
  * cause huge fluid-tick lag. Short on-island waterfalls are still allowed, and so are the rim waterfalls'
- * lip columns (falling onto their catch pool on a ledge, which counts as island).
+ * lip columns (falling onto their catch pool on a ledge, which counts as island). Every flowing fluid is held,
+ * modded ones too (Biomes O' Plenty's blood springs pour off Nether islands otherwise); only the islands' own
+ * waterfall fluid (water, lava on the Nether layout) may use the waterfall's lip columns.
  */
 @Mixin(FlowingFluid.class)
 public abstract class FlowingFluidMixin {
@@ -36,9 +37,6 @@ public abstract class FlowingFluidMixin {
             FluidState fluidState,
             CallbackInfo ci
     ) {
-        if (!fluidState.is(FluidTags.WATER) && !fluidState.is(FluidTags.LAVA)) {
-            return;
-        }
         if (!IslandScope.isIslandLevel(level)) {
             return;
         }
@@ -51,17 +49,15 @@ public abstract class FlowingFluidMixin {
         if (direction == Direction.DOWN && blockState.isAir()
                 && !CellularIslandDensityFunction.isInsideWaterBasin(pos.getX(), pos.getY(), pos.getZ())
                 && !hasSupportWithin(level, pos, 3, fluidState)
-                && !IslandFeatures.isWaterfallBlock(pos.getX(), pos.getY(), pos.getZ())) {
+                && !(fluidState.getType().isSame(CellularIslandDensityFunction.basinFluid().getFluidState().getType())
+                        && IslandFeatures.isWaterfallBlock(pos.getX(), pos.getY(), pos.getZ()))) {
             ci.cancel();
         }
     }
 
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
     private void skylore$clearVoidWater(Level level, BlockPos pos, FluidState state, CallbackInfo ci) {
-        if (!state.is(FluidTags.WATER) && !state.is(FluidTags.LAVA)) {
-            return;
-        }
-        if (!IslandScope.isIslandLevel(level)) {
+        if (state.isEmpty() || !IslandScope.isIslandLevel(level)) {
             return;
         }
         CellularIslandDensityFunction.bindFromLevel(level);

@@ -748,14 +748,16 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
      * per boulder ({@link Tor#blockIndex}: calcite pure, the two basalts speckled with each other), with moss carpet accents on top; Nether blackstone and basalt. Built on first
      * use, so nothing touches the block registry at class load.
      *
-     * <p>Natural-looking rock that nothing in the pack's decoration targets. A neighbouring chunk's decoration can run
+     * <p>Natural-looking rock that almost nothing in the pack's decoration targets. A neighbouring chunk's decoration can run
      * after a tor's own chunk and still write into it (the 3x3 write region), and the pack's Geophilic disks there
      * target {@code #minecraft:base_stone_overworld} (stone, granite, diorite, andesite, tuff, deepslate),
      * {@code #minecraft:moss_replaceable} (that plus dirt) and {@code #minecraft:dirt} (which holds moss blocks): its
      * forest coarse-dirt patches turned a stone tor's top into coarse dirt in game, and ores target the same
      * stone. Calcite, smooth basalt and basalt are in none of those tags (checked against the pack's tag files and
-     * configured features); the only feature that targets any of them is Biomes O' Plenty's volcano disks (smooth
-     * basalt, besides stone and most ground blocks), whose basalt and black sand would suit a tor there anyway.
+     * configured features). Only Biomes O' Plenty targets any of them: its volcano disks (basalt and smooth basalt,
+     * besides stone and most ground blocks), whose basalt and black sand would suit a tor there anyway; its hot_springs
+     * disks around water (calcite and smooth basalt, turned to smooth basalt, thermal calcite or packed mud), which can
+     * patch a tor or a spring's calcite rim near a chunk border; and the mediterranean forest's calcite disk.
      * Cobblestone read as a man-made pile in game, and dripstone block, in this pack's textures, as coarse dirt.
      */
     public static BlockState[] torPalette(boolean nether) {

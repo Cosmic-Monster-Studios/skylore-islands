@@ -5,6 +5,7 @@ import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
@@ -17,6 +18,7 @@ import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * Size class and placement rules for structures on sky islands.
@@ -247,6 +249,27 @@ public final class StructureIslandPolicy {
     }
 
     /**
+     * Structure types that never generate on an island: they write their terrain straight into the chunk
+     * ({@code ChunkAccess.setBlockState}), past every piece filter, and dig deeper than an island is thick.
+     * Biomes We've Gone's large lake (its {@code large_cold_lake} structure) is 20 to 30 across and 96 to 128 deep.
+     * Matched by id, so nothing here needs the mod to be loaded.
+     */
+    private static final Set<String> NEVER_ON_ISLANDS_TYPES = Set.of("biomeswevegone:large_lake");
+
+    /** True for a structure whose type is in {@link #NEVER_ON_ISLANDS_TYPES}. */
+    public static boolean neverOnIslands(Structure structure) {
+        if (structure == null) {
+            return false;
+        }
+        ResourceLocation type = BuiltInRegistries.STRUCTURE_TYPE.getKey(structure.type());
+        return type != null && isNeverOnIslandsType(type.toString());
+    }
+
+    static boolean isNeverOnIslandsType(String typeId) {
+        return NEVER_ON_ISLANDS_TYPES.contains(typeId);
+    }
+
+    /**
      * Whether a generation stub may exist here. Ground structures must be on an island
      * (surface, buried in stone, or in a water bowl). Open void is only for tagged void craft.
      */
@@ -261,6 +284,9 @@ public final class StructureIslandPolicy {
             // Fail closed: high Y alone is not enough (mods often use absolute Y ~150+).
             boolean voidCraft = isVoidCraft(structure, access) || Boolean.TRUE.equals(VOID_CRAFT_STUB.get());
             return y >= AIRBORNE_MIN_Y && voidCraft;
+        }
+        if (neverOnIslands(structure)) {
+            return false;
         }
         if (y >= surfaceY - SURFACE_SLACK || y >= layout.altitude - SURFACE_SLACK) {
             return true;

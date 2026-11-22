@@ -29,3 +29,12 @@ type = "required"
 versionRange = "[1.21.1,1.22)"
 ordering = "NONE"
 side = "BOTH"
+
+# Loads after Biomes O' Plenty when it is present, so this mod's overrides of its spring placed features
+# (data/biomesoplenty/worldgen/placed_feature) take precedence over its own files.
+[[dependencies.${mod_id}]]
+modId = "biomesoplenty"
+type = "optional"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "BOTH"
