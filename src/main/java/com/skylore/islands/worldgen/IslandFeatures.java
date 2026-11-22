@@ -424,6 +424,130 @@ public final class IslandFeatures {
     private static final double GORGE_LATERAL_STEP = 4.0;
     private static final double GORGE_ACROSS_STEP = 3.0;
 
+    // Hot springs (Task 10). A chain of SPRING_MIN_POOLS to SPRING_MAX_POOLS small pools stepping down a slope, each 1
+    // or 2 blocks under the one before, held apart by dry rims. Drawn in block space like ponds. One SPRING site owns
+    // the whole chain: X and Z are the first pool's centre column's warped position, RADIUS the largest warped cover of
+    // a pool's bank (the placer's path radius), LEVEL the first pool's level, HEADING the first pool's block x, EXTRA_A
+    // the placer's core (forward-warped pool centres as a polyline; SPRING is not a path type for coreDistance, its
+    // footprint is in blocks), EXTRA_B the block-space data array (SD_* layout, pools x, z, r, level, gap). Outline
+    // phase and bed depth are hashed from each pool's centre column.
+    //
+    // Water arrangement. A pool column (inside its outline) holds sources from its bed (1 or 2 under the level) up to
+    // the level, on the floor patch. Every column within SPRING_RIM past an outline is a dry rim column whose floor
+    // patch stands a block over the highest level among the pools it rims: the brief's berm, top = level + 1. Outlines
+    // stay SPRING_GAP apart, so a pool column's 4-neighbours are its own pool's columns or rim columns, never another
+    // pool's water. Between two consecutive pools the rim also takes the saddle, the strip where the two outlines are
+    // closer than their centre-line gap plus SPRING_RIM (out_i + out_j < gap + SPRING_RIM), at the nearer pool's rim
+    // top: left as ground, that strip between two carves is narrower than a terrain cell and interpolation drags it 3
+    // to 5 blocks under the rims. For the same reason dry columns out to SPRING_PATCH_OUT past the rims get a floor
+    // patch up to their own designed surface (springWater). Water never touches across a rim, so no flowing cell ever
+    // forms between pools and a drop of 1 is as safe as 2 (Task 6b's source creep needs a flowing cell beside two
+    // sources; SpringTest checks with FluidSim). The rim is a floor patch, not shaping: a raised shape this narrow
+    // would smear across the 4-block terrain corners and roof the lower pool. So surfaceAdjust only carves the bed under the level out to the rim's outer edge, and past it
+    // holds ground between the pond fan's floor and cut (the cut of any pool wins over a raise, so a higher pool's bank
+    // never stands over a lower pool).
+    public static final int SPRING_MIN_POOLS = 3;
+    public static final int SPRING_MAX_POOLS = 6;
+    public static final double SPRING_MIN_RADIUS = 3.0;
+    public static final double SPRING_MAX_RADIUS = 5.0;
+    /** The outline swings this fraction either side of the base radius, so pools are not stamped circles. */
+    public static final double SPRING_WOBBLE = 0.15;
+    /** The rim (berm) band: columns from the outline to this far past it are dry, their floor patch at level + 1. */
+    public static final double SPRING_RIM = 1.5;
+    /** Smallest block distance between two pools' outlines: the rims between them always hold a dry column. */
+    public static final double SPRING_GAP = 2.0;
+    public static final int SPRING_MIN_DROP = 1;
+    public static final int SPRING_MAX_DROP = 2;
+    /** Deepest bed under the level, hashed per pool (1 or 2); columns within a block of the outline are 1 deep. */
+    public static final int SPRING_MIN_DEPTH = 1;
+    public static final int SPRING_MAX_DEPTH = 2;
+    /** The chain heads down the steepest descent of baseTop measured this many blocks either side of a pool centre. */
+    public static final double SPRING_HEADING_PROBE = 8.0;
+    /** 3D noise scale over a spring: SPRING_DAMP within r + SPRING_DAMP_REACH of a pool centre, back to 1 over SPRING_DAMP_FALLOFF. */
+    public static final double SPRING_DAMP = 0.2;
+    public static final double SPRING_DAMP_REACH = 3.0;
+    static final double SPRING_DAMP_FALLOFF = 3.0;
+    /** Past the rim, the fan's floor holds level + 1 this far before falling (the pond fan holds POND_BANK). */
+    static final double SPRING_BANK = 1.0;
+    /** All shaping ends this far past the rim. */
+    static final double SPRING_REACH = 8.0;
+    /**
+     * Dry columns out to this far past the rim get a floor patch up to their designed surface: within about a terrain
+     * cell of a carved pool the 4-block interpolation drags the ground up to 3 blocks under its design (the Task 6b
+     * lesson), so the patch holds it column by column. It never stands over the designed surface.
+     */
+    static final double SPRING_PATCH_OUT = SPRING_BANK + 4.0;
+    /** The carve under the level: a block under the deepest bed inside the outline, SPRING_EDGE_CARVE at it, easing to SPRING_RIM_CARVE across the rim. */
+    static final double SPRING_EDGE_CARVE = 1.5;
+    static final double SPRING_RIM_CARVE = 0.5;
+    /** The fan's floor falls and its cut climbs this much per block of distance past the rim (the pond fan's slope). */
+    static final double SPRING_FAN_STEP = POND_MAX_BANK_STEP;
+    /**
+     * Steepest step the generator allows between built 4-neighbours, the bank rule itself. Neighbours sit up to a block
+     * apart in distance but the wobbled outline moves the fan with the angle too, so the 1.5 fan alone steps up to about
+     * 1.65 between some neighbours (ponds check rays at a fixed angle, which never sees this).
+     */
+    static final double SPRING_MAX_STEP = 2.0;
+    /**
+     * The share of eligible islands that roll a spring chain (then try up to FEATURE_TRIES positions). Most rolls find
+     * no slope that takes 3 pools within the fill cap and the bank rule, clear of the ponds placed before them, so the
+     * roll is raised to land near 1 in 6 on both configs (measured over 3000 layouts: 0.8 gives 0.126 default and
+     * 0.210 pack; 1.0 gives 0.157 and 0.260).
+     */
+    public static final double SPRING_CHANCE = 0.8;
+    /** The heading turns at most this much from one pool to the next, plus a little jitter. */
+    private static final double SPRING_MAX_TURN = Math.toRadians(35.0);
+    private static final double SPRING_JITTER = Math.toRadians(15.0);
+    private static final int SPRING_RIM_POINTS = 16;
+    /**
+     * A pool is not tried where the natural ground slopes more than this (blocks per block, over 16 blocks): measured
+     * over 835 layouts per config, the ground grid passed 12 of 335 first pools and none of the second pools on
+     * steeper ground. Skipping them saves their grids.
+     */
+    private static final double SPRING_MAX_SLOPE = 0.8;
+    /** Rounding a pool centre to a column moves it up to sqrt(0.5) blocks, so the spacing gets this much slack. */
+    private static final double SPRING_ROUNDING = 0.75;
+    private static final int SPRING_NOISE_SEED = 1401;
+    /**
+     * The decoration's reach from a pool's centre column: the widest outline plus the rim, or half a saddle (a saddle
+     * column is within half its width of one of its two pools' outlines), plus a block. It must stay within
+     * TOR_REACH + DECOR_PAD, the reach sitesTouchingChunk grows records by. The decoration reads and writes only the
+     * column it is on, inside the chunk, so it reads nothing in neighbouring chunks: the 3x3 read-range invariant holds
+     * with the whole 16-block margin to spare (the tor kind leaves 1 block).
+     */
+    public static final double SPRING_DECOR_REACH = SPRING_MAX_RADIUS * (1.0 + SPRING_WOBBLE)
+            + (springMaxGap() + SPRING_RIM) * 0.5 + 1.0;
+
+    static {
+        if (SPRING_DECOR_REACH > TOR_REACH + DECOR_PAD) {
+            throw new AssertionError("spring rims reach past the decoration's chunk padding");
+        }
+        if (SPRING_GAP < SPRING_RIM + 0.5) {
+            throw new AssertionError("spring rims must leave a dry column between pools");
+        }
+    }
+
+    /** The widest centre-line gap between two consecutive outlines: the step between centres less the narrowest outlines. */
+    private static double springMaxGap() {
+        return 2.0 * SPRING_MAX_RADIUS * (1.0 + SPRING_WOBBLE) + SPRING_GAP + SPRING_ROUNDING + Math.sqrt(0.5)
+                - 2.0 * SPRING_MAX_RADIUS * (1.0 - SPRING_WOBBLE);
+    }
+
+    /** Spring data layout (block space): bounds of the whole shaping, the pool count, then pools (x, z, r, level, gap). */
+    public static final int SD_MIN_X = 0;
+    public static final int SD_MIN_Z = 1;
+    public static final int SD_MAX_X = 2;
+    public static final int SD_MAX_Z = 3;
+    public static final int SD_POOLS = 4;
+    public static final int SD_HEADER = 8;
+    public static final int SD_STRIDE = 5;
+    public static final int SP_X = 0;
+    public static final int SP_Z = 1;
+    public static final int SP_R = 2;
+    public static final int SP_LEVEL = 3;
+    /** The centre-line gap between this pool's outline and the next one's (NaN on the last pool): the saddle's measure. */
+    public static final int SP_GAP = 4;
+
     /** Gorge data layout (block space). Vertices (x, z, arclength) start at GD_HEADER. */
     public static final int GD_MIN_X = 0;
     public static final int GD_MIN_Z = 1;
@@ -558,13 +682,15 @@ public final class IslandFeatures {
         SplittableRandom torRng = rng.split();
         SplittableRandom waterfallRng = rng.split();
 
-        // Big features first: later, smaller ones fit around them.
+        // Big features first: later, smaller ones fit around them. Springs go after ponds (Task 10): placed before,
+        // their chains took the room that pushed the default-config pond mean under its floor (0.335 against 0.35);
+        // after, ponds are exactly as before and springs keep their own 1-in-6 band (see SPRING_CHANCE).
         Placer p = new Placer(l);
         placeGorges(p, gorgeRng);
         placeRivers(p, riverRng);
         placeSinkholes(p, sinkholeRng);
-        placeSprings(p, springRng);
         placePonds(p, pondRng);
+        placeSprings(p, springRng);
         placeTors(p, torRng);
         placeWaterfalls(p, waterfallRng);
 
@@ -583,11 +709,12 @@ public final class IslandFeatures {
 
     /**
      * Footprint packing: min x, min z, max x, max z (core bounds grown by the radius), radius, site offset. Warped
-     * coordinates, except for POND, SINKHOLE, RIVER and GORGE entries, which are in blocks like the features
+     * coordinates, except for POND, SINKHOLE, RIVER, GORGE and SPRING entries, which are in blocks like the features
      * themselves: a pond's centre column with the outline at its widest plus the bank as radius; a sinkhole's centre
      * column with its widest wall plus the lip ({@link #sinkholeReach}); a river's block bounds, with the
      * channel half-width plus the bank as radius (its pool is checked from the river data); a gorge's block bounds
-     * over the stretch it cuts, with its whole reach (floor and walls) as radius.
+     * over the stretch it cuts, with its whole reach (floor and walls) as radius; a spring chain's block bounds over
+     * every pool's bank (featureNear measures each pool, springFootprintDistance).
      */
     static final int FOOTPRINT_STRIDE = 6;
 
@@ -635,6 +762,26 @@ public final class IslandFeatures {
                 out[f + 2] = d[GD_MAX_X];
                 out[f + 3] = d[GD_MAX_Z];
                 out[f + 4] = d[GD_REACH];
+                out[f + 5] = o;
+                f += FOOTPRINT_STRIDE;
+                continue;
+            }
+            if (Type.of(s[o + TYPE]) == Type.SPRING) {
+                // The whole chain in blocks: each pool out to the end of its bank (springFootprintDistance).
+                double[] d = springData(s, o, paths);
+                double grow = springBankRadius(SPRING_MAX_RADIUS);
+                out[f] = Double.MAX_VALUE;
+                out[f + 1] = Double.MAX_VALUE;
+                out[f + 2] = -Double.MAX_VALUE;
+                out[f + 3] = -Double.MAX_VALUE;
+                for (int i = 0; i < (int) d[SD_POOLS]; i++) {
+                    int q = SD_HEADER + i * SD_STRIDE;
+                    out[f] = Math.min(out[f], d[q + SP_X] - grow);
+                    out[f + 1] = Math.min(out[f + 1], d[q + SP_Z] - grow);
+                    out[f + 2] = Math.max(out[f + 2], d[q + SP_X] + grow);
+                    out[f + 3] = Math.max(out[f + 3], d[q + SP_Z] + grow);
+                }
+                out[f + 4] = 0.0;
                 out[f + 5] = o;
                 f += FOOTPRINT_STRIDE;
                 continue;
@@ -1582,9 +1729,703 @@ public final class IslandFeatures {
         return false;
     }
 
-    /** Task 10: 1 in 6 land islands. */
+    // ---- hot springs --------------------------------------------------------------------------------------
+
+    /**
+     * {@link #SPRING_CHANCE} of eligible islands roll a chain of hot-spring pools and try up to
+     * {@link #FEATURE_TRIES} positions for it (see the spring notes and {@link #trySpring}).
+     */
     private static void placeSprings(Placer p, SplittableRandom rng) {
-        // TODO(Task 10): keep each spring's whole reach clear of gorges in blocks (gorgeTooClose), as ponds do.
+        if (!eligible(Type.SPRING, p.layout) || rng.nextDouble() >= SPRING_CHANCE) {
+            return;
+        }
+        for (int t = 0; t < FEATURE_TRIES; t++) {
+            if (trySpring(p, rng)) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * One try at a chain. The first pool is drawn in warped space (where normDist is natural) and moved onto its nearest
+     * column; from there everything is in blocks. Each next pool sits down the steepest descent of the natural ground
+     * from the one before, its outline {@link #SPRING_GAP} from the last, its level one block under its lowest rim
+     * point but always 1 or 2 under the last (the first: its rim minimum - 1). A pool that doesn't fit ends the chain;
+     * fewer than {@link #SPRING_MIN_POOLS} rejects the try. A pool fits when its ground slopes at most
+     * {@link #SPRING_MAX_SLOPE}, its bank passes the shared rules, keeps clear of earlier gorges, rivers, sinkholes and
+     * ponds and of other islands, and the chain's built ground with it stays within the fill cap and the bank rule
+     * ({@link #springGroundFits}). The cheap checks run for the whole chain before any ground grid.
+     */
+    private static boolean trySpring(Placer p, SplittableRandom rng) {
+        CellularIslandDensityFunction.IslandLayout l = p.layout;
+        // Every draw up front, so a try always takes the same numbers whatever rejects it.
+        int wanted = SPRING_MIN_POOLS + rng.nextInt(SPRING_MAX_POOLS - SPRING_MIN_POOLS + 1);
+        double[] radii = new double[SPRING_MAX_POOLS];
+        double[] jitter = new double[SPRING_MAX_POOLS];
+        for (int i = 0; i < SPRING_MAX_POOLS; i++) {
+            radii[i] = SPRING_MIN_RADIUS + rng.nextDouble() * (SPRING_MAX_RADIUS - SPRING_MIN_RADIUS);
+            jitter[i] = (rng.nextDouble() * 2.0 - 1.0) * SPRING_JITTER;
+        }
+        double a = rng.nextDouble() * (Math.PI * 2.0);
+        double u = rng.nextDouble();
+
+        double bank0 = springBankRadius(radii[0]);
+        double eff = p.effectiveRadius(Math.cos(a), Math.sin(a));
+        double cover = POND_TYPICAL_STRETCH * bank0 + 2.0;
+        double nearMin = eff;
+        for (int k = -4; k <= 4; k++) {
+            double b = a + k * 0.15;
+            nearMin = Math.min(nearMin, p.effectiveRadius(Math.cos(b), Math.sin(b)));
+        }
+        double maxNorm = Math.min(WATER_MAX_NORM, (FOOTPRINT_MAX_NORM * nearMin - cover) / eff);
+        double minNorm = p.shelf ? Math.max(WATER_MIN_NORM, SHELF_NORM + cover / nearMin) : WATER_MIN_NORM;
+        if (maxNorm <= minNorm) {
+            return false;
+        }
+        double n = minNorm + u * (maxNorm - minNorm);
+        double x = l.centerX + Math.cos(a) * n * eff;
+        double z = l.centerZ + Math.sin(a) * n * eff;
+        if (p.check(Type.SPRING, x, z, bank0 * 0.5, WATER_MIN_NORM, WATER_MAX_NORM, null) != null) {
+            return false;
+        }
+        long[] c = IslandLayout.unwarp(x, z);
+        int bx = (int) c[0];
+        int bz = (int) c[1];
+
+        SPRING_GROUND.get().clear();
+        double[] pools = new double[SPRING_MAX_POOLS * SD_STRIDE];
+        double[] core = new double[SPRING_MAX_POOLS * 2];
+        double[] covers = new double[SPRING_MAX_POOLS];
+        int count = 0;
+        double heading = Double.NaN;
+        int level = 0;
+        SpringNeighbours others = null;
+        // First the chain's layout with the cheap checks only, ending at the first pool that fails one; the ground
+        // grids (most of a try's cost) run only once at least SPRING_MIN_POOLS pools have got that far.
+        int laid = 0;
+        for (int i = 0; i < wanted; i++) {
+            double r = radii[i];
+            if (i > 0) {
+                int prev = (i - 1) * SD_STRIDE;
+                double down = springDownhill(p, pools[prev + SP_X], pools[prev + SP_Z]);
+                if (Double.isNaN(down)) {
+                    break;
+                }
+                double turn = Math.IEEEremainder(down - heading, Math.PI * 2.0);
+                heading += Math.max(-SPRING_MAX_TURN, Math.min(SPRING_MAX_TURN, turn)) + jitter[i];
+                double step = radii[i - 1] * (1.0 + SPRING_WOBBLE) + r * (1.0 + SPRING_WOBBLE) + SPRING_GAP + SPRING_ROUNDING;
+                bx = (int) Math.round(pools[prev + SP_X] + Math.cos(heading) * step);
+                bz = (int) Math.round(pools[prev + SP_Z] + Math.sin(heading) * step);
+            } else {
+                heading = springDownhill(p, bx, bz);
+                if (Double.isNaN(heading)) {
+                    return false;
+                }
+            }
+            if (springSlope(p, bx, bz) > SPRING_MAX_SLOPE) {
+                break;
+            }
+            double rim = springRimMin(p, bx, bz, r);
+            if (Double.isNaN(rim)) {
+                break;
+            }
+            int target = (int) Math.floor(l.altitude + rim) - 1;
+            int poolLevel = i == 0 ? target : level - Math.max(SPRING_MIN_DROP, Math.min(SPRING_MAX_DROP, level - target));
+            if (!IslandWater.couldHaveWaterAtY(poolLevel - SPRING_MAX_DEPTH - CellularIslandDensityFunction.WaterColumn.FLOOR_PATCH_DEPTH)
+                    || !IslandWater.couldHaveWaterAtY(poolLevel + 1)) {
+                break;
+            }
+            double wx = bx + IslandLayout.warpOffsetX(bx, bz);
+            double wz = bz + IslandLayout.warpOffsetZ(bx, bz);
+            double bank = springBankRadius(r);
+            double poolCover = warpedCover(bx, bz, wx, wz, bank);
+            double reach = springPoolReach(r);
+            // The bank against the shared rules (footprint, arch, shelf, earlier sites), then the block-space keep-clear.
+            if (p.check(Type.SPRING, wx, wz, poolCover, i == 0 ? WATER_MIN_NORM : 0.0, i == 0 ? WATER_MAX_NORM : 1.0, null) != null
+                    || gorgeTooClose(p, bx, bz, reach) || riverTooClose(p, bx, bz, reach) || sinkholeTooClose(p, bx, bz, reach)
+                    || pondTooClose(p, bx, bz, reach)) {
+                break;
+            }
+            if (others == null) {
+                // Warped box around the first pool covering the longest chain and its reach at double stretch.
+                double chain = wanted * (2.0 * SPRING_MAX_RADIUS * (1.0 + SPRING_WOBBLE) + SPRING_GAP)
+                        + springPoolReach(SPRING_MAX_RADIUS) + 4.0;
+                others = SpringNeighbours.around(l, wx, wz, 2.0 * chain);
+            }
+            if (others.touches(l, bx, bz, reach)) {
+                break;
+            }
+            int o = i * SD_STRIDE;
+            pools[o + SP_X] = bx;
+            pools[o + SP_Z] = bz;
+            pools[o + SP_R] = r;
+            pools[o + SP_LEVEL] = poolLevel;
+            pools[o + SP_GAP] = Double.NaN;
+            core[2 * i] = wx;
+            core[2 * i + 1] = wz;
+            covers[i] = poolCover;
+            level = poolLevel;
+            laid = i + 1;
+        }
+        if (laid < SPRING_MIN_POOLS) {
+            return false;
+        }
+        // Then the ground, pool by pool: each grid sees the pools before it, its own gap to the next one unknown yet.
+        for (int i = 0; i < laid; i++) {
+            if (i > 0) {
+                pools[(i - 1) * SD_STRIDE + SP_GAP] = springCentreGap(pools, i - 1);
+            }
+            if (!springGroundFits(p, pools, i + 1)) {
+                if (i > 0) {
+                    pools[(i - 1) * SD_STRIDE + SP_GAP] = Double.NaN;
+                }
+                break;
+            }
+            count = i + 1;
+        }
+        if (count < SPRING_MIN_POOLS) {
+            return false;
+        }
+        double radius = 0.0;
+        for (int i = 0; i < count; i++) {
+            radius = Math.max(radius, covers[i]);
+        }
+        double[] data = springDataFor(Arrays.copyOf(pools, count * SD_STRIDE));
+        if (!p.tryPlace(Type.SPRING, core[0], core[1], radius, WATER_MIN_NORM, WATER_MAX_NORM, data[SD_HEADER + SP_LEVEL],
+                data[SD_HEADER + SP_X], 0.0, 0.0, Arrays.copyOf(core, count * 2))) {
+            return false;
+        }
+        p.attachData(data);
+        return true;
+    }
+
+    /** The gap between pool i's outline and pool i + 1's along the line between their centres. */
+    private static double springCentreGap(double[] pools, int i) {
+        int a = i * SD_STRIDE;
+        int b = a + SD_STRIDE;
+        double dx = pools[b + SP_X] - pools[a + SP_X];
+        double dz = pools[b + SP_Z] - pools[a + SP_Z];
+        double dist = Math.hypot(dx, dz);
+        double ra = springOutline(pools[a + SP_R], springPhase((int) pools[a + SP_X], (int) pools[a + SP_Z]), dx / dist, dz / dist);
+        double rb = springOutline(pools[b + SP_R], springPhase((int) pools[b + SP_X], (int) pools[b + SP_Z]), -dx / dist, -dz / dist);
+        return dist - ra - rb;
+    }
+
+    /** Islands, bridges and the island's own satellites and islets near a spring's first pool, looked up once per try. */
+    private record SpringNeighbours(ArrayList<CellularIslandDensityFunction.IslandLayout> others,
+            ArrayList<CellularIslandDensityFunction.IslandLayout[]> bridges, boolean any) {
+
+        static SpringNeighbours around(CellularIslandDensityFunction.IslandLayout l, double wx, double wz, double grow) {
+            ArrayList<CellularIslandDensityFunction.IslandLayout> others = new ArrayList<>();
+            ArrayList<CellularIslandDensityFunction.IslandLayout[]> bridges = new ArrayList<>();
+            neighbours(l, wx - grow, wz - grow, wx + grow, wz + grow, others, bridges);
+            return new SpringNeighbours(others, bridges,
+                    !others.isEmpty() || !bridges.isEmpty() || l.islets.length > 0 || IslandLayout.hasSatellites(l));
+        }
+
+        /**
+         * True when any sampled column of the block disc of radius reach + 2 around (bx, bz) lies on other ground.
+         * Rings and samples about 3 blocks apart, as ponds sample theirs.
+         */
+        boolean touches(CellularIslandDensityFunction.IslandLayout l, int bx, int bz, double reach) {
+            if (!any) {
+                return false;
+            }
+            for (double rr = 0.0; rr <= reach + 2.0; rr += 3.0) {
+                int m = Math.max(1, (int) Math.ceil(rr * Math.PI * 2.0 / 3.0));
+                for (int i = 0; i < m; i++) {
+                    double b = i * (Math.PI * 2.0 / m);
+                    if (blocked(l, others, bridges, bx + Math.cos(b) * rr, bz + Math.sin(b) * rr)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+    /**
+     * The heading (radians, block space) of steepest descent of the natural ground at block column (bx, bz), from
+     * baseTop {@link #SPRING_HEADING_PROBE} blocks either side on both axes; NaN off the island or on flat ground.
+     */
+    private static double springDownhill(Placer p, double bx, double bz) {
+        GroundMemo g = SPRING_GROUND.get();
+        int x = (int) bx;
+        int z = (int) bz;
+        double e = g.baseTop(p, x + (int) SPRING_HEADING_PROBE, z);
+        double w = g.baseTop(p, x - (int) SPRING_HEADING_PROBE, z);
+        double s = g.baseTop(p, x, z + (int) SPRING_HEADING_PROBE);
+        double nn = g.baseTop(p, x, z - (int) SPRING_HEADING_PROBE);
+        if (e == Double.NEGATIVE_INFINITY || w == Double.NEGATIVE_INFINITY || s == Double.NEGATIVE_INFINITY
+                || nn == Double.NEGATIVE_INFINITY) {
+            return Double.NaN;
+        }
+        double gx = e - w;
+        double gz = s - nn;
+        if (gx * gx + gz * gz < 1e-6) {
+            return Double.NaN;
+        }
+        return Math.atan2(-gz, -gx);
+    }
+
+    /** Natural ground's slope (blocks per block) at column (bx, bz), from baseTop {@link #SPRING_HEADING_PROBE} blocks either side on both axes. */
+    private static double springSlope(Placer p, int bx, int bz) {
+        GroundMemo g = SPRING_GROUND.get();
+        double e = g.baseTop(p, bx + (int) SPRING_HEADING_PROBE, bz);
+        double w = g.baseTop(p, bx - (int) SPRING_HEADING_PROBE, bz);
+        double s = g.baseTop(p, bx, bz + (int) SPRING_HEADING_PROBE);
+        double n = g.baseTop(p, bx, bz - (int) SPRING_HEADING_PROBE);
+        return Math.hypot(e - w, s - n) / (2.0 * SPRING_HEADING_PROBE);
+    }
+
+    /** Lowest natural ground (dy) on {@link #SPRING_RIM_POINTS} points at the rim's outer edge, or NaN off the island. */
+    private static double springRimMin(Placer p, int bx, int bz, double r) {
+        double phase = springPhase(bx, bz);
+        double min = Double.MAX_VALUE;
+        for (int i = 0; i < SPRING_RIM_POINTS; i++) {
+            double a = i * (Math.PI * 2.0 / SPRING_RIM_POINTS);
+            double cos = Math.cos(a);
+            double sin = Math.sin(a);
+            double d = springOutline(r, phase, cos, sin) + SPRING_RIM;
+            double t = p.baseTopAt(bx + cos * d, bz + sin * d);
+            if (t == Double.NEGATIVE_INFINITY) {
+                return Double.NaN;
+            }
+            min = Math.min(min, t);
+        }
+        return min;
+    }
+
+    /**
+     * True when the chain of the first count pools builds acceptable ground over the reach of its last pool (the
+     * columns earlier pools reach alone were checked when they were added, and the last pool changes nothing past its
+     * own reach): built ground (the shaped surface, a rim's floor patch, a pool's bed) at most
+     * {@link #FEATURE_MAX_FILL} over the natural surface, and no built step over {@link #SPRING_MAX_STEP} between
+     * 4-neighbours (over the drop between two rims) unless both are natural ground the chain left alone. One block
+     * past the reach is included, so natural ground left outside the fan shows up as a step.
+     */
+    private static boolean springGroundFits(Placer p, double[] pools, int count) {
+        int o = (count - 1) * SD_STRIDE;
+        int cx = (int) pools[o + SP_X];
+        int cz = (int) pools[o + SP_Z];
+        int reach = (int) Math.ceil(springPoolReach(pools[o + SP_R])) + 1;
+        int[] scratch = new int[2];
+        double[] res = new double[2];
+        int side = 2 * reach + 1;
+        // Row by row, keeping the previous row: built height, whether the chain reshaped it, and the column's kind.
+        double[] builtPrev = new double[side];
+        double[] builtRow = new double[side];
+        boolean[] shapedPrev = new boolean[side];
+        boolean[] shapedRow = new boolean[side];
+        int[] kindPrev = new int[side];
+        int[] kindRow = new int[side];
+        double reachSq = (reach + 0.5) * (reach + 0.5);
+        for (int dz = -reach; dz <= reach; dz++) {
+            for (int dx = -reach; dx <= reach; dx++) {
+                int k = dx + reach;
+                if (dx * dx + dz * dz > reachSq) {
+                    kindRow[k] = SPRING_COL_SKIP;
+                    continue;
+                }
+                int kind = springEvalColumn(p, pools, count, cx + dx, cz + dz, scratch, res);
+                if (kind == SPRING_COL_FAIL) {
+                    return false;
+                }
+                double built = res[0];
+                boolean shaped = res[1] != 0.0;
+                builtRow[k] = built;
+                shapedRow[k] = shaped;
+                kindRow[k] = kind;
+                if (kind == SPRING_COL_WET) {
+                    continue;
+                }
+                if (dx > -reach && kindRow[k - 1] != SPRING_COL_SKIP && kindRow[k - 1] != SPRING_COL_WET
+                        && !springStepFits(built, shaped, kind, builtRow[k - 1], shapedRow[k - 1], kindRow[k - 1])) {
+                    return false;
+                }
+                if (dz > -reach && kindPrev[k] != SPRING_COL_SKIP && kindPrev[k] != SPRING_COL_WET
+                        && !springStepFits(built, shaped, kind, builtPrev[k], shapedPrev[k], kindPrev[k])) {
+                    return false;
+                }
+            }
+            double[] bt = builtPrev;
+            builtPrev = builtRow;
+            builtRow = bt;
+            boolean[] st = shapedPrev;
+            shapedPrev = shapedRow;
+            shapedRow = st;
+            int[] kt = kindPrev;
+            kindPrev = kindRow;
+            kindRow = kt;
+        }
+        return true;
+    }
+
+    /**
+     * One column of the chain for {@link #springGroundFits}: its kind, with res = {built height (dy), 1 if the chain
+     * reshaped it}, or {@link #SPRING_COL_FAIL} when it is off the island, over the fill cap, or a pool's bed whose patch
+     * would not reach natural ground.
+     */
+    private static int springEvalColumn(Placer p, double[] pools, int count, int x, int z, int[] scratch, double[] res) {
+        CellularIslandDensityFunction.IslandLayout l = p.layout;
+        double t = SPRING_GROUND.get().baseTop(p, x, z);
+        if (t == Double.NEGATIVE_INFINITY) {
+            return SPRING_COL_FAIL;
+        }
+        int kind = springColumnKind(pools, 0, count, x, z, scratch);
+        if (kind == SPRING_COL_WET) {
+            // The bed's floor patch reaches 4 under the bed: natural ground must lie within it (the carve takes any
+            // high ground in the pool down; the fill cap is about mounds).
+            if (scratch[0] - l.altitude - t > FEATURE_MAX_FILL) {
+                return SPRING_COL_FAIL;
+            }
+            res[0] = 0.0;
+            res[1] = 1.0;
+            return kind;
+        }
+        double s = springShape(pools, 0, count, l.altitude, x, z, t);
+        double built = Double.isNaN(s) ? t : s;
+        if (kind == SPRING_COL_RIM) {
+            built = Math.max(built, scratch[1] - l.altitude);
+        }
+        if (built - t > FEATURE_MAX_FILL) {
+            return SPRING_COL_FAIL;
+        }
+        res[0] = built;
+        res[1] = Math.abs(built - t) >= 0.5 ? 1.0 : 0.0;
+        return kind;
+    }
+
+    private static boolean springStepFits(double a, boolean shapedA, int kindA, double b, boolean shapedB, int kindB) {
+        double step = Math.abs(a - b);
+        if (!shapedA && !shapedB) {
+            return true;
+        }
+        if (kindA == SPRING_COL_RIM && kindB == SPRING_COL_RIM) {
+            return step <= SPRING_MAX_DROP + 1e-9;
+        }
+        return step <= SPRING_MAX_STEP + 1e-9;
+    }
+
+    /**
+     * Natural ground (baseTopAt) of the columns a spring try has read, so the grids of consecutive pools, which overlap
+     * by more than half, read each column once. Open addressing keyed by column, emptied per try by a stamp; one per
+     * thread.
+     */
+    private static final class GroundMemo {
+        private static final int SIZE = 1 << 12;
+        private final long[] keys = new long[SIZE];
+        private final int[] stamps = new int[SIZE];
+        private final double[] values = new double[SIZE];
+        private int stamp;
+
+        void clear() {
+            if (++stamp == 0) {
+                Arrays.fill(stamps, 0);
+                stamp = 1;
+            }
+        }
+
+        double baseTop(Placer p, int x, int z) {
+            long key = ((long) x << 32) ^ (z & 0xFFFFFFFFL);
+            int h = (int) (key ^ (key >>> 29)) * 0x9E3779B1;
+            for (int n = 0; n < 16; n++) {
+                int i = (h >>> 20) + n & (SIZE - 1);
+                if (stamps[i] != stamp) {
+                    double t = p.baseTopAt(x, z);
+                    stamps[i] = stamp;
+                    keys[i] = key;
+                    values[i] = t;
+                    return t;
+                }
+                if (keys[i] == key) {
+                    return values[i];
+                }
+            }
+            return p.baseTopAt(x, z);
+        }
+    }
+
+    private static final ThreadLocal<GroundMemo> SPRING_GROUND = ThreadLocal.withInitial(GroundMemo::new);
+
+    /** {@link #springColumnKind} results. */
+    static final int SPRING_COL_NONE = 0;
+    static final int SPRING_COL_WET = 1;
+    static final int SPRING_COL_RIM = 2;
+    private static final int SPRING_COL_SKIP = 3;
+    private static final int SPRING_COL_FAIL = -1;
+    /** {@link #springColumnKind} also reports, here: a wet column's bed y and level, or a rim's patch top and lowest level. */
+    private static final ThreadLocal<int[]> SPRING_SCRATCH = ThreadLocal.withInitial(() -> new int[2]);
+
+    /**
+     * What column (x, z) is to count pools stored from index base of pools (x, z, r, level per SD_STRIDE): wet (inside
+     * an outline; out gets {bed y, level}), rim (within {@link #SPRING_RIM} past one or more outlines; out gets {lowest
+     * of their levels, patch top}, the top a block over the highest level), or none.
+     */
+    private static int springColumnKind(double[] pools, int base, int count, int x, int z, int[] out) {
+        int kind = SPRING_COL_NONE;
+        int top = Integer.MIN_VALUE;
+        int low = Integer.MAX_VALUE;
+        double far = SPRING_MAX_RADIUS * (1.0 + SPRING_WOBBLE) + springMaxGap() + SPRING_RIM;
+        double prevOut = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < count; i++) {
+            int o = base + i * SD_STRIDE;
+            double dx = x - pools[o + SP_X];
+            double dz = z - pools[o + SP_Z];
+            double dSq = dx * dx + dz * dz;
+            double edge = Double.POSITIVE_INFINITY;
+            int level = (int) pools[o + SP_LEVEL];
+            if (dSq < far * far) {
+                double d = Math.sqrt(dSq);
+                int bx = (int) pools[o + SP_X];
+                int bz = (int) pools[o + SP_Z];
+                double rw = springOutline(pools[o + SP_R], springPhase(bx, bz), d > 1e-9 ? dx / d : 1.0, d > 1e-9 ? dz / d : 0.0);
+                if (d < rw) {
+                    // Outlines are SPRING_GAP apart, so no other pool's water or rim competes here.
+                    out[0] = level - (d < rw - 1.0 ? springDepth(bx, bz) : SPRING_MIN_DEPTH);
+                    out[1] = level;
+                    return SPRING_COL_WET;
+                }
+                edge = d - rw;
+            }
+            boolean saddle = i > 0 && prevOut + edge < pools[o - SD_STRIDE + SP_GAP] + SPRING_RIM;
+            if (edge < SPRING_RIM) {
+                kind = SPRING_COL_RIM;
+                top = Math.max(top, level + 1);
+                low = Math.min(low, level);
+            }
+            if (saddle) {
+                // The nearer pool's rim, so the saddle meets each pool's own bank; within SPRING_RIM of the other
+                // outline its rim rule above still takes the higher top.
+                int prevLevel = (int) pools[o - SD_STRIDE + SP_LEVEL];
+                kind = SPRING_COL_RIM;
+                top = Math.max(top, (prevOut < edge ? prevLevel : level) + 1);
+                low = Math.min(low, Math.min(prevLevel, level));
+            }
+            prevOut = edge;
+        }
+        if (kind == SPRING_COL_RIM) {
+            out[0] = low;
+            out[1] = top;
+        }
+        return kind;
+    }
+
+    /**
+     * The spring chain's surface (dy) at column (x, z) over top, or NaN past every pool's reach. Inside an outline and
+     * across its rim the bed is carved under the level (never raised); past the rim the ground is held between the fan's
+     * floor (a block over the level for {@link #SPRING_BANK}, then falling) and cut (rising from a block over the level),
+     * where a cut of any pool wins over a raise of another, so no higher pool's bank stands over a lower pool.
+     */
+    static double springShape(double[] pools, int base, int count, int altitude, int x, int z, double top) {
+        boolean near = false;
+        boolean carved = false;
+        double carve = Double.POSITIVE_INFINITY;
+        double hiMin = Double.POSITIVE_INFINITY;
+        double loMax = Double.NEGATIVE_INFINITY;
+        double prevEdge = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < count; i++) {
+            int o = base + i * SD_STRIDE;
+            double r = pools[o + SP_R];
+            double dx = x - pools[o + SP_X];
+            double dz = z - pools[o + SP_Z];
+            double dSq = dx * dx + dz * dz;
+            double reach = springPoolReach(r);
+            double ld = pools[o + SP_LEVEL] - altitude;
+            if (dSq >= reach * reach) {
+                prevEdge = Double.POSITIVE_INFINITY;
+                continue;
+            }
+            near = true;
+            double d = Math.sqrt(dSq);
+            int bx = (int) pools[o + SP_X];
+            int bz = (int) pools[o + SP_Z];
+            double rw = springOutline(r, springPhase(bx, bz), d > 1e-9 ? dx / d : 1.0, d > 1e-9 ? dz / d : 0.0);
+            double edge = d - rw;
+            double out = edge - SPRING_RIM;
+            boolean saddle = i > 0 && edge >= 0.0 && prevEdge >= 0.0 && prevEdge + edge < pools[o - SD_STRIDE + SP_GAP] + SPRING_RIM;
+            prevEdge = edge;
+            if (saddle && out >= 0.0) {
+                // The saddle between this pool and the last: rim ground, carved under the lower level like a rim's outer edge.
+                carved = true;
+                carve = Math.min(carve, Math.min(ld, pools[o - SD_STRIDE + SP_LEVEL] - altitude) - SPRING_RIM_CARVE);
+                continue;
+            }
+            if (out < 0.0) {
+                carved = true;
+                double depth = d < rw ? Math.max(SPRING_EDGE_CARVE, springDepth(bx, bz) + 1.0)
+                        : SPRING_RIM_CARVE + (SPRING_EDGE_CARVE - SPRING_RIM_CARVE) * (-out / SPRING_RIM);
+                carve = Math.min(carve, ld - depth);
+                continue;
+            }
+            if (out >= SPRING_REACH) {
+                continue;
+            }
+            double lo = ld + 1.0 - SPRING_FAN_STEP * Math.max(0.0, out - SPRING_BANK);
+            double hi = ld + 1.0 + POND_CUT_SLOPE * Math.min(out, POND_GENTLE_CUT)
+                    + SPRING_FAN_STEP * Math.max(0.0, out - POND_GENTLE_CUT);
+            loMax = Math.max(loMax, lo);
+            hiMin = Math.min(hiMin, hi);
+        }
+        if (!near) {
+            return Double.NaN;
+        }
+        if (carved) {
+            return Math.min(Math.min(top, carve), hiMin);
+        }
+        if (loMax == Double.NEGATIVE_INFINITY) {
+            return top;
+        }
+        return Math.min(hiMin, Math.max(loMax, top));
+    }
+
+    /** The spring water column at (x, z), or null: a pool column's sources over its bed, or a rim's dry floor patch. */
+    private static CellularIslandDensityFunction.WaterColumn springWater(CellularIslandDensityFunction.IslandLayout l,
+            double[] d, int x, int z, double wx, double wz) {
+        if (!inSpringBounds(d, x, z, 0.0)) {
+            return null;
+        }
+        int[] out = SPRING_SCRATCH.get();
+        int kind = springColumnKind(d, SD_HEADER, (int) d[SD_POOLS], x, z, out);
+        if (kind == SPRING_COL_WET) {
+            return new CellularIslandDensityFunction.WaterColumn(out[0], out[1], false);
+        }
+        if (kind == SPRING_COL_RIM) {
+            // Down to the deepest bed's own patch, so the rim stands on whatever the interpolated carve left.
+            return new CellularIslandDensityFunction.WaterColumn(out[1], out[1] - 1, false,
+                    out[0] - SPRING_MAX_DEPTH - CellularIslandDensityFunction.WaterColumn.FLOOR_PATCH_DEPTH,
+                    CellularIslandDensityFunction.WaterColumn.NO_SPILL);
+        }
+        int low = springBankLevel(d, SD_HEADER, (int) d[SD_POOLS], x, z);
+        if (low == Integer.MIN_VALUE) {
+            return null;
+        }
+        double top = shapedTop(l, x, z, wx, wz);
+        if (Double.isNaN(top)) {
+            return null;
+        }
+        int patch = (int) Math.floor(l.altitude + top);
+        return new CellularIslandDensityFunction.WaterColumn(patch, patch - 1, false,
+                Math.min(patch, low) - SPRING_MAX_DEPTH - CellularIslandDensityFunction.WaterColumn.FLOOR_PATCH_DEPTH,
+                CellularIslandDensityFunction.WaterColumn.NO_SPILL);
+    }
+
+    /**
+     * For a dry column past every rim: the lowest level of the pools whose rim it lies within {@link #SPRING_PATCH_OUT}
+     * of (its bank patch reaches under that pool's bed), or MIN_VALUE when it lies further from all of them.
+     */
+    private static int springBankLevel(double[] pools, int base, int count, int x, int z) {
+        int low = Integer.MAX_VALUE;
+        double far = SPRING_MAX_RADIUS * (1.0 + SPRING_WOBBLE) + SPRING_RIM + SPRING_PATCH_OUT;
+        for (int i = 0; i < count; i++) {
+            int o = base + i * SD_STRIDE;
+            double dx = x - pools[o + SP_X];
+            double dz = z - pools[o + SP_Z];
+            double dSq = dx * dx + dz * dz;
+            if (dSq >= far * far) {
+                continue;
+            }
+            double d = Math.sqrt(dSq);
+            double rw = springOutline(pools[o + SP_R], springPhase((int) pools[o + SP_X], (int) pools[o + SP_Z]),
+                    d > 1e-9 ? dx / d : 1.0, d > 1e-9 ? dz / d : 0.0);
+            if (d - rw - SPRING_RIM < SPRING_PATCH_OUT) {
+                low = Math.min(low, (int) pools[o + SP_LEVEL]);
+            }
+        }
+        return low == Integer.MAX_VALUE ? Integer.MIN_VALUE : low;
+    }
+
+    /** Builds a spring's data array from its pools (x, z, r, level per SD_STRIDE): bounds of its whole reach, then the pools. */
+    static double[] springDataFor(double[] pools) {
+        int count = pools.length / SD_STRIDE;
+        double[] d = new double[SD_HEADER + pools.length];
+        d[SD_MIN_X] = Double.MAX_VALUE;
+        d[SD_MIN_Z] = Double.MAX_VALUE;
+        d[SD_MAX_X] = -Double.MAX_VALUE;
+        d[SD_MAX_Z] = -Double.MAX_VALUE;
+        for (int i = 0; i < count; i++) {
+            int o = i * SD_STRIDE;
+            double reach = springPoolReach(pools[o + SP_R]);
+            d[SD_MIN_X] = Math.min(d[SD_MIN_X], pools[o + SP_X] - reach);
+            d[SD_MIN_Z] = Math.min(d[SD_MIN_Z], pools[o + SP_Z] - reach);
+            d[SD_MAX_X] = Math.max(d[SD_MAX_X], pools[o + SP_X] + reach);
+            d[SD_MAX_Z] = Math.max(d[SD_MAX_Z], pools[o + SP_Z] + reach);
+        }
+        d[SD_POOLS] = count;
+        System.arraycopy(pools, 0, d, SD_HEADER, pools.length);
+        return d;
+    }
+
+    static double[] springData(double[] s, int o, double[][] paths) {
+        return paths[(int) s[o + EXTRA_B]];
+    }
+
+    /** True when (x, z) lies in the spring's bounds (its whole reach) grown by margin. */
+    private static boolean inSpringBounds(double[] d, int x, int z, double margin) {
+        return x >= d[SD_MIN_X] - margin && x <= d[SD_MAX_X] + margin && z >= d[SD_MIN_Z] - margin && z <= d[SD_MAX_Z] + margin;
+    }
+
+    /** Block distance from a pool's centre to the end of its bank (rim plus the fan's held floor): what containment uses. */
+    static double springBankRadius(double r) {
+        return r * (1.0 + SPRING_WOBBLE) + SPRING_RIM + SPRING_BANK;
+    }
+
+    /** Block distance from a pool's centre at which all its shaping has ended. */
+    static double springPoolReach(double r) {
+        return r * (1.0 + SPRING_WOBBLE) + SPRING_RIM + SPRING_REACH;
+    }
+
+    private static double springPhase(int bx, int bz) {
+        return columnHash(bx, bz, 0x3C6EF372FE94F82BL) * 256.0;
+    }
+
+    /** A pool's deepest bed under its level: 1 or 2, hashed from its centre column. */
+    static int springDepth(int bx, int bz) {
+        return columnHash(bx, bz, 0xA54FF53A5F1D36F1L) < 0.5 ? SPRING_MIN_DEPTH : SPRING_MAX_DEPTH;
+    }
+
+    /** A pool's outline radius toward the unit direction (cos, sin), in blocks: base radius r wobbled by up to {@link #SPRING_WOBBLE}. */
+    static double springOutline(double r, double phase, double cos, double sin) {
+        double n = CellularIslandDensityFunction.FastNoise.noise2D(cos * POND_WOBBLE_FREQ + phase,
+                sin * POND_WOBBLE_FREQ + phase, SPRING_NOISE_SEED) / POND_NOISE_SPAN;
+        return r * (1.0 + SPRING_WOBBLE * Math.max(-1.0, Math.min(1.0, n)));
+    }
+
+    /** Pool i's outline toward the unit direction, from a data array. */
+    static double springOutline(double[] d, int i, double cos, double sin) {
+        int o = SD_HEADER + i * SD_STRIDE;
+        return springOutline(d[o + SP_R], springPhase((int) d[o + SP_X], (int) d[o + SP_Z]), cos, sin);
+    }
+
+    /** Block distance from column (x, z) to the nearest pool's bank edge ({@link #springBankRadius}); negative inside one. */
+    static double springFootprintDistance(double[] d, int x, int z) {
+        double best = Double.MAX_VALUE;
+        for (int i = 0; i < (int) d[SD_POOLS]; i++) {
+            int o = SD_HEADER + i * SD_STRIDE;
+            best = Math.min(best, Math.hypot(x - d[o + SP_X], z - d[o + SP_Z]) - springBankRadius(d[o + SP_R]));
+        }
+        return best;
+    }
+
+    /** True when a feature of the given reach at block column (bx, bz) would meet an earlier spring's reach, in blocks. */
+    private static boolean springTooClose(Placer p, int bx, int bz, double reach) {
+        double[] s = p.sites;
+        for (int o = 0; o < p.count * STRIDE; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.SPRING.ordinal()) {
+                continue;
+            }
+            double[] d = p.paths.get((int) s[o + EXTRA_B]);
+            if (!inSpringBounds(d, bx, bz, reach)) {
+                continue;
+            }
+            for (int i = 0; i < (int) d[SD_POOLS]; i++) {
+                int q = SD_HEADER + i * SD_STRIDE;
+                if (Math.hypot(bx - d[q + SP_X], bz - d[q + SP_Z]) < reach + springPoolReach(d[q + SP_R])) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -1629,8 +2470,9 @@ public final class IslandFeatures {
                 if (p.check(Type.POND, wx, wz, radius, WATER_MIN_NORM, WATER_MAX_NORM, null) != null) {
                     continue;
                 }
+                // springTooClose finds nothing while springs are placed after ponds; it guards the order.
                 if (pondTooClose(p, bx, bz, reach) || gorgeTooClose(p, bx, bz, reach) || riverTooClose(p, bx, bz, reach)
-                        || sinkholeTooClose(p, bx, bz, reach)
+                        || sinkholeTooClose(p, bx, bz, reach) || springTooClose(p, bx, bz, reach)
                         || touchesOtherIsland(l, bx, bz, wx, wz, warpedCover(bx, bz, wx, wz, reach), reach)) {
                     continue;
                 }
@@ -1934,6 +2776,18 @@ public final class IslandFeatures {
                 }
                 continue;
             }
+            if (type == Type.SPRING.ordinal()) {
+                // Ponds, tors and the earlier features keep their reaches clear of a spring's (springTooClose and the
+                // spring's own keep-clear checks).
+                double[] d = springData(s, o, l.featurePaths);
+                if (inSpringBounds(d, x, z, 0.0)) {
+                    double shaped = springShape(d, SD_HEADER, (int) d[SD_POOLS], l.altitude, x, z, top);
+                    if (!Double.isNaN(shaped)) {
+                        return shaped;
+                    }
+                }
+                continue;
+            }
             if (type == Type.SINKHOLE.ordinal()) {
                 // Ponds and rivers keep their reaches clear of the lip (sinkholeTooClose, riverTooClose).
                 double shaped = sinkholeTop(s, o, x, z, top);
@@ -2026,6 +2880,13 @@ public final class IslandFeatures {
                 }
                 continue;
             }
+            if (type == Type.SPRING.ordinal()) {
+                CellularIslandDensityFunction.WaterColumn w = springWater(l, springData(s, o, l.featurePaths), x, z, wx, wz);
+                if (w != null) {
+                    return w;
+                }
+                continue;
+            }
             if (type == Type.SINKHOLE.ordinal()) {
                 CellularIslandDensityFunction.WaterColumn w = sinkholeWater(s, o, x, z);
                 if (w != null) {
@@ -2098,6 +2959,10 @@ public final class IslandFeatures {
                 }
                 continue;
             }
+            if (type == Type.SPRING.ordinal()) {
+                scale = Math.min(scale, springDamping(springData(s, o, l.featurePaths), x, z));
+                continue;
+            }
             if (type != Type.POND.ordinal()) {
                 continue;
             }
@@ -2124,6 +2989,13 @@ public final class IslandFeatures {
             if (type == Type.RIVER.ordinal() || type == Type.GORGE.ordinal()) {
                 ramp = Math.max(ramp, type == Type.RIVER.ordinal() ? riverDeepRamp(riverData(s, o, l.featurePaths), x, z)
                         : gorgeDeepRamp(gorgeData(s, o, l.featurePaths), x, z));
+                if (ramp >= 1.0) {
+                    return 1.0;
+                }
+                continue;
+            }
+            if (type == Type.SPRING.ordinal()) {
+                ramp = Math.max(ramp, springDeepRamp(springData(s, o, l.featurePaths), x, z));
                 if (ramp >= 1.0) {
                     return 1.0;
                 }
@@ -2166,6 +3038,43 @@ public final class IslandFeatures {
         }
         double t = (POND_RAMP_FALLOFF - over) / POND_RAMP_FALLOFF;
         return t * t * (3.0 - 2.0 * t);
+    }
+
+    /** {@link #deepRamp} for a spring chain: each pool's reach plus the corners, easing off past them. */
+    private static double springDeepRamp(double[] d, int x, int z) {
+        if (!inSpringBounds(d, x, z, POND_RAMP_CORNERS + POND_RAMP_FALLOFF)) {
+            return 0.0;
+        }
+        double over = Double.MAX_VALUE;
+        for (int i = 0; i < (int) d[SD_POOLS]; i++) {
+            int o = SD_HEADER + i * SD_STRIDE;
+            over = Math.min(over, Math.hypot(x - d[o + SP_X], z - d[o + SP_Z]) - springPoolReach(d[o + SP_R]));
+        }
+        over -= POND_RAMP_CORNERS;
+        if (over <= 0.0) {
+            return 1.0;
+        }
+        if (over >= POND_RAMP_FALLOFF) {
+            return 0.0;
+        }
+        double t = (POND_RAMP_FALLOFF - over) / POND_RAMP_FALLOFF;
+        return t * t * (3.0 - 2.0 * t);
+    }
+
+    /** {@link #noiseDamping} for a spring chain: {@link #SPRING_DAMP} within r + {@link #SPRING_DAMP_REACH} of a pool centre, back to 1 over {@link #SPRING_DAMP_FALLOFF}. */
+    private static double springDamping(double[] d, int x, int z) {
+        if (!inSpringBounds(d, x, z, 0.0)) {
+            return 1.0;
+        }
+        double scale = 1.0;
+        for (int i = 0; i < (int) d[SD_POOLS]; i++) {
+            int o = SD_HEADER + i * SD_STRIDE;
+            double out = Math.hypot(x - d[o + SP_X], z - d[o + SP_Z]) - d[o + SP_R] - SPRING_DAMP_REACH;
+            double here = out <= 0.0 ? SPRING_DAMP : out >= SPRING_DAMP_FALLOFF ? 1.0
+                    : SPRING_DAMP + (1.0 - SPRING_DAMP) * out / SPRING_DAMP_FALLOFF;
+            scale = Math.min(scale, here);
+        }
+        return scale;
     }
 
     private static double basinDamping(double r, double dx, double dz) {
@@ -3210,6 +4119,7 @@ public final class IslandFeatures {
                 }
                 if (torTooClose(p, bx, bz) || gorgeTooClose(p, bx, bz, TOR_CLEAR) || pondTooClose(p, bx, bz, TOR_CLEAR)
                         || riverTooClose(p, bx, bz, TOR_CLEAR) || sinkholeTooClose(p, bx, bz, TOR_CLEAR)
+                        || springTooClose(p, bx, bz, TOR_CLEAR)
                         || sinkholeTouchesOtherIsland(l, bx, bz, wx, wz, radius, TOR_CLEAR)) {
                     continue;
                 }
@@ -3282,6 +4192,10 @@ public final class IslandFeatures {
             if (!isDecorType(Type.of(s[o + TYPE]))) {
                 continue;
             }
+            if ((int) s[o + TYPE] == Type.SPRING.ordinal()) {
+                out = collectSpringPools(out, s, o, l.featurePaths, minX, minZ, grow);
+                continue;
+            }
             double bx = s[o + HEADING];
             double bz = s[o + EXTRA_B];
             if (bx < minX - grow || bx > minX + 15 + grow || bz < minZ - grow || bz > minZ + 15 + grow) {
@@ -3295,11 +4209,61 @@ public final class IslandFeatures {
     }
 
     /**
+     * A spring chain's pools as decoration records, one per pool whose centre column grown by grow touches the chunk:
+     * TYPE SPRING, X, Z and RADIUS copied from the site, LEVEL the pool's level, HEADING and EXTRA_B its centre column,
+     * EXTRA_A its base radius (unlike the site, whose EXTRA_A and EXTRA_B index its core and data).
+     */
+    private static double[] collectSpringPools(double[] out, double[] s, int o, double[][] paths, int minX, int minZ, double grow) {
+        double[] d = springData(s, o, paths);
+        for (int i = 0; i < (int) d[SD_POOLS]; i++) {
+            int q = SD_HEADER + i * SD_STRIDE;
+            double bx = d[q + SP_X];
+            double bz = d[q + SP_Z];
+            if (bx < minX - grow || bx > minX + 15 + grow || bz < minZ - grow || bz > minZ + 15 + grow) {
+                continue;
+            }
+            int at = out.length;
+            out = Arrays.copyOf(out, at + STRIDE);
+            System.arraycopy(s, o, out, at, STRIDE);
+            out[at + LEVEL] = d[q + SP_LEVEL];
+            out[at + HEADING] = bx;
+            out[at + EXTRA_A] = d[q + SP_R];
+            out[at + EXTRA_B] = bz;
+        }
+        return out;
+    }
+
+    /**
+     * True when column (x, z) is a spring rim (a dry rim or saddle column, whose floor patch stands a block over the
+     * level it holds): the column whose top block the decoration turns to rim stone. The same classification as the
+     * column's water ({@link #waterColumn}). A column lookup, so for decoration, never during a site build; the layout
+     * salt must be bound.
+     */
+    public static boolean springRimAt(int x, int z) {
+        CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutContaining(x, z);
+        if (l == null) {
+            return false;
+        }
+        double[] s = sites(l);
+        int[] out = SPRING_SCRATCH.get();
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.SPRING.ordinal()) {
+                continue;
+            }
+            double[] d = springData(s, o, l.featurePaths);
+            if (inSpringBounds(d, x, z, 0.0) && springColumnKind(d, SD_HEADER, (int) d[SD_POOLS], x, z, out) == SPRING_COL_RIM) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Site types the decoration feature places, all stored in block space (HEADING = x, EXTRA_B = z of the centre
      * column). Tasks 10 and 11 add their types here.
      */
     public static boolean isDecorType(Type t) {
-        return t == Type.TOR;
+        return t == Type.TOR || t == Type.SPRING;
     }
 
     /** Task 11: derived from the RIVER sites that reach the rim. */
@@ -3356,6 +4320,13 @@ public final class IslandFeatures {
             if (Type.of(s[o + TYPE]) == Type.GORGE) {
                 if (x > fp[f] - reach && z > fp[f + 1] - reach && x < fp[f + 2] + reach && z < fp[f + 3] + reach
                         && gorgeActiveDistance(gorgeData(s, o, paths), x, z) < fp[f + 4] + reach) {
+                    return true;
+                }
+                continue;
+            }
+            if (Type.of(s[o + TYPE]) == Type.SPRING) {
+                if (x > fp[f] - reach && z > fp[f + 1] - reach && x < fp[f + 2] + reach && z < fp[f + 3] + reach
+                        && springFootprintDistance(springData(s, o, paths), x, z) < reach) {
                     return true;
                 }
                 continue;

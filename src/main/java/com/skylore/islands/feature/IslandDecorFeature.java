@@ -22,7 +22,7 @@ import java.util.SplittableRandom;
 
 /**
  * One lightweight decoration feature for the things that are placed block by block at chunk generation rather than
- * shaped by the density: rock tors now, calcite spring rims and waterfall water later. It runs once per chunk
+ * shaped by the density: rock tors, calcite spring rims, and waterfall water later. It runs once per chunk
  * ({@code top_layer_modification}, no placement modifiers), asks {@link IslandFeatures#sitesTouchingChunk} which
  * sites reach the chunk, and returns false at once when there are none, which is most chunks.
  *
@@ -66,6 +66,8 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 return false;
             }
             boolean nether = Level.NETHER.equals(server.dimension());
+            // Each site is placed by its own pass over its own columns; a column two records share (a rim between two
+            // pools) gets the same block from both, so the order doesn't matter.
             boolean placed = false;
             for (int o = 0; o < sites.length; o += IslandFeatures.STRIDE) {
                 placed |= placeSite(level, chunkMinX, chunkMinZ, sites, o, nether);
@@ -81,6 +83,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         return switch (IslandFeatures.Type.of(s[o + IslandFeatures.TYPE])) {
             case TOR -> placeTor(level, chunkMinX, chunkMinZ, (int) s[o + IslandFeatures.HEADING],
                     (int) s[o + IslandFeatures.EXTRA_B], (int) s[o + IslandFeatures.EXTRA_A], nether);
+            case SPRING -> placeSpringRim(level, chunkMinX, chunkMinZ, s, o, nether);
             default -> false;
         };
     }
@@ -258,6 +261,73 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         public String toString() {
             return "Tor" + seed + Arrays.toString(offsetX) + Arrays.toString(offsetZ) + Arrays.toString(radius) + Arrays.toString(topAbove);
         }
+    }
+
+    // ---- spring rims --------------------------------------------------------------------------------------
+
+    /** A rim's top block is replaced only within this far of its pool's level (the berm stands at level + 1). */
+    private static final int RIM_BELOW = 2;
+    private static final int RIM_ABOVE = 4;
+
+    /**
+     * Turns the top solid block of every rim column ({@link IslandFeatures#springRimAt}: the rim band and the saddles
+     * between pools) near one pool (a per-pool record from sitesTouchingChunk) inside the chunk into calcite (smooth
+     * basalt in the Nether), clearing plants that stood on it. Every rim column lies within
+     * {@link IslandFeatures#SPRING_DECOR_REACH} of some pool's centre, inside the record padding. Reads and writes only
+     * the column it is on, so nothing outside the chunk is read, and the result is the same whichever pass or record
+     * runs first: the top solid block of a rim column is the same before and after the replacement.
+     */
+    private static boolean placeSpringRim(WorldGenLevel level, int chunkMinX, int chunkMinZ, double[] rec, int o, boolean nether) {
+        int bx = (int) rec[o + IslandFeatures.HEADING];
+        int bz = (int) rec[o + IslandFeatures.EXTRA_B];
+        int poolLevel = (int) rec[o + IslandFeatures.LEVEL];
+        int reach = (int) Math.ceil(IslandFeatures.SPRING_DECOR_REACH);
+        int minX = Math.max(chunkMinX, bx - reach);
+        int maxX = Math.min(chunkMinX + 15, bx + reach);
+        int minZ = Math.max(chunkMinZ, bz - reach);
+        int maxZ = Math.min(chunkMinZ + 15, bz + reach);
+        if (minX > maxX || minZ > maxZ) {
+            return false;
+        }
+        BlockState rim = rimBlock(nether);
+        BlockState air = Blocks.AIR.defaultBlockState();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = false;
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (!IslandFeatures.springRimAt(x, z)) {
+                    continue;
+                }
+                int surface = level.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z) - 1;
+                int y = surface;
+                // Down through plants and snow to the top solid block.
+                while (y > poolLevel - RIM_BELOW) {
+                    BlockState at = level.getBlockState(pos.set(x, y, z));
+                    if (!at.canBeReplaced() || !at.getFluidState().isEmpty()) {
+                        break;
+                    }
+                    y--;
+                }
+                if (y <= poolLevel - RIM_BELOW || y > poolLevel + RIM_ABOVE) {
+                    continue;
+                }
+                BlockState top = level.getBlockState(pos.set(x, y, z));
+                if (top.isAir() || !top.getFluidState().isEmpty() || top.is(BlockTags.LEAVES) || top.is(BlockTags.LOGS)) {
+                    continue;
+                }
+                level.setBlock(pos, rim, 2);
+                for (int above = y + 1; above <= surface; above++) {
+                    level.setBlock(pos.set(x, above, z), air, 2);
+                }
+                placed = true;
+            }
+        }
+        return placed;
+    }
+
+    /** Spring rim stone: calcite in the overworld, smooth basalt in the Nether. */
+    public static BlockState rimBlock(boolean nether) {
+        return nether ? Blocks.SMOOTH_BASALT.defaultBlockState() : Blocks.CALCITE.defaultBlockState();
     }
 
     // ---- blocks -------------------------------------------------------------------------------------------

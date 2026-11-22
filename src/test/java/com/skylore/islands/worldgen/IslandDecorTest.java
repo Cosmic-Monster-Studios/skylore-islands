@@ -118,7 +118,11 @@ class IslandDecorTest {
         assertSame(a, IslandFeatures.sitesTouchingChunk(-1_000_000, 3));
     }
 
-    /** Every TOR record whose block footprint (centre grown by its reach and the pad) overlaps the chunk's box. */
+    /**
+     * Every TOR record whose block footprint (centre grown by its reach and the pad) overlaps the chunk's box, and a
+     * record per SPRING pool whose centre column grown the same way does (LEVEL, HEADING, EXTRA_A, EXTRA_B: the pool's
+     * level, x, radius, z; the rest copied from the site).
+     */
     private static double[] bruteForce(List<IslandLayout> all, int chunkX, int chunkZ) {
         int minX = chunkX << 4;
         int minZ = chunkZ << 4;
@@ -127,6 +131,23 @@ class IslandDecorTest {
         for (IslandLayout l : all) {
             double[] s = IslandFeatures.sites(l);
             for (int o = 0; o < s.length; o += IslandFeatures.STRIDE) {
+                if ((int) s[o + IslandFeatures.TYPE] == Type.SPRING.ordinal()) {
+                    double[] d = IslandFeatures.springData(s, o, IslandFeatures.paths(l));
+                    for (int i = 0; i < (int) d[IslandFeatures.SD_POOLS]; i++) {
+                        int q = IslandFeatures.SD_HEADER + i * IslandFeatures.SD_STRIDE;
+                        double bx = d[q + IslandFeatures.SP_X];
+                        double bz = d[q + IslandFeatures.SP_Z];
+                        if (bx >= minX - grow && bx <= minX + 15 + grow && bz >= minZ - grow && bz <= minZ + 15 + grow) {
+                            double[] rec = Arrays.copyOfRange(s, o, o + IslandFeatures.STRIDE);
+                            rec[IslandFeatures.LEVEL] = d[q + IslandFeatures.SP_LEVEL];
+                            rec[IslandFeatures.HEADING] = bx;
+                            rec[IslandFeatures.EXTRA_A] = d[q + IslandFeatures.SP_R];
+                            rec[IslandFeatures.EXTRA_B] = bz;
+                            hits.add(rec);
+                        }
+                    }
+                    continue;
+                }
                 if ((int) s[o + IslandFeatures.TYPE] != Type.TOR.ordinal()) {
                     continue;
                 }
@@ -334,6 +355,48 @@ class IslandDecorTest {
         assertEquals(Blocks.LAVA.defaultBlockState(), CellularIslandDensityFunction.basinFluid(), "Nether feature water columns hold lava");
         CellularIslandDensityFunction.setLayoutSalt(CellularIslandDensityFunction.OVERWORLD_SALT);
         assertEquals(Blocks.WATER.defaultBlockState(), CellularIslandDensityFunction.basinFluid());
+    }
+
+    // ---- spring rims ----------------------------------------------------------------------------------
+
+    @Test
+    void springRimsAreCalciteOrSmoothBasalt() {
+        assertEquals(Blocks.CALCITE.defaultBlockState(), IslandDecorFeature.rimBlock(false));
+        assertEquals(Blocks.SMOOTH_BASALT.defaultBlockState(), IslandDecorFeature.rimBlock(true));
+    }
+
+    /**
+     * The decoration turns exactly the rim columns (rim bands and saddles, as SpringTest defines them) to rim stone:
+     * springRimAt agrees with them, each is a dry water column, and each lies within SPRING_DECOR_REACH of a pool
+     * whose record sitesTouchingChunk hands its chunk.
+     */
+    @Test
+    void springRimAtMatchesTheRims() {
+        int rims = 0;
+        for (SpringTest.Spring s : SpringTest.springsNearOrigin(8)) {
+            int[] b = s.box();
+            for (int x = b[0]; x <= b[2]; x++) {
+                for (int z = b[1]; z <= b[3]; z++) {
+                    boolean rim = s.rim(x, z);
+                    assertEquals(rim, IslandFeatures.springRimAt(x, z), "rim at " + x + "," + z + ", " + s.where());
+                    if (!rim) {
+                        continue;
+                    }
+                    rims++;
+                    var w = IslandWater.waterColumnAt(x, z);
+                    assertTrue(w != null && w.seabedY > w.waterLevel, "rim without its dry patch at " + x + "," + z);
+                    double[] recs = IslandFeatures.sitesTouchingChunk(x >> 4, z >> 4);
+                    boolean covered = false;
+                    for (int o = 0; o < recs.length && !covered; o += IslandFeatures.STRIDE) {
+                        covered = (int) recs[o] == Type.SPRING.ordinal()
+                                && Math.hypot(x - recs[o + IslandFeatures.HEADING], z - recs[o + IslandFeatures.EXTRA_B])
+                                <= IslandFeatures.SPRING_DECOR_REACH;
+                    }
+                    assertTrue(covered, "no pool record reaches rim column " + x + "," + z + ", " + s.where());
+                }
+            }
+        }
+        assertTrue(rims > 500, "too few rim columns: " + rims);
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------

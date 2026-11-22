@@ -447,7 +447,7 @@ class GorgeTest {
 
     /**
      * Inside a gorge's bounds but outside its cut (past the ends of the stretch it cuts, or past its reach), other
-     * features keep their own shape: on every column of each pond's, sinkhole's or river's reach that lies in a gorge's
+     * features keep their own shape: on every column of each pond's, sinkhole's, river's or spring's reach that lies in a gorge's
      * bounds, surfaceAdjust gives the same with the gorge's site removed. Over islands within 40 cells, both configs.
      */
     @Test
@@ -488,6 +488,11 @@ class GorgeTest {
                             czB = s[o + IslandFeatures.EXTRA_B];
                             r = type == Type.POND.ordinal() ? IslandFeatures.pondReach(s[o + IslandFeatures.EXTRA_A])
                                     : IslandFeatures.sinkholeReach(s[o + IslandFeatures.EXTRA_A]);
+                        } else if (type == Type.SPRING.ordinal()) {
+                            double[] sd = IslandFeatures.springData(s, o, paths);
+                            cxB = (sd[IslandFeatures.SD_MIN_X] + sd[IslandFeatures.SD_MAX_X]) / 2;
+                            czB = (sd[IslandFeatures.SD_MIN_Z] + sd[IslandFeatures.SD_MAX_Z]) / 2;
+                            r = Math.max(sd[IslandFeatures.SD_MAX_X] - sd[IslandFeatures.SD_MIN_X], sd[IslandFeatures.SD_MAX_Z] - sd[IslandFeatures.SD_MIN_Z]) / 2;
                         } else if (type == Type.RIVER.ordinal()) {
                             double[] rd = IslandFeatures.riverData(s, o, paths);
                             cxB = (rd[IslandFeatures.RD_MIN_X] + rd[IslandFeatures.RD_MAX_X]) / 2;
@@ -498,8 +503,10 @@ class GorgeTest {
                         }
                         for (int x = (int) Math.max(d[IslandFeatures.GD_MIN_X], cxB - r); x <= Math.min(d[IslandFeatures.GD_MAX_X], cxB + r); x++) {
                             for (int z = (int) Math.max(d[IslandFeatures.GD_MIN_Z], czB - r); z <= Math.min(d[IslandFeatures.GD_MAX_Z], czB + r); z++) {
-                                if (type != Type.RIVER.ordinal() ? Math.hypot(x - cxB, z - czB) >= r
-                                        : !inRiverReach(IslandFeatures.riverData(s, o, paths), x, z)) {
+                                boolean in = type == Type.RIVER.ordinal() ? inRiverReach(IslandFeatures.riverData(s, o, paths), x, z)
+                                        : type == Type.SPRING.ordinal() ? inSpringReach(IslandFeatures.springData(s, o, paths), x, z)
+                                        : Math.hypot(x - cxB, z - czB) < r;
+                                if (!in) {
                                     continue;
                                 }
                                 cols.add(new int[] {x, z});
@@ -552,7 +559,17 @@ class GorgeTest {
                 || Math.hypot(x - r[IslandFeatures.RD_POOL_X], z - r[IslandFeatures.RD_POOL_Z]) < IslandFeatures.riverPoolReach(r);
     }
 
-    /** True when a pond, sinkhole or river on the gorge's island shapes column (x, z). */
+    private static boolean inSpringReach(double[] d, int x, int z) {
+        for (int i = 0; i < (int) d[IslandFeatures.SD_POOLS]; i++) {
+            int q = IslandFeatures.SD_HEADER + i * IslandFeatures.SD_STRIDE;
+            if (Math.hypot(x - d[q + IslandFeatures.SP_X], z - d[q + IslandFeatures.SP_Z]) < IslandFeatures.springPoolReach(d[q + IslandFeatures.SP_R])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when a pond, sinkhole, river or spring on the gorge's island shapes column (x, z). */
     private static boolean otherShaping(Gorge g, int x, int z) {
         double[] s = g.sites();
         for (int o = 0; o < s.length; o += IslandFeatures.STRIDE) {
@@ -560,6 +577,9 @@ class GorgeTest {
             double dc = Math.hypot(x - s[o + IslandFeatures.HEADING], z - s[o + IslandFeatures.EXTRA_B]);
             if (type == Type.POND.ordinal() && dc < IslandFeatures.pondReach(s[o + IslandFeatures.EXTRA_A])
                     || type == Type.SINKHOLE.ordinal() && dc < IslandFeatures.sinkholeReach(s[o + IslandFeatures.EXTRA_A])) {
+                return true;
+            }
+            if (type == Type.SPRING.ordinal() && inSpringReach(IslandFeatures.springData(s, o, IslandFeatures.paths(g.layout)), x, z)) {
                 return true;
             }
             if (type == Type.RIVER.ordinal()) {

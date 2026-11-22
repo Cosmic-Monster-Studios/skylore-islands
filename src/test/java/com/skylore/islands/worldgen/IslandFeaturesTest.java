@@ -6,7 +6,6 @@ import com.skylore.islands.worldgen.IslandFeatures.Type;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -322,8 +321,10 @@ class IslandFeaturesTest {
         assertFalse(CrashSiteBuilder.blockedColumn(col[0], col[1], crater), "plain dry land is allowed");
         com.skylore.islands.worldgen.IslandLayout.WarpedPoint w =
                 com.skylore.islands.worldgen.IslandLayout.warpedPoint(col[0], col[1], SkyloreConfig.cellSize());
-        double[] sites = {Type.SPRING.ordinal(), w.wx, w.wz, 5, 0, 0, 0, 0};
-        withSites(l, sites, new double[0][], () -> {
+        // A one-pool chain in block form (r 5) on the column: its core polyline is path 0, its data path 1.
+        double[] data = IslandFeatures.springDataFor(new double[] {col[0], col[1], 5, 100, Double.NaN});
+        double[] sites = {Type.SPRING.ordinal(), w.wx, w.wz, 12, 100, col[0], 0, 1};
+        withSites(l, sites, new double[][] {{w.wx, w.wz}, data}, () -> {
             assertTrue(IslandFeatures.isFeatureColumn(col[0], col[1]));
             assertTrue(CrashSiteBuilder.blockedColumn(col[0], col[1], crater), "crash site lands on a hot spring");
             assertFalse(CrashSiteBuilder.blockedColumn(far[0], far[1], crater), "dry land away from the spring is still allowed");
@@ -489,10 +490,15 @@ class IslandFeaturesTest {
 
     // torRatesMatch lives in IslandDecorTest (default and pack config).
 
-    @Disabled("Task 10 enables this once hot springs are generated")
     @Test
     void springRatesMatch() {
         assertShareWithSite(Type.SPRING, 1.0 / 6.0); // 1 in 6 islands
+    }
+
+    @Test
+    void springRatesMatchOnPackConfig() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        assertShareWithSite(Type.SPRING, 1.0 / 6.0);
     }
 
     /** Within 40% of the target, over the layouts eligible for the type. */
@@ -765,7 +771,7 @@ class IslandFeaturesTest {
         IslandLayout l = TerrainProbe.findLayout(x -> isLand(x) && !x.mega && x.baseRadius >= 70
                 && !IslandVolume.hasThroughArch(x) && !IslandVolume.hasHangingShelf(x) && !IslandVolume.islandHasRiver(x)
                 && !IslandFeatures.hasSite(x, Type.POND) && !IslandFeatures.hasSite(x, Type.SINKHOLE)
-                && !IslandFeatures.hasSite(x, Type.GORGE), 40);
+                && !IslandFeatures.hasSite(x, Type.GORGE) && !IslandFeatures.hasSite(x, Type.SPRING), 40);
         assertNotNull(l, "no plain land island");
         return l;
     }
