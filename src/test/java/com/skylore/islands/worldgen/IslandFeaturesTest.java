@@ -331,6 +331,27 @@ class IslandFeaturesTest {
         });
     }
 
+    /** Tors stay out of the footprint index, so crash sites ask for them separately: no crater or pod on the boulders. */
+    @Test
+    void crashSiteAvoidsTors() {
+        IslandLayout l = plainLayout();
+        int[] col = islandColumn(l, 0.4, clearOfArch(l));
+        int[] far = islandColumn(l, 0.4, clearOfArch(l) + Math.PI);
+        double crater = SkyloreConfig.crashCraterRadius() + CrashSiteBuilder.FEATURE_MARGIN;
+        assertFalse(CrashSiteBuilder.blockedColumn(col[0], col[1], crater), "plain dry land is allowed");
+        com.skylore.islands.worldgen.IslandLayout.WarpedPoint w =
+                com.skylore.islands.worldgen.IslandLayout.warpedPoint(col[0], col[1], SkyloreConfig.cellSize());
+        // A tor in block form: HEADING and EXTRA_B hold its centre column.
+        double[] sites = {Type.TOR.ordinal(), w.wx, w.wz, IslandFeatures.TOR_REACH, 100, col[0], 0, col[1]};
+        int edge = (int) Math.floor(IslandFeatures.TOR_REACH + crater - 0.5);
+        withSites(l, sites, new double[0][], () -> {
+            assertFalse(IslandFeatures.isFeatureColumn(col[0], col[1]), "tors are not footprint columns");
+            assertTrue(CrashSiteBuilder.blockedColumn(col[0], col[1], crater), "crash site lands on a tor");
+            assertTrue(CrashSiteBuilder.blockedColumn(col[0] + edge, col[1], crater), "crater edge reaches the tor's boulders");
+            assertFalse(CrashSiteBuilder.blockedColumn(far[0], far[1], crater), "dry land away from the tor is still allowed");
+        });
+    }
+
     /** A crater centred outside a feature's padded edge can still carve into it; the reach must cover the crater. */
     @Test
     void crashCraterKeepsClearOfNearbyFeatures() {

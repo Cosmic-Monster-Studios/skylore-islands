@@ -505,11 +505,13 @@ public final class CrashSiteBuilder {
     }
 
     /**
-     * Water at the centre, or a sinkhole, gorge, hot spring or pond (out to its bank) within reach of it: a crater or cargo pod of that
-     * radius centred here would carve into the feature.
+     * Water at the centre, or a sinkhole, gorge, hot spring, pond or river (out to its bank) or a tor's boulders within
+     * reach of it: a crater or cargo pod of that radius centred here would carve into the feature, or a pod would stand
+     * on the boulders.
      */
     static boolean blockedColumn(int x, int z, double reach) {
-        return CellularIslandDensityFunction.waterColumnAt(x, z) != null || IslandFeatures.featureNear(x, z, reach);
+        return CellularIslandDensityFunction.waterColumnAt(x, z) != null || IslandFeatures.featureNear(x, z, reach)
+                || IslandFeatures.torNear(x, z, reach);
     }
 
     /** The whole footprint must be dry land of this one island; no ocean, crater-lake or swamp islands. */
