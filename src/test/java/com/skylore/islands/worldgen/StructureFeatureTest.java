@@ -110,7 +110,13 @@ class StructureFeatureTest {
                     if (com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z) == l
                             && !IslandFeatures.featureNear(x, z, 12.0) && !IslandFeatures.torNear(x, z, 12.0)) {
                         List<StructurePiece> ok = List.of(piece(x - 3, 97, z - 3, x + 3, 104, z + 3));
-                        assertFalse(StructureIslandPolicy.piecesMeetFeature(ok, (px, pz) -> 100, -64), "clear ground at " + x + "," + z);
+                        // No feature near the piece, so the ground (a full noise column each in game) is never sampled.
+                        int[] samples = {0};
+                        assertFalse(StructureIslandPolicy.piecesMeetFeature(ok, (px, pz) -> {
+                            samples[0]++;
+                            return 100;
+                        }, -64), "clear ground at " + x + "," + z);
+                        assertEquals(0, samples[0], "ground sampled for a piece no feature comes near");
                         clear++;
                     }
                 }

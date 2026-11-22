@@ -6,6 +6,7 @@ import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.SplittableRandom;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * Per-island feature sites (ponds, rivers, hot springs, waterfalls, sinkholes, tors, gorges), planned once per
@@ -848,14 +849,93 @@ public final class IslandFeatures {
 
     // ---- sites --------------------------------------------------------------------------------------------
 
-    /** The layout's packed sites, built on first call. Never null; empty for bowls and absent layouts. */
+    /**
+     * The layout's packed sites, built on first call (or taken from another thread's build, see {@link #SHARED}).
+     * Never null; empty for bowls and absent layouts.
+     */
     public static double[] sites(CellularIslandDensityFunction.IslandLayout l) {
         double[] f = l.features;
         if (f != null) {
             return f;
         }
+        long stamp = IslandLayout.columnStamp();
+        int slot = sharedSlot(stamp, l.cellX, l.cellZ);
+        SharedSites e = SHARED.get(slot);
+        if (e != null && e.matches(stamp, l)) {
+            l.featurePaths = e.paths;
+            l.featureFootprints = e.footprints;
+            l.featureLedges = e.ledges;
+            l.features = e.features;
+            return e.features;
+        }
         build(l);
+        SHARED.set(slot, new SharedSites(stamp, l));
         return l.features;
+    }
+
+    /**
+     * Built sites shared by every thread. Layouts live in each worker thread's own layout cache, so without this
+     * every thread that touches an island (its density, or only an island lookup near a waterfall's ledge) would plan
+     * the island's features again, about 1 to 5 ms each. A build is deterministic in the layout and the layout stamp
+     * (seed, salt and config), so a thread whose layout matches an entry takes its arrays instead of building. Entries
+     * are immutable and their arrays are never written after publication. Direct-mapped: a collision overwrites the
+     * slot, and the evicted island is built again by the next thread that needs it.
+     */
+    private static final int SHARED_SLOTS = 1024;
+    private static final AtomicReferenceArray<SharedSites> SHARED = new AtomicReferenceArray<>(SHARED_SLOTS);
+
+    private static int sharedSlot(long stamp, int cellX, int cellZ) {
+        long h = (stamp ^ (((long) cellX << 32) ^ (cellZ & 0xFFFFFFFFL))) * 0x9E3779B97F4A7C15L;
+        h ^= h >>> 29;
+        return (int) h & (SHARED_SLOTS - 1);
+    }
+
+    /** Drops every shared build, so the next {@link #sites} call on a layout without sites builds them (test hook). */
+    static void forgetSharedSites() {
+        for (int i = 0; i < SHARED_SLOTS; i++) {
+            SHARED.set(i, null);
+        }
+    }
+
+    /** One layout's published sites, with everything that identifies the layout they were built for. */
+    private static final class SharedSites {
+        final long stamp;
+        final int cellX;
+        final int cellZ;
+        final int centerX;
+        final int centerZ;
+        final int altitude;
+        final int baseRadius;
+        final int archetype;
+        final boolean mega;
+        final long cellHash;
+        final double[] features;
+        final double[][] paths;
+        final double[] footprints;
+        final double[] ledges;
+
+        SharedSites(long stamp, CellularIslandDensityFunction.IslandLayout l) {
+            this.stamp = stamp;
+            cellX = l.cellX;
+            cellZ = l.cellZ;
+            centerX = l.centerX;
+            centerZ = l.centerZ;
+            altitude = l.altitude;
+            baseRadius = l.baseRadius;
+            archetype = l.archetype;
+            mega = l.mega;
+            cellHash = l.cellHash;
+            paths = l.featurePaths;
+            footprints = l.featureFootprints;
+            ledges = l.featureLedges;
+            features = l.features;
+        }
+
+        boolean matches(long stamp, CellularIslandDensityFunction.IslandLayout l) {
+            return this.stamp == stamp && cellX == l.cellX && cellZ == l.cellZ && centerX == l.centerX && centerZ == l.centerZ
+                    && altitude == l.altitude && baseRadius == l.baseRadius && archetype == l.archetype && mega == l.mega
+                    && cellHash == l.cellHash;
+        }
     }
 
     /** Polylines of the layout's path sites, indexed by a site's {@link #EXTRA_A}. Never null. */
@@ -923,7 +1003,8 @@ public final class IslandFeatures {
 
     /**
      * Stores sites on the layout with their paths and footprint index. Paths and footprints are written before
-     * the volatile {@code features}, so a reader that sees features also sees the rest.
+     * the volatile {@code features}, so a reader that sees features also sees the rest. Once published the arrays are
+     * never written again: {@link #sites} hands the same arrays to other threads' copies of the layout.
      */
     static void publish(CellularIslandDensityFunction.IslandLayout l, double[] sites, double[][] paths) {
         l.featurePaths = paths.length == 0 ? NO_PATHS : paths;

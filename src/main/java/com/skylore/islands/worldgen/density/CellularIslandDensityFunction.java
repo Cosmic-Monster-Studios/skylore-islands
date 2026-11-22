@@ -374,8 +374,9 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         public final double[] satellites;
         /**
          * Feature sites, packed per {@link com.skylore.islands.worldgen.IslandFeatures#STRIDE}; null until
-         * {@link com.skylore.islands.worldgen.IslandFeatures#sites} first builds them. Building is deterministic,
-         * so two threads racing to build store equal arrays.
+         * {@link com.skylore.islands.worldgen.IslandFeatures#sites} first builds them, or takes them from another
+         * thread's build of the same layout. A layout object is confined to the thread whose layout cache holds it;
+         * only the immutable built arrays are shared between threads.
          */
         public volatile double[] features;
         /** Polylines for path sites. Written before {@link #features}, so read it only after a non-null features. */

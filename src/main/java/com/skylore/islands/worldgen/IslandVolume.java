@@ -560,16 +560,51 @@ public final class IslandVolume {
 
     static final class ColumnDensityCache {
         final LongKeyedCache<ColumnDensity> cache = new LongKeyedCache<>(4096);
+        /**
+         * The inputs of the last validated stamp: while they hold, the stamp is the same and validate is a no-op, so
+         * the per-sample path skips the stamp hash. Density is sampled a whole column at a time, so the last column is
+         * kept too.
+         */
+        private boolean seen;
+        private int lastCellSize;
+        private int lastMinAlt;
+        private int lastMaxAlt;
+        private int lastMinRad;
+        private int lastMaxRad;
+        private int lastDensity;
+        private long lastSeed;
+        private long lastSalt;
+        private int lastX;
+        private int lastZ;
+        private ColumnDensity lastColumn;
 
         ColumnDensity get(int x, int z, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad,
                 int density, long worldSeed, long layoutSalt) {
-            cache.validate(LongKeyedCache.stamp(worldSeed, layoutSalt, cellSize, minAlt, maxAlt, minRad, maxRad, density));
+            if (!seen || worldSeed != lastSeed || layoutSalt != lastSalt || density != lastDensity || cellSize != lastCellSize
+                    || minAlt != lastMinAlt || maxAlt != lastMaxAlt || minRad != lastMinRad || maxRad != lastMaxRad) {
+                cache.validate(LongKeyedCache.stamp(worldSeed, layoutSalt, cellSize, minAlt, maxAlt, minRad, maxRad, density));
+                seen = true;
+                lastSeed = worldSeed;
+                lastSalt = layoutSalt;
+                lastDensity = density;
+                lastCellSize = cellSize;
+                lastMinAlt = minAlt;
+                lastMaxAlt = maxAlt;
+                lastMinRad = minRad;
+                lastMaxRad = maxRad;
+                lastColumn = null;
+            } else if (lastColumn != null && x == lastX && z == lastZ) {
+                return lastColumn;
+            }
             long key = IslandLayout.packedXZ(x, z);
             ColumnDensity column = cache.get(key);
             if (column == null) {
                 column = buildColumnDensity(x, z, cellSize, minAlt, maxAlt, minRad, maxRad);
                 cache.put(key, column);
             }
+            lastX = x;
+            lastZ = z;
+            lastColumn = column;
             return column;
         }
     }

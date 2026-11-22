@@ -370,12 +370,16 @@ public final class StructureIslandPolicy {
      * the footprint index) or a tor's reach ({@link IslandFeatures#torNear}, outside that index). A piece stands in the surface layer when its box reaches from FEATURE_BAND_BELOW under the
      * lowest ground to FEATURE_BAND_ABOVE over the highest, sampled at its centre and four corners: a centre over a
      * sinkhole, gorge floor or river valley alone would make a piece on the rim look like it floats above the ground.
-     * Off the island only when every sample is void. Five ground samples and one footprint query per piece, at the
-     * structure start, never per block. The layout salt must be bound for the level.
+     * Off the island only when every sample is void. One footprint query per piece, and the five ground samples (a
+     * full noise column each in game) only for a piece a feature comes near, at the structure start, never per block.
+     * The layout salt must be bound for the level.
      */
     public static boolean piecesMeetFeature(List<StructurePiece> pieces, SurfaceSampler surface, int floorY) {
         for (StructurePiece piece : pieces) {
             BoundingBox box = piece.getBoundingBox();
+            if (!boxMeetsFeature(box.minX(), box.minZ(), box.maxX(), box.maxZ())) {
+                continue;
+            }
             int low = Integer.MAX_VALUE;
             int high = Integer.MIN_VALUE;
             int[] xs = {(box.minX() + box.maxX()) >> 1, box.minX(), box.maxX(), box.minX(), box.maxX()};
@@ -387,10 +391,7 @@ public final class StructureIslandPolicy {
                     high = Math.max(high, g);
                 }
             }
-            if (high == Integer.MIN_VALUE || box.minY() > high + FEATURE_BAND_ABOVE || box.maxY() < low - FEATURE_BAND_BELOW) {
-                continue;
-            }
-            if (boxMeetsFeature(box.minX(), box.minZ(), box.maxX(), box.maxZ())) {
+            if (high != Integer.MIN_VALUE && box.minY() <= high + FEATURE_BAND_ABOVE && box.maxY() >= low - FEATURE_BAND_BELOW) {
                 return true;
             }
         }
