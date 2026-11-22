@@ -299,7 +299,7 @@ public final class IslandVolume {
     }
 
     public static boolean isArchColumn(CellularIslandDensityFunction.IslandLayout layout, double dx, double dz, double effectiveRadius) {
-        // Rivers never share an island with a through-arch (ruling R2), so no river check is needed here.
+        // Rivers never share an island with a through-arch, so no river check is needed here.
         if (!hasThroughArch(layout)) {
             return false;
         }

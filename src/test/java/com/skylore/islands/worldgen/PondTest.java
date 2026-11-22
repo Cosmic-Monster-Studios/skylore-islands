@@ -134,7 +134,7 @@ class PondTest {
                     assertEquals(level, w.waterLevel, "one level per pond: " + p.where());
                     assertEquals(w.waterLevel, IslandWater.waterColumnAt(x, z).waterLevel,
                             "the game reads the pond's water at " + x + "," + z + ", " + p.where());
-                    // The brief's probe-only rule, for columns that can hold water. By construction their neighbours
+                    // The probe-only rule, for columns that can hold water. By construction their neighbours
                     // are bowl or shore-ring columns, so this clause should never find a dry neighbour to test; it
                     // guards that construction. The real pin is the fluid loop below: probe stone plus floor patch.
                     for (int[] d : w.seabedY >= level ? new int[0][] : SIDES) {
@@ -282,9 +282,9 @@ class PondTest {
         }
     }
 
-    /** Values from the brief: radius 8 to 14 (Task 5b), centre depth 2 to 5, water a block under the lowest rim point. */
+    /** Designed values: radius 8 to 14, centre depth 2 to 5, water a block under the lowest rim point. */
     @Test
-    void sitesUseBriefValues() {
+    void sitesUseDesignedValues() {
         for (Pond p : ponds) {
             double[] s = p.sites();
             double r = s[p.offset + IslandFeatures.EXTRA_A];

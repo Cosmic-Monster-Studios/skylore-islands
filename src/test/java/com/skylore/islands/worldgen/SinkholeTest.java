@@ -272,7 +272,7 @@ class SinkholeTest {
     }
 
     /**
-     * Nothing over the water: at the centre (the brief's check) and at every pond column, the game holds air from
+     * Nothing over the water: at the centre and at every pond column, the game holds air from
      * the level + 1 up to the lip's surface, so no wall overhangs the pond and no other contribution roofs it.
      */
     private static void checkOpen(List<Sinkhole> list) {
@@ -483,12 +483,12 @@ class SinkholeTest {
     }
 
     /**
-     * Values from the brief: radius in 5 to 9, the wall wobbled within 25%, depth (from the lowest natural ground on
+     * Designed values: radius in 5 to 9, the wall wobbled within 25%, depth (from the lowest natural ground on
      * the wall to the floor) 20 to 35 unless the underside cap raised the floor, never under 15. The placer's warped
      * radius covers the whole lip, and the site's warped centre is its centre column's.
      */
     @Test
-    void sitesUseBriefValues() {
+    void sitesUseDesignedValues() {
         for (Sinkhole h : sinkholes) {
             double[] s = h.sites();
             double r = h.r();

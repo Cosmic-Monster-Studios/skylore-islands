@@ -58,7 +58,7 @@ class WaterfallTest {
         return IslandFeatures.fallPerp(d, fo(d), x, z);
     }
 
-    // ---- brief values ---------------------------------------------------------------------------------------
+    // ---- designed values ------------------------------------------------------------------------------------
 
     /** The ledge's top (the catch pool's level + 1) is 6 to 12 blocks under the mouth level. */
     @Test
@@ -93,12 +93,12 @@ class WaterfallTest {
     }
 
     /**
-     * Values from the brief: ledge 5 to 8 out from the mouth; catch pool radius 3; drops 6 to 12 (ledgeBelowMouth). The
-     * ledge's designed radius is 11 to 12.5 so that the rock left after interpolation has the brief's 6 to 9 (measured
+     * Designed values: ledge 5 to 8 out from the mouth; catch pool radius 3; drops 6 to 12 (ledgeBelowMouth). The
+     * ledge's designed radius is 11 to 12.5 so that the rock left after interpolation is 6 to 9 (measured
      * in ledgeAttached).
      */
     @Test
-    void sitesUseBriefValues() {
+    void sitesUseDesignedValues() {
         for (River r : falls) {
             double[] d = r.data();
             int fo = fo(d);
@@ -599,9 +599,9 @@ class WaterfallTest {
     // ---- rates ----------------------------------------------------------------------------------------------
 
     /**
-     * Interpretation (controller ruling): rivers whose path can reach the rim get the waterfall in place of the terminal
+     * Rivers whose path can reach the rim get the waterfall in place of the terminal
      * pool (at {@link IslandFeatures#WATERFALL_CHANCE}). Every river that runs out to the rim (its path ending past
-     * normDist 0.9) must have its WATERFALL: the brief's "at least 60%", which here is all of them.
+     * normDist 0.9) must have its WATERFALL: the spec's "at least 60%", which here is all of them.
      */
     @Test
     void mostEdgeRiversGetFalls() {
@@ -644,7 +644,7 @@ class WaterfallTest {
 
     /**
      * The share of rivers ending in a waterfall, a regression band around the measured rate, and falls per eligible
-     * island: at least 0.05 on the pack config (Task 11b; measured 0.059), and a regression floor on the default
+     * island: at least 0.05 on the pack config (measured 0.059), and a regression floor on the default
      * config (measured 0.030), whose islands are smaller.
      */
     @Test
@@ -688,7 +688,7 @@ class WaterfallTest {
         return new double[] {share, fallsSeen / (double) eligible};
     }
 
-    // ---- polish (Task 11b) --------------------------------------------------------------------------------
+    // ---- polish --------------------------------------------------------------------------------------
 
     /**
      * Either side of the lip (along 1, |perp| 2) the column is stone from the catch pool's level up to the mouth row's

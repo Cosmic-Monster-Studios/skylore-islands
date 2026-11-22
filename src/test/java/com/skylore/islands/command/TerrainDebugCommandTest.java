@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** {@code /skylore_islands debug feature} refuses where there are no islands, and during the cutscenes (Task 11b). */
+/** {@code /skylore_islands debug feature} refuses where there are no islands, and during the cutscenes. */
 class TerrainDebugCommandTest {
 
     @Test

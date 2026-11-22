@@ -274,13 +274,13 @@ class IslandDecorTest {
     // ---- tor shape and blocks --------------------------------------------------------------------------
 
     /**
-     * Task 11b's tors: low, wide clusters of 2 to 5 rounded boulders of different sizes, some with gaps between them,
+     * Tors are low, wide clusters of 2 to 5 rounded boulders of different sizes, some with gaps between them,
      * some stacked off-centre with an overhang; within the reach, resting in the ground block, shape from the seed only.
      * The model alone can't tell a boulder that stands clear from one sunk flush with the ground: see
      * {@link #placedTorsStandClearOfTheGround} for what shows.
      */
     @Test
-    void torShapeFollowsTheBrief() {
+    void torShapeFollowsTheDesign() {
         SplittableRandom rng = new SplittableRandom(7);
         Set<Integer> counts = new HashSet<>();
         int reach = (int) Math.ceil(IslandFeatures.TOR_REACH) + 3;
@@ -355,7 +355,7 @@ class IslandDecorTest {
     }
 
     /**
-     * Tor rock is natural stone that the pack's dirt and moss disks and ores don't target (fix round 1): smooth basalt,
+     * Tor rock is natural stone that the pack's dirt and moss disks and ores don't target: smooth basalt,
      * calcite and basalt, none of them stone, a stone variant, deepslate, a dirt-tag block, cobblestone (which read as a
      * man-made pile in game) or dripstone block (which read as coarse dirt). A neighbouring chunk's later decoration writes into a tor's chunk, and Geophilic's
      * coarse-dirt disks over #moss_replaceable capped a stone tor (see torPalette). Each boulder mixes its blocks (two
@@ -440,7 +440,7 @@ class IslandDecorTest {
     }
 
     /**
-     * What a tor looks like once placed (fix round 2): the feature's own plan and column writer run over synthetic
+     * What a tor looks like once placed: the feature's own plan and column writer run over synthetic
      * ground, flat, sloping, and terraced like the badlands and the gorge walls, and only the rock standing above that
      * ground is judged, as a player sees it. In game the first tors were 1 to 3 block heaps: boulders sat half sunk, a
      * side boulder often never rose over the ground block, and on terraces the plane through the ring buried the uphill
@@ -587,7 +587,7 @@ class IslandDecorTest {
     }
 
     /**
-     * The ground plane a tor follows (fix round 1): a flat ring gives a level plane at its height, a sloping ring the
+     * The ground plane a tor follows: a flat ring gives a level plane at its height, a sloping ring the
      * slope (so a tor on a hillside isn't buried uphill), a too-steep ring is clamped, one odd ring point (a roof, a
      * hole) moves the centre at most 2 from the median, and too few valid points give no plane.
      */

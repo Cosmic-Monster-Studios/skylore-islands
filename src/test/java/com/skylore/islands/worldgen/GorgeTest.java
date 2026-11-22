@@ -175,7 +175,7 @@ class GorgeTest {
         checkWalls(one, "mega");
         checkUnderside(one);
         checkAlone(one);
-        checkBrief(one);
+        checkDesignedValues(one);
     }
 
     /**
@@ -402,12 +402,12 @@ class GorgeTest {
     }
 
     /**
-     * The designed surface is the brief's: inside the half-width the floor line plus the column's floor jitter, past
+     * The designed surface: inside the half-width the floor line plus the column's floor jitter, past
      * it the floor plus TerrainSteps.apply((d - half) * 2.5, 4, 0.9) at the column's jittered distance, never over the
      * natural ground, and nothing at all from the gorge's reach out or off the stretch it cuts.
      */
     @Test
-    void wallsFollowTheBrief() {
+    void wallsFollowTheDesign() {
         int walls = 0;
         int floors = 0;
         for (Gorge g : gorges) {
@@ -430,7 +430,7 @@ class GorgeTest {
                             * Math.max(-1, Math.min(1, IslandSurface.topSurfaceNoise(x, z) / 6.5));
                     double dist = near[0] + IslandFeatures.GORGE_WALL_JITTER
                             * Math.max(-1, Math.min(1, IslandVolume.surfaceNoise2D(x, z) / 20.0));
-                    // The half-width and the step grid's phase wander along the path (Task 11b).
+                    // The half-width and the step grid's phase wander along the path.
                     double ws = IslandFeatures.gorgeWanderS(d, x, z, near[0]);
                     double h = IslandFeatures.gorgeHalfAt(d[IslandFeatures.GD_HEADER], d[IslandFeatures.GD_HEADER + 1], half, ws);
                     double ph = IslandFeatures.gorgePhaseAt(d[IslandFeatures.GD_HEADER], d[IslandFeatures.GD_HEADER + 1], ws);
@@ -450,7 +450,7 @@ class GorgeTest {
     }
 
     /**
-     * From above, the wall's foot is not a line ruled parallel to the path (Task 11b): along the stretch the floor cuts,
+     * From above, the wall's foot is not a line ruled parallel to the path: along the stretch the floor cuts,
      * the floor's half-width as the shaped surface shows it (where the wall first stands a block over the column's own
      * floor, on each side) varies with a standard deviation of at least 0.8 blocks, averaged over the gorges, and the
      * designed half-width wanders by about +-2 blocks and the step phase by about a step.
@@ -522,7 +522,7 @@ class GorgeTest {
     }
 
     /**
-     * No seam at the bends (fix round 1): the wander is read at an arclength blended across segments, so between
+     * No seam at the bends: the wander is read at an arclength blended across segments, so between
      * 4-neighbour columns in a gorge's reach the half-width changes by at most 1 block and the step phase by at most 2.
      * Read at the nearest point's arclength instead, both jump across the bisector inside every bend. And the designed
      * surface changes by at most 5 between neighbours (measured 4.6; 5.6 with the nearest point's arclength).
@@ -930,21 +930,21 @@ class GorgeTest {
     }
 
     /**
-     * Values from the brief: 3 to 5 points, half-width 4 to 7, depth 12 to 25, both ends past normDist 1.0 and the
+     * Designed values: 3 to 5 points, half-width 4 to 7, depth 12 to 25, both ends past normDist 1.0 and the
      * path through normDist 0.35 or less; the floor a straight line falling gently toward one end. The site's warped
      * position is its crossing point's.
      */
     @Test
-    void sitesUseBriefValues() {
-        checkBrief(gorges);
+    void sitesUseDesignedValues() {
+        checkDesignedValues(gorges);
     }
 
     @Test
-    void sitesUseBriefValuesOnPackConfig() {
-        checkBrief(pack());
+    void sitesUseDesignedValuesOnPackConfig() {
+        checkDesignedValues(pack());
     }
 
-    private static void checkBrief(List<Gorge> list) {
+    private static void checkDesignedValues(List<Gorge> list) {
         {
             for (Gorge g : list) {
                 double[] d = g.data();

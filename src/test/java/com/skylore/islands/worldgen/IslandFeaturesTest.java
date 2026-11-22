@@ -418,16 +418,16 @@ class IslandFeaturesTest {
 
     @Test
     void pondRatesMatch() {
-        // Controller ruling (Task 5): the spec only says "0-3 per island"; the old 1.5 mean was a guess, and
-        // containment and natural-looking terrain outrank count. Controller ruling (Task 5b-2): banks within 2 blocks
-        // per block ("doesn't look odd" outranks pond count), so the default-config floor drops from 0.45 to 0.35.
+        // The spec only says "0-3 per island"; the old 1.5 mean was a guess, and containment and natural-looking
+        // terrain outrank count. Banks stay within 2 blocks per block ("doesn't look odd" outranks pond count), so the
+        // default-config floor is 0.35.
         double mean = pondMean("default");
         assertTrue(mean >= 0.35 && mean <= 2.1, "POND mean on default config " + mean);
     }
 
     @Test
     void pondRatesMatchOnPackConfig() {
-        // Controller ruling (Task 5b-2): under the pack's config (cell 512, altitude 60-260, radius 65-230) the mean
+        // Under the pack's config (cell 512, altitude 60-260, radius 65-230) the mean
         // must lie in [0.35, 2.1] ponds per eligible island.
         SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
         double mean = pondMean("pack");
@@ -451,7 +451,7 @@ class IslandFeaturesTest {
 
     @Test
     void riverRatesMatch() {
-        // Controller ruling (Task 6): every eligible island (baseRadius >= 75, no through-arch, not a bowl) tries a
+        // Every eligible island (baseRadius >= 75, no through-arch, not a bowl) tries a
         // river and containment and shape rules stay as they are. Default-config domes are steep, so this is a
         // regression band around the measured mean (about 0.15); the pack-config test below holds the real target.
         double mean = riverMean("default");
@@ -460,7 +460,7 @@ class IslandFeaturesTest {
 
     @Test
     void riverRatesMatchOnPackConfig() {
-        // Controller ruling (Task 6): under the pack's config (cell 512, altitude 60-260, radius 65-230) the mean
+        // Under the pack's config (cell 512, altitude 60-260, radius 65-230) the mean
         // must lie in [0.2, 0.9] rivers per eligible island.
         SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
         double mean = riverMean("pack");

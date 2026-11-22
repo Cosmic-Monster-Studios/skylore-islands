@@ -682,9 +682,9 @@ class RiverTest {
         return com.skylore.islands.worldgen.IslandLayout.warpedPoint((int) Math.round(x), (int) Math.round(z), SkyloreConfig.cellSize());
     }
 
-    /** Values from the brief: 4 to 6 points from normDist ~0.3 to a pool at ~0.8, half-width 2 to 4, depth 2 to 3. */
+    /** Designed values: 4 to 6 points from normDist ~0.3 to a pool at ~0.8, half-width 2 to 4, depth 2 to 3. */
     @Test
-    void sitesUseBriefValues() {
+    void sitesUseDesignedValues() {
         for (River r : rivers) {
             double[] s = r.sites();
             double[] d = r.data();
@@ -809,7 +809,7 @@ class RiverTest {
         }
     }
 
-    /** Ruling R2: a layout has a river exactly when it has a RIVER site, and never together with a through-arch. */
+    /** A layout has a river exactly when it has a RIVER site, and never together with a through-arch. */
     @Test
     void riverMeansRiverSite() {
         int withRiver = 0;

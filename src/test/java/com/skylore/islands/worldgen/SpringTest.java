@@ -333,7 +333,7 @@ class SpringTest {
     }
 
     /**
-     * Hot springs don't freeze (Task 11b): springPoolAt holds on exactly the pool columns, which the generation-time
+     * Hot springs don't freeze: springPoolAt holds on exactly the pool columns, which the generation-time
      * freeze (SnowAndFreezeFeatureMixin) skips, and the mixin applies to the feature class.
      */
     @Test
@@ -628,11 +628,11 @@ class SpringTest {
     }
 
     /**
-     * Values from the brief: 3 to 6 pools of radius 3 to 5, beds 1 or 2 under the level, rims a block over the highest
+     * Designed values: 3 to 6 pools of radius 3 to 5, beds 1 or 2 under the level, rims a block over the highest
      * level they hold; RADIUS covers every pool's bank in warped space; X and Z are the first pool's warped centre.
      */
     @Test
-    void sitesUseBriefValues() {
+    void sitesUseDesignedValues() {
         for (Spring s : springs) {
             double[] site = s.sites();
             assertTrue(s.pools() >= 3 && s.pools() <= 6, "pool count " + s.pools() + ", " + s.where());
@@ -733,7 +733,7 @@ class SpringTest {
         }
         // Some directions run into the next pool's rims and bank patches (all water columns) and find no dry column.
         assertTrue(checked > SPRINGS * 3 * 4, "too few rim columns checked: " + checked);
-        // Every rim column, saddles between pools included, lies inside the footprint (Task 11b: the saddle lens).
+        // Every rim column, saddles between pools included, lies inside the footprint (the saddle lens).
         int rims = 0;
         for (Spring s : springs) {
             int[] b = s.box();

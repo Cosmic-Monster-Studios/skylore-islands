@@ -352,7 +352,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
     }
 
     /**
-     * A tor (Task 11b): a low cluster of 2 to 5 rounded boulders of different sizes. The first and largest sits on the
+     * A tor: a low cluster of 2 to 5 rounded boulders of different sizes. The first and largest sits on the
      * ground; the others are strung around one side of it, each either resting on the ground beside it, mostly with a
      * gap between them, or stacked off-centre on an earlier boulder, and every boulder leans a little (its horizontal
      * centre drifts with height). The cluster is then centred in the reach. Boulders are rounded ellipsoids with a
@@ -752,7 +752,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
      * after a tor's own chunk and still write into it (the 3x3 write region), and the pack's Geophilic disks there
      * target {@code #minecraft:base_stone_overworld} (stone, granite, diorite, andesite, tuff, deepslate),
      * {@code #minecraft:moss_replaceable} (that plus dirt) and {@code #minecraft:dirt} (which holds moss blocks): its
-     * forest coarse-dirt patches turned a stone tor's top into coarse dirt in the Task 9 shots, and ores target the same
+     * forest coarse-dirt patches turned a stone tor's top into coarse dirt in game, and ores target the same
      * stone. Calcite, smooth basalt and basalt are in none of those tags (checked against the pack's tag files and
      * configured features); the only feature that targets any of them is Biomes O' Plenty's volcano disks (smooth
      * basalt, besides stone and most ground blocks), whose basalt and black sand would suit a tor there anyway.

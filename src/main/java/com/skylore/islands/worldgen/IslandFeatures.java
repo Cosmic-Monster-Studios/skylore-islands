@@ -78,14 +78,14 @@ public final class IslandFeatures {
     public static final double ARCH_ALONG_MAX = 0.82;
     /** The hanging shelf covers normDist below this. */
     public static final double SHELF_NORM = 0.5;
-    /** {@link #isFeatureColumn} pads sinkhole, gorge and spring footprints by this much. */
+    /** {@link #isFeatureColumn} pads every footprint it checks (sinkholes, gorges, springs, ponds and rivers) by this much. */
     public static final double FEATURE_COLUMN_PAD = 3.0;
     /** Default search radius in cells for {@link #nearest}. */
     public static final int NEAREST_CELLS = 8;
     /** Candidate positions a generator tries per rolled feature before giving the roll up. */
     static final int FEATURE_TRIES = 6;
 
-    // Tors (Task 9). A tor's ellipsoids lie within TOR_REACH blocks of its centre column (see IslandDecorFeature.Tor);
+    // Tors. A tor's ellipsoids lie within TOR_REACH blocks of its centre column (see IslandDecorFeature.Tor);
     // TOR_CLEAR is the clearance kept from other features, two more so the ring the feature samples ground from is clear.
     /** Most tors rolled per island. */
     public static final int TOR_MAX_ROLL = 4;
@@ -156,7 +156,7 @@ public final class IslandFeatures {
     public static final double POND_DAMP_OUTER = 2.2;
     private static final int POND_MAX_ROLL = 3;
     /**
-     * Candidate positions per rolled pond (other features try FEATURE_TRIES). Controller ruling (Task 8): gorges cut
+     * Candidate positions per rolled pond (other features try FEATURE_TRIES). Gorges cut
      * through the middle of large islands and ponds keep their whole reach clear of a gorge's, so ponds get more tries
      * to find the room that is left.
      */
@@ -219,7 +219,7 @@ public final class IslandFeatures {
     /** Every step drops exactly this much: a 1-block drop can't spill without source creep (see above). */
     public static final int RIVER_MAX_DROP = 2;
     /**
-     * The valley: past the carve the ground is held in the pond fan ({@link #shapeFan}, the 5b bank rule, at most
+     * The valley: past the carve the ground is held in the pond fan ({@link #shapeFan}, the ponds' bank rule, at most
      * {@link #RIVER_MAX_BANK_STEP} per block) out to half + RIVER_VALLEY, and sites whose ground the fan doesn't meet
      * by then are rejected ({@link #riverBanksFit}).
      */
@@ -261,7 +261,7 @@ public final class IslandFeatures {
     public static final int RIVER_MAX_SEGMENTS = 5;
     /** Heading change per segment, either way. */
     public static final double RIVER_JITTER = Math.toRadians(35.0);
-    /** Shortest block path that still reads as a river (controller ruling: sources may start as far out as 0.45). */
+    /** Shortest block path that still reads as a river (sources may start as far out as normDist 0.45). */
     public static final double RIVER_MIN_LENGTH = 25.0;
     public static final double RIVER_POOL_MIN_RADIUS = 3.5;
     public static final double RIVER_POOL_MAX_RADIUS = 5.0;
@@ -324,7 +324,7 @@ public final class IslandFeatures {
      * Share of rivers whose path can reach the rim that end in a waterfall rather than their pool (the spec: "most
      * edge-reaching rivers"). All of them: under the river rules (2-block steps at least 6 apart, a valley cut of at
      * most 12, 25 blocks or longer) a dome's last stretch to the rim is so steep that only about 1 river in 11 to 17
-     * can get there (see the Task 11 report), so terminal pools stay by far the common ending anyway.
+     * can get there (measured over the test islands), so terminal pools stay by far the common ending anyway.
      */
     public static final double WATERFALL_CHANCE = 1.0;
     /** The chute's half-width at the mouth: three columns across, the three lip columns. */
@@ -349,8 +349,10 @@ public final class IslandFeatures {
      * that ends in a waterfall (tryRimFall): its source drawn between normDist FALL_RIM_MIN_NORM and that plus
      * FALL_RIM_NORM_SPAN, its path running out to FALL_RIM_END_NORM and on to the rim like any fall river's. Under the
      * river rules (2-block steps at least 6 apart, a cut of at most 12) only a river that starts this far out can step
-     * down a dome's steep last stretch, so the rate of waterfalls is the rate of such tries that fit (Task 11b: about
-     * 1 in 200 tries). They draw from the waterfall split, so every other feature's numbers stay as they were.
+     * down a dome's steep last stretch, so the rate of waterfalls is the rate of such tries that fit (about 1 in 200
+     * tries). They draw from the waterfall split, so no other feature's random draws shift; a placed rim river still
+     * takes room other features could have used (rivers per eligible island went from 0.232 to 0.270 and the
+     * default-config gorge share from 0.153 to 0.144, all inside their bands).
      */
     public static final int FALL_RIM_TRIES = 20;
     static final double FALL_RIM_MIN_NORM = 0.45;
@@ -381,10 +383,10 @@ public final class IslandFeatures {
      */
     static final int FALL_NATURAL_AIR = 3;
     /**
-     * Ledge centre out from the mouth (the brief's 5 to 8), and its designed radius. The brief asks for 6 to 9, but its
+     * Ledge centre out from the mouth (5 to 8), and its designed radius. The visible ledge should be 6 to 9, but its
      * profile thins to nothing at the rim, and density corners 4 blocks apart (8 high) erase that thin outer cell: over
      * the test sample a disc of radius 8.6 left solid rock only about 5 blocks out, so a pool's ring there floated. The
-     * designed 11 to 12.5 leaves a visible ledge of about the brief's 6 to 9 (WaterfallTest.ledgeAttached measures it).
+     * designed 11 to 12.5 leaves a visible ledge of about 6 to 9 (WaterfallTest.ledgeAttached measures it).
      */
     public static final double LEDGE_MIN_OUT = 5.0;
     public static final double LEDGE_MAX_OUT = 8.0;
@@ -445,7 +447,7 @@ public final class IslandFeatures {
     // terms are linear ramps rather than steps: a corner on either side of the wall or floor gives the interpolation
     // a straight line to cross, and the crossing lands within about a block of the designed wall and floor.
     /**
-     * Smallest base radius, inside the brief's 5 to 9. Corners 4 blocks apart flatten the wall's lobes by up to about
+     * Smallest base radius, inside the 5 to 9 the design allows. Corners 4 blocks apart flatten the wall's lobes by up to about
      * 2 blocks whatever the radius, so small shafts lose more of their shape: over 60 sinkholes per config
      * (SinkholeTest.shaftIsRound), r 5 to 9 put the open radius up to 2.1 off the designed wall (a third of a 6-block
      * lobe), r 7 to 9 at most 1.93 with a mean of -0.03. Neither reads square (diagonal / axis radii 0.99 to 1.01).
@@ -518,7 +520,7 @@ public final class IslandFeatures {
     // keeps its own reach clear of the gorge's in blocks (gorgeTooClose), as ponds keep clear of rivers.
     //
     // The floor is one straight line along the path, floorDy(s) = GD_FLOOR + GD_SLOPE * (s - GD_MID_S), anchored at the
-    // crossing point (controller ruling, Task 8). The brief's literal rule, baseTop(entry) - depth at the entry, can't
+    // crossing point. The simpler rule, baseTop(entry) - depth at the entry, can't
     // hold: baseTop and the underside (bottomBase) both go to about dy 0 at the rim, so an entry at the rim would put
     // the floor under the island's underside (a hole through the bottom), and a line between two rim-level ends would
     // cut the whole dome height in the middle. Anchored here, it lies
@@ -561,7 +563,7 @@ public final class IslandFeatures {
      */
     public static final double GORGE_WALL_JITTER = 2.0;
     /**
-     * The walls wander along the path (Task 11b: from above, step lines parallel to the path for its whole length read
+     * The walls wander along the path (from above, step lines parallel to the path for its whole length read
      * as ruled contours): the half-width moves by up to GORGE_HALF_WANDER blocks and the step grid's phase by up to
      * GORGE_PHASE_WANDER blocks of wall height (one step), each a low-frequency function of the arclength
      * ({@link #gorgeWander}: two sines, wavelengths GORGE_WANDER_LONG and GORGE_WANDER_SHORT, phases hashed from the
@@ -597,7 +599,7 @@ public final class IslandFeatures {
     private static final double GORGE_LATERAL_STEP = 4.0;
     private static final double GORGE_ACROSS_STEP = 3.0;
 
-    // Hot springs (Task 10). A chain of SPRING_MIN_POOLS to SPRING_MAX_POOLS small pools stepping down a slope, each 1
+    // Hot springs. A chain of SPRING_MIN_POOLS to SPRING_MAX_POOLS small pools stepping down a slope, each 1
     // or 2 blocks under the one before, held apart by dry rims. Drawn in block space like ponds. One SPRING site owns
     // the whole chain: X and Z are the first pool's centre column's warped position, RADIUS the largest warped cover of
     // a pool's bank (the placer's path radius), LEVEL the first pool's level, HEADING the first pool's block x, EXTRA_A
@@ -607,14 +609,14 @@ public final class IslandFeatures {
     //
     // Water arrangement. A pool column (inside its outline) holds sources from its bed (1 or 2 under the level) up to
     // the level, on the floor patch. Every column within SPRING_RIM past an outline is a dry rim column whose floor
-    // patch stands a block over the highest level among the pools it rims: the brief's berm, top = level + 1. Outlines
+    // patch stands a block over the highest level among the pools it rims: a berm, top = level + 1. Outlines
     // stay SPRING_GAP apart, so a pool column's 4-neighbours are its own pool's columns or rim columns, never another
     // pool's water. Between two consecutive pools the rim also takes the saddle, the strip where the two outlines are
     // closer than their centre-line gap plus SPRING_RIM (out_i + out_j < gap + SPRING_RIM), at the nearer pool's rim
     // top: left as ground, that strip between two carves is narrower than a terrain cell and interpolation drags it 3
     // to 5 blocks under the rims. For the same reason dry columns out to SPRING_PATCH_OUT past the rims get a floor
     // patch up to their own designed surface (springWater). Water never touches across a rim, so no flowing cell ever
-    // forms between pools and a drop of 1 is as safe as 2 (Task 6b's source creep needs a flowing cell beside two
+    // forms between pools and a drop of 1 is as safe as 2 (river source creep needs a flowing cell beside two
     // sources; SpringTest checks with FluidSim). The rim is a floor patch, not shaping: a raised shape this narrow
     // would smear across the 4-block terrain corners and roof the lower pool. So surfaceAdjust only carves the bed under the level out to the rim's outer edge, and past it
     // holds ground between the pond fan's floor and cut (the cut of any pool wins over a raise, so a higher pool's bank
@@ -646,8 +648,8 @@ public final class IslandFeatures {
     static final double SPRING_REACH = 8.0;
     /**
      * Dry columns out to this far past the rim get a floor patch up to their designed surface: within about a terrain
-     * cell of a carved pool the 4-block interpolation drags the ground up to 3 blocks under its design (the Task 6b
-     * lesson), so the patch holds it column by column. It never stands over the designed surface.
+     * cell of a carved pool the 4-block interpolation drags the ground up to 3 blocks under its design (as river banks
+     * showed), so the patch holds it column by column. It never stands over the designed surface.
      */
     static final double SPRING_PATCH_OUT = SPRING_BANK + 4.0;
     /** The carve under the level: a block under the deepest bed inside the outline, SPRING_EDGE_CARVE at it, easing to SPRING_RIM_CARVE across the rim. */
@@ -965,7 +967,7 @@ public final class IslandFeatures {
             case POND, SPRING, TOR -> true;
             case SINKHOLE -> IslandLayout.isLargeLand(l);
             case GORGE -> IslandLayout.isLargeLand(l) || l.mega;
-            // Ruling R2: rivers and the through-arch stay mutually exclusive.
+            // Rivers and the through-arch stay mutually exclusive.
             case RIVER, WATERFALL -> l.baseRadius >= 75 && !IslandVolume.hasThroughArch(l);
         };
     }
@@ -985,7 +987,7 @@ public final class IslandFeatures {
         SplittableRandom torRng = rng.split();
         SplittableRandom waterfallRng = rng.split();
 
-        // Big features first: later, smaller ones fit around them. Springs go after ponds (Task 10): placed before,
+        // Big features first: later, smaller ones fit around them. Springs go after ponds: placed before,
         // their chains took the room that pushed the default-config pond mean under its floor (0.335 against 0.35);
         // after, ponds are exactly as before and springs keep their own 1-in-6 band (see SPRING_CHANCE).
         // Waterfalls are derived from rivers: tryRiver draws a fall's numbers from the waterfall split and places the
@@ -2805,7 +2807,7 @@ public final class IslandFeatures {
     }
 
     /**
-     * Grows each pool's footprint so it covers the saddle between consecutive pools (Task 10 minor): a saddle column
+     * Grows each pool's footprint so it covers the saddle between consecutive pools: a saddle column
      * lies within gap + SPRING_RIM of the two outlines together, so within half that of the nearer one, which is at
      * most this much past its bank's radius.
      */
@@ -3536,7 +3538,7 @@ public final class IslandFeatures {
     // ---- rivers -------------------------------------------------------------------------------------------
 
     /**
-     * Up to {@link #FEATURE_TRIES} paths on every eligible island (controller ruling: no 1-in-2 roll). A path is drawn in warped
+     * Up to {@link #FEATURE_TRIES} paths on every eligible island (no 1-in-2 roll). A path is drawn in warped
      * space from a source near normDist 0.3 to a pool near 0.8, each vertex is unwarped once, and the levels come
      * from the ground along the block path (see {@link #riverLevels}).
      */
@@ -4311,7 +4313,7 @@ public final class IslandFeatures {
     }
 
     /**
-     * True when the valley's banks stay gentle (the pond rule of 5b): at every ground sample along the path, on rays
+     * True when the valley's banks stay gentle (the ponds' bank rule): at every ground sample along the path, on rays
      * out either side from the carve (and backwards from the source), the fan ({@link #shapeFan}) never steps more
      * than {@link #RIVER_MAX_BANK_STEP} between samples a block apart, except between natural ground it left alone.
      * Natural ground the fan hasn't met by the valley's end shows up as a step at the last sample. The bank's
@@ -5326,7 +5328,7 @@ public final class IslandFeatures {
 
     /**
      * Site types the decoration feature places, all stored in block space (HEADING = x, EXTRA_B = z of the centre
-     * column). Tasks 10 and 11 add their types here.
+     * column).
      */
     public static boolean isDecorType(Type t) {
         return t == Type.TOR || t == Type.SPRING;
