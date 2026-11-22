@@ -293,6 +293,22 @@ public final class IslandFeatures {
     public static final double SINKHOLE_WALL_SOFT = 3.0;
     public static final double SINKHOLE_FLOOR_SOFT = 4.0;
     /**
+     * Blocks the wall moves per unit of each of the body's two 3D noises (IslandVolume adds them to the carve), so the
+     * shaft has ledges and bulges that change with depth instead of a machined bore. The detail noise (period about
+     * 17 blocks) weighs more than the body noise (about 25) so the wall changes within the shaft's depth. The jag is
+     * ridged: the wall stands SINKHOLE_JAG_IN in where the summed noise crosses zero (a crease that reads as a ledge)
+     * and recesses by |noise| on both sides, by at most SINKHOLE_JAG_MAX. It never stands further in: the pond
+     * columns stop SINKHOLE_WET_INSET inside the wall, and measured, a plain bulge of a block over the design already
+     * hangs over edge water. Faded out just over the water.
+     */
+    public static final double SINKHOLE_WALL_JAG_BODY = 5.0;
+    public static final double SINKHOLE_WALL_JAG_DETAIL = 5.0;
+    public static final double SINKHOLE_JAG_MAX = 3.0;
+    public static final double SINKHOLE_JAG_IN = 0.5;
+    /** SINKHOLE_JAG_IN in carve units. */
+    static final double SINKHOLE_JAG_IN_REACH = SINKHOLE_JAG_IN / SINKHOLE_WALL_SOFT;
+    static final double SINKHOLE_JAG_REACH = SINKHOLE_JAG_MAX / SINKHOLE_WALL_SOFT;
+    /**
      * The carve's floor lies this far under the pond's bed, and the bed's floor patch (4 deep) builds the bed on it.
      * The floor ramp rises 1/4 per block and corners are 8 apart vertically, so a carve floor at the bed would round
      * up into a fillet a few blocks high along the wall, standing over the edge of the water.
@@ -300,7 +316,7 @@ public final class IslandFeatures {
     public static final double SINKHOLE_FLOOR_SINK = 2.0;
     /**
      * Pond columns stop this far inside the wall, so interpolation at the wall never puts stone over edge water; dry
-     * columns from there to SINKHOLE_RING_OUT past the wall get the floor patch at level + 1, building the pond's
+     * columns from there to SINKHOLE_RING_OUT past the wall get the floor patch up to the level, building the pond's
      * edge column by column wherever the interpolated wall stands.
      */
     public static final double SINKHOLE_WET_INSET = 2.0;
@@ -690,14 +706,14 @@ public final class IslandFeatures {
             }
             double dx = x - s[o + HEADING];
             double dz = z - s[o + EXTRA_B];
-            double reach = s[o + EXTRA_A] * (1.0 + SINKHOLE_WOBBLE) + SINKHOLE_WALL_SOFT;
+            double reach = s[o + EXTRA_A] * (1.0 + SINKHOLE_WOBBLE) + SINKHOLE_WALL_SOFT * (1.0 + SINKHOLE_JAG_REACH);
             double dSq = dx * dx + dz * dz;
             if (dSq >= reach * reach) {
                 continue;
             }
             double d = Math.sqrt(dSq);
             double horiz = (d - sinkholeOutline(s, o, d > 1e-9 ? dx / d : 1.0, d > 1e-9 ? dz / d : 0.0)) / SINKHOLE_WALL_SOFT;
-            if (horiz >= 1.0) {
+            if (horiz >= 1.0 + SINKHOLE_JAG_REACH) {
                 continue;
             }
             out.carveHoriz = horiz;
@@ -728,8 +744,8 @@ public final class IslandFeatures {
     /**
      * The pond at the bottom of a sinkhole: columns more than {@link #SINKHOLE_WET_INSET} inside the wall hold
      * {@link #SINKHOLE_WATER_DEPTH} of water over the floor (whose patch fills any interpolation gap under it), and
-     * dry columns out to {@link #SINKHOLE_RING_OUT} past the wall get the floor patch up to level + 1, which seals the
-     * water's sides column by column. Null elsewhere.
+     * dry columns out to {@link #SINKHOLE_RING_OUT} past the wall get the floor patch up to the level, which seals the
+     * water's sides column by column and leaves a shore flush with the water. Null elsewhere.
      */
     private static CellularIslandDensityFunction.WaterColumn sinkholeWater(double[] s, int o, int x, int z) {
         double dx = x - s[o + HEADING];
@@ -747,7 +763,8 @@ public final class IslandFeatures {
         }
         if (d < rw + SINKHOLE_RING_OUT) {
             // Down to the pond columns' own patch: the interpolated floor meets the wall within a block of the bed.
-            return new CellularIslandDensityFunction.WaterColumn(level + 1, level, false,
+            // Up to the level only, so where the wall stands back the shore is flush with the water, not a step over it.
+            return new CellularIslandDensityFunction.WaterColumn(level, level, false,
                     level - SINKHOLE_WATER_DEPTH - CellularIslandDensityFunction.WaterColumn.FLOOR_PATCH_DEPTH,
                     CellularIslandDensityFunction.WaterColumn.NO_SPILL);
         }

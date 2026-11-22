@@ -254,17 +254,17 @@ class SinkholeTest {
         checkOpen(pack());
     }
 
-    /** The highest probe surface on the lip, a block past the wall. */
+    /** The highest probe surface on the lip. */
     private static int lipTop(Sinkhole h) {
         return lipSurface(h, true);
     }
 
-    /** The highest (or lowest) probe surface on the lip, a block past the wall. */
+    /** The highest (or lowest) probe surface on the lip, a block past the furthest the wall jag can recess it. */
     private static int lipSurface(Sinkhole h, boolean highest) {
         int top = highest ? Integer.MIN_VALUE : Integer.MAX_VALUE;
         for (int i = 0; i < 32; i++) {
             double a = i * (Math.PI * 2.0 / 32);
-            double d = h.wall(Math.cos(a), Math.sin(a)) + 1.0;
+            double d = h.wall(Math.cos(a), Math.sin(a)) + IslandFeatures.SINKHOLE_JAG_MAX + 1.0;
             int y = TerrainProbe.surfaceY((int) Math.round(h.bx + Math.cos(a) * d), (int) Math.round(h.bz + Math.sin(a) * d));
             top = highest ? Math.max(top, y) : Math.min(top, y);
         }
@@ -386,11 +386,33 @@ class SinkholeTest {
 
     private static final int ROUND_ANGLES = 32;
 
+    /** Widens each ray's lo / hi open radius with its open radius at height y. */
+    private static void measureRays(Sinkhole h, int y, double[] lo, double[] hi) {
+        for (int i = 0; i < ROUND_ANGLES; i++) {
+            double a = i * (Math.PI * 2.0 / ROUND_ANGLES);
+            double cos = Math.cos(a);
+            double sin = Math.sin(a);
+            double limit = h.wall(cos, sin) + 8;
+            double d = 0;
+            while (d < limit && !TerrainProbe.solid((int) Math.round(h.bx + cos * d), y, (int) Math.round(h.bz + sin * d))) {
+                d += 0.25;
+            }
+            lo[i] = Math.min(lo[i], d);
+            hi[i] = Math.max(hi[i], d);
+        }
+    }
+    /** Interpolation flattens lobes by up to about 2 blocks; the wall jag moves the wall up to about 2 more. */
+    private static final double MAX_WALL_ERROR = 2.0 + IslandFeatures.SINKHOLE_JAG_MAX;
+    private static final double MIN_VARYING = 0.5;
+
     /**
      * Terrain is interpolated on a 4-block grid, so a narrow shaft can come out as a square. At a quarter, half and
      * three quarters of the way from the water up to the lip's lowest point, the open radius (walking out from the centre until the
-     * probe finds stone) follows the designed wall within 2 blocks at every angle, and over all sinkholes the open
-     * radius along the grid's axes and along its diagonals agree within 10% (a square gives about 1.4).
+     * probe finds stone) follows the designed wall within {@link #MAX_WALL_ERROR} blocks at every angle (the corners'
+     * flattening plus the wall jag), and over all sinkholes the open radius along the grid's axes and along its
+     * diagonals agree within 10% (a square gives about 1.4). The jag must show: on at least {@link #MIN_VARYING} of
+     * the rays the wall moves a block or more between depths (the three above, and every 2 blocks from where the jag
+     * is full up to the lip).
      */
     private static void checkRound(List<Sinkhole> list, String config) {
         double axis = 0;
@@ -401,12 +423,18 @@ class SinkholeTest {
         double sumErr = 0;
         int n = 0;
         String where = "";
+        int varying = 0;
+        int rays = 0;
         for (Sinkhole h : list) {
             int level = h.level();
             // Measured under the lowest point of the lip: higher up, the low side of the rim is open sky.
             int lip = lipSurface(h, false);
+            double[] lo = new double[ROUND_ANGLES];
+            double[] hi = new double[ROUND_ANGLES];
+            java.util.Arrays.fill(lo, Double.MAX_VALUE);
             for (double f : new double[] {0.25, 0.5, 0.75}) {
                 int y = (int) Math.round(level + 1 + (lip - level - 1) * f);
+                measureRays(h, y, lo, hi);
                 for (int i = 0; i < ROUND_ANGLES; i++) {
                     double a = i * (Math.PI * 2.0 / ROUND_ANGLES);
                     double cos = Math.cos(a);
@@ -432,11 +460,25 @@ class SinkholeTest {
                     }
                 }
             }
+            // The jag: every 2 blocks from where it is full (7 over the water) up to the lip's lowest point.
+            for (int y = level + 7; y <= lip - 2; y += 2) {
+                measureRays(h, y, lo, hi);
+            }
+            for (int i = 0; i < ROUND_ANGLES; i++) {
+                rays++;
+                if (hi[i] - lo[i] >= 1.0) {
+                    varying++;
+                }
+            }
         }
+        double varied = varying / (double) rays;
         double ratio = (diagonal / diagonalN) / (axis / axisN);
         System.out.println("sinkhole roundness on " + config + " config: mean open - wall " + String.format("%.2f", sumErr / n)
-                + ", worst " + String.format("%.2f", worst) + " at " + where + "; diagonal / axis " + String.format("%.3f", ratio));
-        assertTrue(worst <= 2.0, "open radius " + worst + " off the designed wall at " + where);
+                + ", worst " + String.format("%.2f", worst) + " at " + where + "; diagonal / axis " + String.format("%.3f", ratio)
+                + "; rays whose wall moves a block or more with depth " + String.format("%.2f", varied));
+        assertTrue(worst <= MAX_WALL_ERROR, "open radius " + worst + " off the designed wall at " + where);
+        // Not a machined bore: along many rays the wall stands in or out by a block or more between depths.
+        assertTrue(varied >= MIN_VARYING, "only " + varied + " of rays change with depth: the wall reads machined");
         assertTrue(ratio >= 0.9 && ratio <= 1.1, "diagonal / axis open radius " + ratio + ": the shaft reads square");
     }
 

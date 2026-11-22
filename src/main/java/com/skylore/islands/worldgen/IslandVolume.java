@@ -381,10 +381,11 @@ public final class IslandVolume {
                 if (!skipBody && dy <= c.topThickness + FADE_BLOCKS && dy >= -c.maxBottom - FADE_BLOCKS) {
                     double bodyNoise = FastNoise.noise3D(x * 0.04, y * 0.04, z * 0.04, 501) * c.bodyNoiseAmp;
                     double body;
+                    double detailNoise = 0.0;
                     if (dy > c.topThickness) {
                         body = bodyNoise - (dy - c.topThickness) * (1.0 / FADE_BLOCKS);
                     } else {
-                        double detailNoise = FastNoise.noise3D(x * 0.06, y * 0.06, z * 0.06, 301) * c.detailNoiseAmp;
+                        detailNoise = FastNoise.noise3D(x * 0.06, y * 0.06, z * 0.06, 301) * c.detailNoiseAmp;
                         double bottomThickness = c.bottomBase + detailNoise * c.smoothHoriz;
                         if (dy >= -bottomThickness) {
                             double vertFactor = dy > 0.0
@@ -398,7 +399,19 @@ public final class IslandVolume {
                     }
                     // A sinkhole shaft: one compare for every other column (carveTopDy is -infinity there).
                     if (dy <= c.carveTopDy && dy >= c.carveBottomDy - CARVE_FLOOR_REACH) {
-                        body = Math.min(body, Math.max(c.carveHoriz, (c.carveBottomDy - dy) * (1.0 / IslandFeatures.SINKHOLE_FLOOR_SOFT)));
+                        double wall = c.carveHoriz;
+                        double rise = dy - c.carveBottomDy - CARVE_JAG_FROM;
+                        if (rise > 0.0) {
+                            // The 3D noises this sample already has push the wall in and out: ledges and bulges that
+                            // change with depth, faded out just over the water so no bulge hangs over the pond.
+                            // Ridged (|noise|): the wall stands SINKHOLE_JAG_IN in where the noise crosses zero, a crease
+                            // that reads as a ledge, and recesses on both sides of it.
+                            double jag = IslandFeatures.SINKHOLE_JAG_IN_REACH
+                                    - Math.abs(bodyNoise * CARVE_JAG_BODY + detailNoise * CARVE_JAG_DETAIL);
+                            jag = Math.max(-IslandFeatures.SINKHOLE_JAG_REACH, jag);
+                            wall += jag * Math.min(1.0, rise * (1.0 / CARVE_JAG_RAMP));
+                        }
+                        body = Math.min(body, Math.max(wall, (c.carveBottomDy - dy) * (1.0 / IslandFeatures.SINKHOLE_FLOOR_SOFT)));
                     }
                     bestDensity = Math.max(bestDensity, body);
                 }
@@ -544,6 +557,16 @@ public final class IslandVolume {
     /** Amplitudes of the body's surface noise and its underside detail noise, before pond damping. */
     static final double BODY_NOISE = 0.14;
     static final double DETAIL_NOISE = 5.5;
+
+    /**
+     * Wall jag: {@link IslandFeatures#SINKHOLE_WALL_JAG_BODY} and {@link IslandFeatures#SINKHOLE_WALL_JAG_DETAIL} blocks per unit of each normalised noise (body noise over
+     * {@link #BODY_NOISE}, detail noise over {@link #DETAIL_NOISE}), in carve units (blocks / wall softness).
+     */
+    private static final double CARVE_JAG_BODY = IslandFeatures.SINKHOLE_WALL_JAG_BODY / (IslandFeatures.SINKHOLE_WALL_SOFT * BODY_NOISE);
+    private static final double CARVE_JAG_DETAIL = IslandFeatures.SINKHOLE_WALL_JAG_DETAIL / (IslandFeatures.SINKHOLE_WALL_SOFT * DETAIL_NOISE);
+    /** No jag up to this far over the carve floor (the water's surface plus a block), full jag CARVE_JAG_RAMP higher. */
+    private static final double CARVE_JAG_FROM = IslandFeatures.SINKHOLE_FLOOR_SINK + IslandFeatures.SINKHOLE_WATER_DEPTH + 1.0;
+    private static final double CARVE_JAG_RAMP = 6.0;
 
     /** Carries the sinkhole carve range ({@link IslandFeatures.CarveOut}) on top of the body's profile. */
     static final class ColumnContrib extends IslandFeatures.CarveOut {
