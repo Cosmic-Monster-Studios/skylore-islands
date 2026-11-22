@@ -94,4 +94,9 @@ public final class TerrainProbe {
         }
         return null;
     }
+
+    /** The plain archetype-0 island the surface tests walk across (Task 0 transect, centre outward along +X). */
+    public static IslandLayout findTransectIsland() {
+        return findLayout(i -> i.archetype == 0 && !i.mega && i.baseRadius >= 90 && !IslandVolume.islandHasRiver(i), 40);
+    }
 }

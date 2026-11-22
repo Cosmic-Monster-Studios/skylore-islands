@@ -321,6 +321,21 @@ public final class IslandVolume {
         return perp <= 9.0 && along >= 0.52 * effectiveRadius && along <= 0.82 * effectiveRadius;
     }
 
+    /** Blocks over which density fades from the designed surface to -1, so interpolation cannot snap it to 8-block steps. */
+    public static final double FADE_BLOCKS = 8.0;
+    /** Noise is at most 0.14, so fade plus noise stays positive for under 1.2 blocks above the designed top. */
+    private static final double FADE_TOP_SLACK = 2.0;
+
+    /**
+     * Inside a shape the designed vertical profile is almost flat near the surface, while the fade outside is steep.
+     * Interpolating between a barely positive corner and a strongly negative one parks the surface on the lower
+     * corner, so within FADE_BLOCKS of an edge the density is lifted to the same slope the fade has outside.
+     */
+    private static double edgeRamp(double inner, double noise, double distTop, double distBottom) {
+        double edge = Math.min(distTop, distBottom);
+        return edge < FADE_BLOCKS ? Math.max(inner, noise + edge * (1.0 / FADE_BLOCKS)) : inner;
+    }
+
     /**
      * Highest Y where this column's density can be positive, or Integer.MIN_VALUE if nowhere.
      * Mirrors the upper gates in {@link #evaluateColumnDensity}; above it every sample is -1.
@@ -336,13 +351,13 @@ public final class IslandVolume {
             ColumnContrib c = column.contribs[i];
             double contribTop = Double.NEGATIVE_INFINITY;
             for (int s = 0; s < c.satCount; s++) {
-                contribTop = Math.max(contribTop, c.altitude + c.sats[s].yOffset + c.sats[s].top);
+                contribTop = Math.max(contribTop, c.altitude + c.sats[s].yOffset + c.sats[s].top + FADE_TOP_SLACK);
             }
             if (c.shelfHoriz) {
-                contribTop = Math.max(contribTop, c.shelfAlt + 6.0);
+                contribTop = Math.max(contribTop, c.shelfAlt + 6.0 + FADE_TOP_SLACK);
             }
             if (c.onBody) {
-                contribTop = Math.max(contribTop, c.altitude + Math.max(c.topThickness, 4.0));
+                contribTop = Math.max(contribTop, c.altitude + Math.max(c.topThickness + FADE_TOP_SLACK, 4.0));
             }
             top = Math.max(top, Math.min(contribTop, c.maxY));
         }
@@ -369,31 +384,52 @@ public final class IslandVolume {
             for (int s = 0; s < c.satCount; s++) {
                 ColumnSat sat = c.sats[s];
                 double sdy = dy - sat.yOffset;
-                if (sdy < -sat.bot || sdy > sat.top) {
+                if (sdy < -sat.bot - FADE_BLOCKS || sdy > sat.top + FADE_BLOCKS) {
                     continue;
                 }
-                double vert = sdy > 0.0 ? 1.0 - sdy / Math.max(1.0, sat.top) : 1.0 - (-sdy) / Math.max(1.0, sat.bot);
-                bestDensity = Math.max(bestDensity, sat.smooth * vert + FastNoise.noise3D(x * 0.05, y * 0.05, z * 0.05, 521) * 0.10);
+                double satNoise = FastNoise.noise3D(x * 0.05, y * 0.05, z * 0.05, 521) * 0.10;
+                if (sdy > sat.top) {
+                    bestDensity = Math.max(bestDensity, satNoise - (sdy - sat.top) * (1.0 / FADE_BLOCKS));
+                } else if (sdy < -sat.bot) {
+                    bestDensity = Math.max(bestDensity, satNoise - (-sdy - sat.bot) * (1.0 / FADE_BLOCKS));
+                } else {
+                    double vert = sdy > 0.0 ? 1.0 - sdy / Math.max(1.0, sat.top) : 1.0 - (-sdy) / Math.max(1.0, sat.bot);
+                    bestDensity = Math.max(bestDensity, edgeRamp(sat.smooth * vert + satNoise, satNoise, sat.top - sdy, sdy + sat.bot));
+                }
             }
             if (c.shelfHoriz) {
                 double shelfDy = y - c.shelfAlt;
-                if (shelfDy >= -14.0 && shelfDy <= 6.0) {
-                    double vert = shelfDy > 0.0 ? 1.0 - shelfDy / 6.0 : 1.0 - (-shelfDy) / 14.0;
-                    bestDensity = Math.max(bestDensity, c.shelfSmooth * vert + FastNoise.noise3D(x * 0.04, y * 0.04, z * 0.04, 511) * 0.10);
+                if (shelfDy >= -14.0 - FADE_BLOCKS && shelfDy <= 6.0 + FADE_BLOCKS) {
+                    double shelfNoise = FastNoise.noise3D(x * 0.04, y * 0.04, z * 0.04, 511) * 0.10;
+                    if (shelfDy > 6.0) {
+                        bestDensity = Math.max(bestDensity, shelfNoise - (shelfDy - 6.0) * (1.0 / FADE_BLOCKS));
+                    } else if (shelfDy < -14.0) {
+                        bestDensity = Math.max(bestDensity, shelfNoise - (-shelfDy - 14.0) * (1.0 / FADE_BLOCKS));
+                    } else {
+                        double vert = shelfDy > 0.0 ? 1.0 - shelfDy / 6.0 : 1.0 - (-shelfDy) / 14.0;
+                        bestDensity = Math.max(bestDensity, edgeRamp(c.shelfSmooth * vert + shelfNoise, shelfNoise, 6.0 - shelfDy, shelfDy + 14.0));
+                    }
                 }
             }
             if (c.onBody) {
                 boolean skipBody = (c.archColumn && Math.abs(dy) <= 8.0)
                         || (c.shelfGap && dy <= -18.0 && dy >= -36.0);
-                if (!skipBody && dy <= c.topThickness && dy >= -c.maxBottom) {
-                    double detailNoise = FastNoise.noise3D(x * 0.06, y * 0.06, z * 0.06, 301) * 5.5;
-                    double bottomThickness = c.bottomBase + detailNoise * c.smoothHoriz;
-                    if (dy >= -bottomThickness && dy <= c.topThickness) {
-                        double vertFactor = dy > 0.0
-                                ? 1.0 - (dy / Math.max(1.0, c.topThickness))
-                                : 1.0 - (-dy / Math.max(1.0, bottomThickness));
-                        bestDensity = Math.max(bestDensity, c.smoothHoriz * vertFactor
-                                + FastNoise.noise3D(x * 0.04, y * 0.04, z * 0.04, 501) * 0.14);
+                if (!skipBody && dy <= c.topThickness + FADE_BLOCKS && dy >= -c.maxBottom - FADE_BLOCKS) {
+                    double bodyNoise = FastNoise.noise3D(x * 0.04, y * 0.04, z * 0.04, 501) * 0.14;
+                    if (dy > c.topThickness) {
+                        bestDensity = Math.max(bestDensity, bodyNoise - (dy - c.topThickness) * (1.0 / FADE_BLOCKS));
+                    } else {
+                        double detailNoise = FastNoise.noise3D(x * 0.06, y * 0.06, z * 0.06, 301) * 5.5;
+                        double bottomThickness = c.bottomBase + detailNoise * c.smoothHoriz;
+                        if (dy >= -bottomThickness) {
+                            double vertFactor = dy > 0.0
+                                    ? 1.0 - (dy / Math.max(1.0, c.topThickness))
+                                    : 1.0 - (-dy / Math.max(1.0, bottomThickness));
+                            bestDensity = Math.max(bestDensity, edgeRamp(c.smoothHoriz * vertFactor + bodyNoise, bodyNoise,
+                                    c.topThickness - dy, dy + bottomThickness));
+                        } else {
+                            bestDensity = Math.max(bestDensity, bodyNoise - (-dy - bottomThickness) * (1.0 / FADE_BLOCKS));
+                        }
                     }
                 }
                 if (c.bowlRim4 && dy >= -32 && dy <= 4) {
