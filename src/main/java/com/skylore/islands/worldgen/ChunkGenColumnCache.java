@@ -99,6 +99,19 @@ public final class ChunkGenColumnCache {
     }
 
     /**
+     * True when a {@link #FILL_FLOOR} block at (x, y, z) belongs to a rocky patch (a waterfall's cliff face): every
+     * patch cell but the top two. Asked only for floor cells of the prepared chunk, after basinFill said so.
+     */
+    public static boolean rockyFloor(int x, int y, int z) {
+        State state = STATE.get();
+        if (!state.prepared || state.chunkX != (x >> 4) || state.chunkZ != (z >> 4)) {
+            return false;
+        }
+        CellularIslandDensityFunction.WaterColumn water = state.water[index(x, z)];
+        return water != null && water.rock && y < water.seabedY - 1;
+    }
+
+    /**
      * Highest Y in the prepared chunk that noise fill can make non-air: the solid top over the
      * interpolation corner columns, and the basin water levels. Integer.MAX_VALUE when unknown
      * (no trimming); Integer.MIN_VALUE when the whole chunk is air.

@@ -325,6 +325,11 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
          * the fall or the pool. {@link #NO_SPILL} (no air) elsewhere.
          */
         public final int airTopY;
+        /**
+         * Floor patch cells of this column are mixed rock rather than stone (a waterfall's cliff face, its lip sides),
+         * all but the top two, which surface rules turn into the bank's soil. See {@link com.skylore.islands.worldgen.ChunkGenColumnCache#rockyFloor}.
+         */
+        public final boolean rock;
 
         /** final_density is interpolated, so the stone floor can sit a little below the exact seabed. */
         public static final int FLOOR_PATCH_DEPTH = 4;
@@ -339,6 +344,11 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         }
 
         public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl, int floorBottomY, int spillY, int airTopY) {
+            this(seabedY, waterLevel, oceanBowl, floorBottomY, spillY, airTopY, false);
+        }
+
+        public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl, int floorBottomY, int spillY, int airTopY, boolean rock) {
+            this.rock = rock;
             this.seabedY = seabedY;
             this.waterLevel = waterLevel;
             this.oceanBowl = oceanBowl;

@@ -1,6 +1,7 @@
 package com.skylore.islands.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.skylore.islands.feature.IslandDecorFeature;
 import com.skylore.islands.worldgen.ChunkGenColumnCache;
 import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
@@ -30,8 +31,12 @@ public abstract class NoiseChunkMixin {
         }
         switch (ChunkGenColumnCache.basinFill(this.blockX(), this.blockY(), this.blockZ())) {
             case ChunkGenColumnCache.FILL_FLOOR:
-                return CellularIslandDensityFunction.usingNetherLayout()
-                        ? Blocks.NETHERRACK.defaultBlockState()
+                if (CellularIslandDensityFunction.usingNetherLayout()) {
+                    return Blocks.NETHERRACK.defaultBlockState();
+                }
+                // A waterfall's cliff face: mixed rock, so it doesn't read as a uniform stone band.
+                return ChunkGenColumnCache.rockyFloor(this.blockX(), this.blockY(), this.blockZ())
+                        ? IslandDecorFeature.cliffRock(this.blockX(), this.blockY(), this.blockZ())
                         : Blocks.STONE.defaultBlockState();
             case ChunkGenColumnCache.FILL_FLUID:
                 return CellularIslandDensityFunction.basinFluid();

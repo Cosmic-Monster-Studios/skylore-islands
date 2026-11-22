@@ -219,14 +219,25 @@ public final class IslandVolume {
             double rad = g[o + IslandFeatures.LG_R];
             double dx = x - g[o + IslandFeatures.LG_X];
             double dz = z - g[o + IslandFeatures.LG_Z];
-            double distSq = dx * dx + dz * dz;
+            if (dx * dx + dz * dz >= rad * rad) {
+                continue;
+            }
+            // Outward (along the chute axis) the disc is squeezed to its outer radius, so the ledge stands out from the
+            // cliff no further than the catch pool needs.
+            double along = dx * g[o + IslandFeatures.LG_AXIS_X] + dz * g[o + IslandFeatures.LG_AXIS_Z];
+            double across = dx * g[o + IslandFeatures.LG_AXIS_Z] - dz * g[o + IslandFeatures.LG_AXIS_X];
+            double a = along > 0.0 ? along * rad / IslandFeatures.ledgeOuterRadius(g, o) : along;
+            double distSq = a * a + across * across;
             if (distSq >= rad * rad) {
                 continue;
             }
             ColumnSat sat = new ColumnSat();
             sat.smooth = Math.cos((Math.sqrt(distSq) / rad) * (Math.PI / 2.0));
             sat.top = IslandFeatures.LEDGE_TOP * Math.pow(sat.smooth, 0.7);
-            sat.bot = IslandFeatures.LEDGE_BOTTOM * Math.pow(sat.smooth, 1.2);
+            // Deep at the cliff side, thin at the outer rim: a shelf growing out of the cliff.
+            double out = 0.5 + 0.5 * Math.max(-1.0, Math.min(1.0, a / rad));
+            sat.bot = IslandFeatures.LEDGE_BOTTOM * Math.pow(sat.smooth, 1.2)
+                    * (IslandFeatures.LEDGE_BOTTOM_IN + (IslandFeatures.LEDGE_BOTTOM_OUT - IslandFeatures.LEDGE_BOTTOM_IN) * out);
             sat.yOffset = g[o + IslandFeatures.LG_BASE] - contrib.altitude;
             contrib.sats[contrib.satCount++] = sat;
         }

@@ -359,6 +359,28 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         return p;
     }
 
+    private static volatile BlockState[] cliffPalette;
+
+    /**
+     * Rock for a waterfall's cliff face (noise fill's rocky floor patch): stone 40%, andesite 30%, tuff 15%, mossy
+     * cobblestone 15%, hashed from the position.
+     */
+    public static BlockState cliffRock(int x, int y, int z) {
+        BlockState[] p = cliffPalette;
+        if (p == null) {
+            BlockState stone = Blocks.STONE.defaultBlockState();
+            BlockState andesite = Blocks.ANDESITE.defaultBlockState();
+            BlockState tuff = Blocks.TUFF.defaultBlockState();
+            BlockState mossy = Blocks.MOSSY_COBBLESTONE.defaultBlockState();
+            p = new BlockState[20];
+            for (int i = 0; i < 20; i++) {
+                p[i] = i < 8 ? stone : i < 14 ? andesite : i < 17 ? tuff : mossy;
+            }
+            cliffPalette = p;
+        }
+        return p[(int) ((hash(0x2C1B3C6D, x, y, z) >>> 33) % p.length)];
+    }
+
     /** Which palette entry the block at (x, y, z) gets: a hash of the position and the tor's seed, nothing shared. */
     public static int torBlockIndex(int seed, int x, int y, int z, int paletteLength) {
         return (int) ((hash(seed ^ 0x51ED270B, x, y, z) >>> 33) % paletteLength);

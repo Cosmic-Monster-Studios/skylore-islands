@@ -641,24 +641,31 @@ class WaterfallTest {
         assertTrue(withFall >= 0.6 * edge, withFall + " of " + edge + " rim rivers have a waterfall");
     }
 
-    /** The share of rivers ending in a waterfall, a regression band around the measured rate (see the report). */
+    /**
+     * The share of rivers ending in a waterfall, a regression band around the measured rate, and falls per eligible
+     * island: at least 0.05 on the pack config (Task 11b; measured 0.059), and a regression floor on the default
+     * config (measured 0.030), whose islands are smaller.
+     */
     @Test
     void waterfallRatesMatch() {
-        double share = fallShare("default");
-        assertTrue(share >= WATERFALL_SHARE_MIN && share <= WATERFALL_SHARE_MAX, "WATERFALL share of rivers on default config " + share);
+        double[] rate = fallShare("default");
+        assertTrue(rate[0] >= WATERFALL_SHARE_MIN && rate[0] <= WATERFALL_SHARE_MAX, "WATERFALL share of rivers on default config " + rate[0]);
+        assertTrue(rate[1] >= 0.02, "WATERFALL per eligible island on default config " + rate[1]);
     }
 
     @Test
     void waterfallRatesMatchOnPackConfig() {
         SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
-        double share = fallShare("pack");
-        assertTrue(share >= WATERFALL_SHARE_MIN && share <= WATERFALL_SHARE_MAX, "WATERFALL share of rivers on pack config " + share);
+        double[] rate = fallShare("pack");
+        assertTrue(rate[0] >= WATERFALL_SHARE_MIN && rate[0] <= WATERFALL_SHARE_MAX, "WATERFALL share of rivers on pack config " + rate[0]);
+        assertTrue(rate[1] >= 0.05, "WATERFALL per eligible island on pack config " + rate[1]);
     }
 
-    private static final double WATERFALL_SHARE_MIN = 0.03;
+    private static final double WATERFALL_SHARE_MIN = 0.1;
     private static final double WATERFALL_SHARE_MAX = 0.6;
 
-    private static double fallShare(String config) {
+    /** {share of rivers, falls per eligible island}. */
+    private static double[] fallShare(String config) {
         int rivers = 0;
         int fallsSeen = 0;
         int eligible = 0;
@@ -677,7 +684,107 @@ class WaterfallTest {
         double share = fallsSeen / (double) rivers;
         System.out.println("WATERFALL on " + config + " config: " + fallsSeen + " of " + rivers + " rivers = " + share
                 + ", " + fallsSeen / (double) eligible + " per eligible island");
-        return share;
+        return new double[] {share, fallsSeen / (double) eligible};
+    }
+
+    // ---- polish (Task 11b) --------------------------------------------------------------------------------
+
+    /**
+     * Either side of the lip (along 1, |perp| 2) the column is stone from the catch pool's level up to the mouth row's
+     * bank (U + 1) and holds no water: only the three lip columns carry the fall. The face rows behind the fall are
+     * rocky patches: noise fill turns their floor cells (all but the top two) into mixed rock.
+     */
+    @Test
+    void lipSidesAreSolidAndTheFaceIsRock() {
+        checkLipSidesAndFace(falls);
+    }
+
+    @Test
+    void lipSidesAreSolidAndTheFaceIsRockOnPackConfig() {
+        checkLipSidesAndFace(packFalls());
+    }
+
+    private static void checkLipSidesAndFace(List<River> rivers) {
+        for (River r : rivers) {
+            double[] d = r.data();
+            int fo = fo(d);
+            int mx = (int) d[fo + IslandFeatures.FD_MOUTH_X];
+            int mz = (int) d[fo + IslandFeatures.FD_MOUTH_Z];
+            int ax = (int) d[fo + IslandFeatures.FD_AXIS_X];
+            int az = (int) d[fo + IslandFeatures.FD_AXIS_Z];
+            int upper = (int) d[fo + IslandFeatures.FD_UPPER];
+            int pool = (int) d[IslandFeatures.RD_POOL_LEVEL];
+            for (int side = -2; side <= 2; side += 4) {
+                int x = mx + ax - az * side;
+                int z = mz + az + ax * side;
+                assertEquals(IslandFeatures.RIVER_FALL_SIDE, r.part(x, z), "lip side part at " + x + "," + z + ": " + r.where());
+                for (int y = pool; y <= upper + 1; y++) {
+                    assertEquals(RiverTest.STONE, RiverTest.game(x, y, z), "lip side at " + x + "," + y + "," + z + ": " + r.where());
+                }
+            }
+            // The face row behind the lip: rocky below its top two blocks, down to the catch pool's level.
+            int rocky = 0;
+            for (int perp = -1; perp <= 1; perp++) {
+                int x = mx - az * perp;
+                int z = mz + ax * perp;
+                WaterColumn w = RiverTest.featureColumn(r, x, z);
+                assertNotNull(w, "face column at " + x + "," + z + ": " + r.where());
+                assertTrue(w.rock, "face column not rocky at " + x + "," + z + ": " + r.where());
+                ChunkGenColumnCache.ensureFor(x, z);
+                for (int y = pool + 1; y < w.seabedY - 1; y++) {
+                    assertEquals(ChunkGenColumnCache.FILL_FLOOR, ChunkGenColumnCache.basinFill(x, y, z), "face patch at " + x + "," + y + "," + z);
+                    assertTrue(ChunkGenColumnCache.rockyFloor(x, y, z), "face cell not rock at " + x + "," + y + "," + z);
+                    rocky++;
+                }
+                assertFalse(ChunkGenColumnCache.rockyFloor(x, w.seabedY, z), "the face's top stays soil-ready at " + x + "," + z);
+            }
+            assertTrue(rocky > 0, "no rocky face cells: " + r.where());
+        }
+    }
+
+    /**
+     * The ledge reads as a shelf growing out of the cliff: its rock reaches deeper on the cliff side of its centre than
+     * on the outer side, and outward along the axis it ends no further than its squeezed outer radius allows.
+     */
+    @Test
+    void ledgeIsAShelf() {
+        int deeperInside = 0;
+        for (River r : falls) {
+            double[] d = r.data();
+            int fo = fo(d);
+            double lx = d[fo + IslandFeatures.FD_LEDGE_X];
+            double lz = d[fo + IslandFeatures.FD_LEDGE_Z];
+            int ax = (int) d[fo + IslandFeatures.FD_AXIS_X];
+            int az = (int) d[fo + IslandFeatures.FD_AXIS_Z];
+            int pool = (int) d[IslandFeatures.RD_POOL_LEVEL];
+            double r0 = d[fo + IslandFeatures.FD_LEDGE_R];
+            int in = lowestRock((int) Math.round(lx - ax * 3), (int) Math.round(lz - az * 3), pool);
+            int out = lowestRock((int) Math.round(lx + ax * 3), (int) Math.round(lz + az * 3), pool);
+            deeperInside += in < out ? 1 : 0;
+            // Outward: no ledge rock past the squeezed radius (plus a block of interpolation).
+            for (int k = (int) Math.ceil(r0 - IslandFeatures.LEDGE_OUT_TRIM) + 2; k <= (int) r0 + 2; k++) {
+                int x = (int) Math.round(lx + ax * k);
+                int z = (int) Math.round(lz + az * k);
+                var w = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
+                boolean body = com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(r.layout(), w.wx, w.wz);
+                for (int y = pool - 20; y <= pool + 1; y++) {
+                    assertFalse(TerrainProbe.solid(x, y, z) && !body,
+                            "ledge rock " + k + " out at " + x + "," + y + "," + z + ": " + r.where());
+                }
+            }
+        }
+        assertTrue(deeperInside >= falls.size() - 1, "ledge deeper on the cliff side for only " + deeperInside + " of " + falls.size());
+    }
+
+    /** The lowest probe rock in the column within 30 blocks under the pool level, or the pool level when none. */
+    private static int lowestRock(int x, int z, int pool) {
+        int low = pool;
+        for (int y = pool + 1; y >= pool - 30; y--) {
+            if (TerrainProbe.solid(x, y, z)) {
+                low = y;
+            }
+        }
+        return low;
     }
 
     // ---- Nether -----------------------------------------------------------------------------------------------
