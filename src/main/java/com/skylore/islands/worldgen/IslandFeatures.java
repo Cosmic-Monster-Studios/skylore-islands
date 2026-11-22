@@ -274,6 +274,117 @@ public final class IslandFeatures {
     /** The pool's bank stays inside this normDist, clear of the rim. */
     private static final double RIVER_POOL_MAX_NORM = 0.92;
 
+    // Rim waterfalls. Some rivers carry on past where their pool would be, to the rim, and fall off it into a catch
+    // pool on a rock ledge below. The WATERFALL site is derived from its RIVER: tryRiver plans the fall with the river
+    // (the river data carries it, see RD_FALL and the FD_* block) and places the WATERFALL site straight after the
+    // RIVER, so every later feature (sinkholes, ponds, springs, tors) keeps clear of the ledge through the placer's
+    // overlap rule and riverTooClose. Water and shape stay in the river's own code (riverPart, riverWater, shapeRiver),
+    // so nothing can drift between the channel, the lip and the pool.
+    //
+    // Block space, around the mouth M (the last path vertex) and the chute axis a (+-x or +-z, the axis nearest the
+    // outward direction): along = (column - M).a, perp across it. The river's last FALL_CHUTE_MIN or more blocks run
+    // straight along a, the channel narrowing to FALL_HALF (three columns) over the last FALL_TAPER blocks, and the
+    // channel ends flat at along = 0 (no rounded end cap past M). Every placed cell is already what a tick makes of it
+    // (vanilla FlowingFluid.getNewLiquid and spread, the same rules as the river spill):
+    // - Lip (RIVER_FALL): the three columns at along = 1, |perp| <= 1, just past the mouth row. Each holds a flowing
+    //   cell of amount 7 at the mouth level U (FILL_SPILL), falling water from U - 1 down to P + 1 (FILL_FALL), and
+    //   the catch pool's water at P under that. The flowing cell sits on falling water, neither solid nor a source, so
+    //   it never turns into a source; water never replaces water, so it can't spread down, and with water under it (a
+    //   water hole) it doesn't spread sideways either, so its open sides over the cliff stay dry. Its amount is what a
+    //   tick gives a cell beside the mouth row's sources (8 - 1), not falling (nothing over it). Each falling cell has
+    //   water over it, so a tick keeps it falling (8); standing on water it spreads neither down nor sideways. The
+    //   lowest stands on the pool's source at P. Nothing here needs a scheduled tick.
+    // - Mouth row: its channel sources at U meet the mouth row's next sources, the lip (outward) and the bank
+    //   (sideways, patched to U + 1). Past the face no column is channel or channel bank, so no source at U meets air.
+    // - Catch pool (RIVER_POOL; RD_POOL_X/Z = M + FALL_POOL_OUT a, RD_POOL_R = FALL_POOL_R, RD_POOL_LEVEL = P =
+    //   U - drop): sources sealed like any pool. Each pool source's sides at y <= P are pool water, a lip column (water
+    //   at P), or stone: the ring (dry columns out to FALL_RING past the outline) patches stone up to P + 1, and the
+    //   channel and bank columns behind the face (FALL_FACE_DEPTH rows) patch stone from P - 3 up to their bed or bank:
+    //   the cliff behind the fall. The pool can't overflow: sources add no water, and the falling water lands on a
+    //   source, which water never replaces.
+    // - Air: lip and pool columns are air from their water (or spill) up to U + FALL_AIR_ABOVE whatever the
+    //   interpolated terrain says (FILL_AIR), so neither the rim's ground nor the ledge's noise hangs over the fall or
+    //   the pool, and the lip's spill can't be roofed.
+    // - Ledge: a satellite-like body (top LEDGE_TOP smooth^0.7 over its base, bottom LEDGE_BOTTOM smooth^1.2 under it),
+    //   centred c blocks out along a from M with radius r, its top at P + 1 over the pool's centre. Pool and ring sit
+    //   within r - FALL_LEDGE_MARGIN of its centre, so their floor patches reach it; it overlaps the cliff, and P is
+    //   never under the island's underside at the mouth, so ledge and island meet rather than float apart. Its columns
+    //   (out to r + 1) count as island columns (IslandLayout.columnOnIslandOrExtra), so noise fill, the occupancy mask
+    //   and FlowingFluidMixin treat them as island; the mixin lets water fall down exactly the lip columns
+    //   (isWaterfallColumn) and still blocks it everywhere else.
+    // - Nether: lava, the same arrangement. Lava never turns into a source, so a lava cell has fewer ways to change
+    //   than a water cell under the same rules, and what holds for water holds for it.
+    /**
+     * Share of rivers whose path can reach the rim that end in a waterfall rather than their pool (the spec: "most
+     * edge-reaching rivers"). All of them: under the river rules (2-block steps at least 6 apart, a valley cut of at
+     * most 12, 25 blocks or longer) a dome's last stretch to the rim is so steep that only about 1 river in 15 to 20
+     * can get there (see the Task 11 report), so terminal pools stay by far the common ending anyway.
+     */
+    public static final double WATERFALL_CHANCE = 1.0;
+    /** The chute's half-width at the mouth: three columns across, the three lip columns. */
+    public static final double FALL_HALF = 1.5;
+    /** The channel narrows from its half-width to FALL_HALF over this many blocks before the mouth. */
+    public static final double FALL_TAPER = 6.0;
+    /** The chute runs straight along its axis for at least this many blocks (the taper and two rows). */
+    public static final double FALL_CHUTE_MIN = FALL_TAPER + 2.0;
+    /** Most the path may turn at the chute's start; past it, an elbow vertex FALL_ELBOW out splits the turn. */
+    private static final double FALL_MAX_TURN = Math.toRadians(35.0);
+    private static final double FALL_ELBOW = 6.0;
+    /** The mouth sits this many blocks short of where the chute's axis leaves the island body: a short rim past it. */
+    public static final int FALL_WEDGE_MIN = 2;
+    public static final int FALL_WEDGE_MAX = 10;
+    /**
+     * A waterfall's river may start this far out (others: {@link #WATER_MAX_NORM}): it is trimmed at the head until
+     * its steps can reach the rim (see fallHead).
+     */
+    public static final double FALL_SOURCE_MAX_NORM = 0.75;
+    /** Drop from the mouth level to the ledge's top (the catch pool's level + 1). */
+    public static final int FALL_MIN_DROP = 6;
+    public static final int FALL_MAX_DROP = 12;
+    /** Catch pool: base radius (the pond outline's wobble around it), and its centre's distance out from the mouth. */
+    public static final double FALL_POOL_R = 3.0;
+    public static final int FALL_POOL_OUT = 4;
+    /** Dry columns this far past the catch pool's outline get the ring's floor patch (stone up to P + 1). */
+    public static final double FALL_RING = 2.0;
+    /** The ring's patch reaches this far under P, so over the ledge's falling edge it still meets rock. */
+    public static final int FALL_RING_PATCH = 7;
+    /** Rows behind the face (along 0, -1, -2) whose patch reaches down to P - 3: the cliff behind the fall. */
+    public static final int FALL_FACE_DEPTH = 3;
+    /**
+     * Cleared ground (RIVER_CLEAR) only where the island under the cut is at least this thick: at the very rim the body
+     * is too thin for interpolation to keep, and a patch there would float.
+     */
+    static final double FALL_CLEAR_THICK = 10.0;
+    /** Lip and pool columns are air up to this far over the mouth level. */
+    public static final int FALL_AIR_ABOVE = 2;
+    /**
+     * Ledge centre out from the mouth (the brief's 5 to 8), and its designed radius. The brief asks for 6 to 9, but its
+     * profile thins to nothing at the rim, and density corners 4 blocks apart (8 high) erase that thin outer cell: over
+     * the test sample a disc of radius 8.6 left solid rock only about 5 blocks out, so a pool's ring there floated. The
+     * designed 11 to 12.5 leaves a visible ledge of about the brief's 6 to 9 (WaterfallTest.ledgeAttached measures it).
+     */
+    public static final double LEDGE_MIN_OUT = 5.0;
+    public static final double LEDGE_MAX_OUT = 8.0;
+    public static final double LEDGE_MIN_R = 11.0;
+    public static final double LEDGE_MAX_R = 12.5;
+    /** The ledge's profile, like a satellite's: top LEDGE_TOP smooth^0.7 over its base, bottom LEDGE_BOTTOM smooth^1.2 under. */
+    public static final double LEDGE_TOP = 4.0;
+    public static final double LEDGE_BOTTOM = 14.0;
+    /**
+     * Pool and ring (the widest outline plus FALL_RING) stay this far inside the ledge's designed radius: one terrain
+     * cell, which interpolation erases, so the ring's patch meets rock that is really there.
+     */
+    static final double FALL_LEDGE_MARGIN = 4.0;
+    /** No other island body, satellite, islet or bridge within this many blocks of the ledge. */
+    static final double LEDGE_OTHER_GAP = 20.0;
+    /** Ledge columns counted as island columns: the disc grown by this much, so ring columns' neighbours are island too. */
+    static final double LEDGE_ISLAND_GROW = 1.0;
+    /**
+     * A ledge lies within about LEDGE_MAX_OUT + LEDGE_MAX_R blocks of a mouth on the body; the warp at most doubles
+     * that, so column checks skip layouts farther than this past their widest shape.
+     */
+    static final double LEDGE_WARPED_REACH = 2.0 * (LEDGE_MAX_OUT + LEDGE_MAX_R + LEDGE_ISLAND_GROW + 2.0);
+
     // Sinkholes. Drawn in block space like ponds: HEADING and EXTRA_B hold the centre column, EXTRA_A the base radius,
     // LEVEL the water level of the pond at the bottom (its bed is SINKHOLE_WATER_DEPTH under it). X and Z are the
     // centre column's warped position and RADIUS the warped cover of the lip (sinkholeReach). The wall's outline and
@@ -609,7 +720,48 @@ public final class IslandFeatures {
     public static final int RD_LEVEL0 = 12;
     public static final int RD_LENGTH = 13;
     public static final int RD_POOL_DEPTH = 14;
+    /**
+     * Offset of the waterfall block (FD_*) in a river data array, or 0 for a river that ends in its pool. With a
+     * fall, the RD_POOL_* fields describe the catch pool on the ledge.
+     */
+    public static final int RD_FALL = 15;
     public static final int RD_HEADER = 16;
+
+    /** {@link #riverPart}: one of the three lip columns past a waterfall's mouth (spill, fall, then the catch pool's water). */
+    public static final int RIVER_FALL = 6;
+    /**
+     * {@link #riverPart}: dry island ground past a waterfall's face within its catch pool's shaping: air over its
+     * designed surface and a patch up to it, so the face's cliff and the pool's banks are the design, not the
+     * interpolation's smear of a 6 to 12 block drop over a terrain cell.
+     */
+    public static final int RIVER_CLEAR = 7;
+
+    /** Waterfall block of a river data array, at offset d[RD_FALL] (block space). */
+    public static final int FD_MOUTH_X = 0;
+    public static final int FD_MOUTH_Z = 1;
+    /** The chute axis: one of (1, 0), (-1, 0), (0, 1), (0, -1). */
+    public static final int FD_AXIS_X = 2;
+    public static final int FD_AXIS_Z = 3;
+    /** The mouth level U (the river's last level): the lip's spill. */
+    public static final int FD_UPPER = 4;
+    public static final int FD_LEDGE_X = 5;
+    public static final int FD_LEDGE_Z = 6;
+    public static final int FD_LEDGE_R = 7;
+    /** The ledge's base y: its top is base + LEDGE_TOP smooth^0.7, its bottom base - LEDGE_BOTTOM smooth^1.2. */
+    public static final int FD_LEDGE_BASE = 8;
+    public static final int FD_STRIDE = 9;
+
+    /** Per-layout ledge records ({@code featureLedges}): ledge x, z, radius, base y, mouth x, z, axis x, z, data index. */
+    public static final int LG_X = 0;
+    public static final int LG_Z = 1;
+    public static final int LG_R = 2;
+    public static final int LG_BASE = 3;
+    public static final int LG_MOUTH_X = 4;
+    public static final int LG_MOUTH_Z = 5;
+    public static final int LG_AXIS_X = 6;
+    public static final int LG_AXIS_Z = 7;
+    public static final int LG_DATA = 8;
+    public static final int LEDGE_STRIDE = 9;
 
     private static final long SITE_SALT = 0x5EEDF00DL;
     private static final double[] NO_SITES = new double[0];
@@ -685,14 +837,15 @@ public final class IslandFeatures {
         // Big features first: later, smaller ones fit around them. Springs go after ponds (Task 10): placed before,
         // their chains took the room that pushed the default-config pond mean under its floor (0.335 against 0.35);
         // after, ponds are exactly as before and springs keep their own 1-in-6 band (see SPRING_CHANCE).
+        // Waterfalls are derived from rivers: tryRiver draws a fall's numbers from the waterfall split and places the
+        // WATERFALL site right after its RIVER, so every later feature keeps clear of the ledge (see the waterfall notes).
         Placer p = new Placer(l);
         placeGorges(p, gorgeRng);
-        placeRivers(p, riverRng);
+        placeRivers(p, riverRng, waterfallRng);
         placeSinkholes(p, sinkholeRng);
         placePonds(p, pondRng);
         placeSprings(p, springRng);
         placeTors(p, torRng);
-        placeWaterfalls(p, waterfallRng);
 
         publish(l, p.sites(), p.paths());
     }
@@ -704,7 +857,36 @@ public final class IslandFeatures {
     static void publish(CellularIslandDensityFunction.IslandLayout l, double[] sites, double[][] paths) {
         l.featurePaths = paths.length == 0 ? NO_PATHS : paths;
         l.featureFootprints = footprints(sites, paths);
+        l.featureLedges = ledges(sites, paths);
         l.features = sites.length == 0 ? NO_SITES : sites;
+    }
+
+    /** The WATERFALL sites' ledges as {@link #LEDGE_STRIDE} records, or the shared empty array. */
+    private static double[] ledges(double[] s, double[][] paths) {
+        double[] out = NO_SITES;
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.WATERFALL.ordinal()) {
+                continue;
+            }
+            int di = (int) s[o + EXTRA_B];
+            double[] d = di >= 0 && di < paths.length ? paths[di] : null;
+            if (d == null || d.length <= RD_FALL || d[RD_FALL] <= 0) {
+                continue; // a bare synthetic site (tests): no ledge
+            }
+            int fo = (int) d[RD_FALL];
+            int at = out.length;
+            out = Arrays.copyOf(out, at + LEDGE_STRIDE);
+            out[at + LG_X] = d[fo + FD_LEDGE_X];
+            out[at + LG_Z] = d[fo + FD_LEDGE_Z];
+            out[at + LG_R] = d[fo + FD_LEDGE_R];
+            out[at + LG_BASE] = d[fo + FD_LEDGE_BASE];
+            out[at + LG_MOUTH_X] = d[fo + FD_MOUTH_X];
+            out[at + LG_MOUTH_Z] = d[fo + FD_MOUTH_Z];
+            out[at + LG_AXIS_X] = d[fo + FD_AXIS_X];
+            out[at + LG_AXIS_Z] = d[fo + FD_AXIS_Z];
+            out[at + LG_DATA] = s[o + EXTRA_B];
+        }
+        return out;
     }
 
     /**
@@ -2923,6 +3105,27 @@ public final class IslandFeatures {
         return null;
     }
 
+    /**
+     * {natural {@link IslandSurface#baseTop}, shaped {@link IslandSurface#top}, the underside's least depth under the
+     * altitude} at the column, or null off the island body.
+     */
+    private static double[] naturalAndShapedTop(CellularIslandDensityFunction.IslandLayout l, int x, int z, double wx, double wz) {
+        double ldx = wx - l.centerX;
+        double ldz = wz - l.centerZ;
+        double dist = Math.sqrt(ldx * ldx + ldz * ldz);
+        double angle = Math.atan2(ldz, ldx);
+        double eff = l.baseRadius * IslandVolume.getShapeMod(l.archetype, angle,
+                ((l.cellHash >> 16) & 0xFF) * 0.025, ((l.cellHash >> 24) & 0xFF) * 0.025);
+        if (dist >= eff) {
+            return null;
+        }
+        double normDist = dist / eff;
+        double smooth = Math.cos(normDist * (Math.PI / 2.0));
+        return new double[] {IslandSurface.baseTop(l, x, z, wx, wz, normDist, angle, smooth),
+                IslandSurface.top(l, x, z, wx, wz, normDist, angle, smooth),
+                IslandVolume.bottomBase(l, smooth, IslandVolume.surfaceNoise2D(x, z)) - IslandVolume.DETAIL_NOISE * smooth};
+    }
+
     /** {@link IslandSurface#top} at the column, or NaN off the island body. */
     private static double shapedTop(CellularIslandDensityFunction.IslandLayout l, int x, int z, double wx, double wz) {
         double ldx = wx - l.centerX;
@@ -3095,18 +3298,24 @@ public final class IslandFeatures {
      * space from a source near normDist 0.3 to a pool near 0.8, each vertex is unwarped once, and the levels come
      * from the ground along the block path (see {@link #riverLevels}).
      */
-    private static void placeRivers(Placer p, SplittableRandom rng) {
+    private static void placeRivers(Placer p, SplittableRandom rng, SplittableRandom fallRng) {
         if (!eligible(Type.RIVER, p.layout)) {
             return;
         }
         for (int t = 0; t < FEATURE_TRIES; t++) {
-            if (tryRiver(p, rng)) {
+            if (tryRiver(p, rng, fallRng)) {
                 return;
             }
         }
     }
 
-    private static boolean tryRiver(Placer p, SplittableRandom rng) {
+    private static boolean tryRiver(Placer p, SplittableRandom rng, SplittableRandom fallRng) {
+        // The waterfall's numbers come from its own split, so a river that keeps its pool takes exactly the numbers
+        // (and the path) it took before waterfalls existed.
+        double fallRoll = fallRng.nextDouble();
+        double ledgeOut = fallRng.nextDouble();
+        double ledgeR = fallRng.nextDouble();
+        int fallDrop = FALL_MIN_DROP + fallRng.nextInt(FALL_MAX_DROP - FALL_MIN_DROP + 1);
         CellularIslandDensityFunction.IslandLayout l = p.layout;
         // Every draw up front, so a try always takes the same numbers whatever rejects it.
         double half = RIVER_MIN_HALF + rng.nextDouble() * (RIVER_MAX_HALF - RIVER_MIN_HALF);
@@ -3183,6 +3392,10 @@ public final class IslandFeatures {
             }
             verts[3 * i + 2] = length;
         }
+        // The waterfall variant first: the path carries on to the rim instead of ending in its pool.
+        if (fallRoll < WATERFALL_CHANCE && tryFall(p, verts, half, depth, ledgeOut, ledgeR, fallDrop)) {
+            return true;
+        }
         // The pool's bank stays inside RIVER_POOL_MAX_NORM: slide the pool back along the last segment until it does.
         double poolBank = riverPoolBank(poolR);
         int poolX = (int) verts[3 * (n - 1)];
@@ -3225,7 +3438,7 @@ public final class IslandFeatures {
         if (Double.isNaN(poolLevel)) {
             return false;
         }
-        double[] data = riverLevels(p, verts, half, depth, poolR, poolLevel);
+        double[] data = riverLevels(p, verts, half, depth, poolR * (1.0 + POND_WOBBLE), poolLevel, false);
         if (data == null && verts[5] >= RIVER_HEAD_TRIM + 6.0 && length - RIVER_HEAD_TRIM >= RIVER_MIN_LENGTH) {
             // Most misfits are at the head, where the valley would cut deepest: start the channel a little further down.
             double f = RIVER_HEAD_TRIM / verts[5];
@@ -3237,7 +3450,7 @@ public final class IslandFeatures {
                 verts[3 * i + 2] -= shift;
             }
             length = verts[3 * n - 1];
-            data = riverLevels(p, verts, half, depth, poolR, poolLevel);
+            data = riverLevels(p, verts, half, depth, poolR * (1.0 + POND_WOBBLE), poolLevel, false);
         }
         if (data == null) {
             return false;
@@ -3284,6 +3497,316 @@ public final class IslandFeatures {
         return true;
     }
 
+    /**
+     * The waterfall variant of a river try (see the waterfall notes): the block path verts0 (ending where the pool
+     * would be) carries on to the rim along the axis nearest the outward direction, through an elbow vertex when the
+     * turn is too sharp for one bend; the mouth sits {@link #FALL_WEDGE_MIN} to {@link #FALL_WEDGE_MAX} blocks short
+     * of the body's edge, where the island is still thick enough for the drop. Levels as for any river (the last
+     * reach is the mouth level U); the catch pool sits drop under it, never under the island's underside at the
+     * mouth, and the ledge under the pool. Places the RIVER and its WATERFALL, or nothing.
+     */
+    private static boolean tryFall(Placer p, double[] verts0, double half, double depth, double outU, double rU, int drawnDrop) {
+        CellularIslandDensityFunction.IslandLayout l = p.layout;
+        int n0 = verts0.length / 3;
+        double ex = verts0[3 * n0 - 3];
+        double ez = verts0[3 * n0 - 2];
+        double old = Math.atan2(ez - verts0[3 * n0 - 5], ex - verts0[3 * n0 - 6]);
+        double[] cb = p.blockCentre();
+        double radial = Math.atan2(ez - cb[1], ex - cb[0]);
+        int ax = 0;
+        int az = 0;
+        if (Math.abs(Math.cos(radial)) >= Math.abs(Math.sin(radial))) {
+            ax = Math.cos(radial) >= 0.0 ? 1 : -1;
+        } else {
+            az = Math.sin(radial) >= 0.0 ? 1 : -1;
+        }
+        double delta = Math.IEEEremainder(Math.atan2(az, ax) - old, Math.PI * 2.0);
+        boolean elbow = Math.abs(delta) > FALL_MAX_TURN;
+        if (Math.abs(delta) > 2.0 * FALL_MAX_TURN) {
+            return false;
+        }
+        double kx = ex;
+        double kz = ez;
+        if (elbow) {
+            double h = old + delta * 0.5;
+            kx = Math.round(ex + Math.cos(h) * FALL_ELBOW);
+            kz = Math.round(ez + Math.sin(h) * FALL_ELBOW);
+        }
+        // Out along the axis to the body's edge, then back to the outermost column thick enough for the drop.
+        int edge = -1;
+        for (int j = 1; j <= 160 && edge < 0; j++) {
+            if (p.baseTopAt(kx + ax * j, kz + az * j) == Double.NEGATIVE_INFINITY) {
+                edge = j;
+            }
+        }
+        // The mouth: the outermost column, FALL_WEDGE_MIN to FALL_WEDGE_MAX short of the edge, thick enough for the
+        // drop and leaving a river that can step down to it (fallHead). Further in, the rim stands higher.
+        double[] verts = null;
+        int mx = 0;
+        int mz = 0;
+        for (int k = FALL_WEDGE_MIN; k <= FALL_WEDGE_MAX && edge > 0 && edge - k >= FALL_CHUTE_MIN && verts == null; k++) {
+            mx = (int) kx + ax * (edge - k);
+            mz = (int) kz + az * (edge - k);
+            if (p.baseTopAt(mx, mz) + p.undersideAt(mx, mz) < FALL_MIN_DROP + 3) {
+                continue;
+            }
+            double[] v = Arrays.copyOf(verts0, (n0 + (elbow ? 2 : 1)) * 3);
+            int i = n0;
+            if (elbow) {
+                v[3 * i] = kx;
+                v[3 * i + 1] = kz;
+                v[3 * i + 2] = v[3 * i - 1] + Math.hypot(kx - ex, kz - ez);
+                i++;
+            }
+            v[3 * i] = mx;
+            v[3 * i + 1] = mz;
+            v[3 * i + 2] = v[3 * i - 1] + Math.hypot(mx - v[3 * i - 3], mz - v[3 * i - 2]);
+            verts = fallHead(p, v, half, ax, az);
+        }
+        if (verts == null) {
+            return false;
+        }
+        int n = verts.length / 3;
+        double length = verts[3 * n - 1];
+        int cx = mx + ax * FALL_POOL_OUT;
+        int cz = mz + az * FALL_POOL_OUT;
+        double poolReach = riverPoolReach(FALL_POOL_R);
+        if (length < RIVER_MIN_LENGTH || riverMeetsGorge(p, verts, half + RIVER_VALLEY, cx, cz, poolReach)) {
+            return false;
+        }
+        double[] data = riverLevels(p, verts, half, depth, FALL_CHUTE_MIN + 1.0, Integer.MAX_VALUE, true);
+        if (data == null) {
+            return false;
+        }
+        int upper = riverLevelAt(data, length);
+        // The ledge's top (P + 1, drop under U) stays over the island's underside at the mouth, so the two meet:
+        // P never under it.
+        int drop = Math.min(drawnDrop, upper - 1 - (int) Math.ceil(l.altitude - p.undersideAt(mx, mz)));
+        if (drop < FALL_MIN_DROP) {
+            return false;
+        }
+        int level = upper - drop - 1;
+        // The ledge: pool and ring stay FALL_LEDGE_MARGIN inside it (see FALL_LEDGE_MARGIN).
+        double inside = FALL_POOL_R * (1.0 + POND_WOBBLE) + FALL_RING + FALL_LEDGE_MARGIN;
+        double rMin = Math.max(LEDGE_MIN_R, inside + (LEDGE_MIN_OUT - FALL_POOL_OUT));
+        double r = rMin + rU * (LEDGE_MAX_R - rMin);
+        double cMax = Math.min(LEDGE_MAX_OUT, FALL_POOL_OUT + r - inside);
+        double c = LEDGE_MIN_OUT + outU * (cMax - LEDGE_MIN_OUT);
+        double lx = mx + ax * c;
+        double lz = mz + az * c;
+        double base = level + 1 - LEDGE_TOP * Math.pow(Math.cos((c - FALL_POOL_OUT) / r * (Math.PI * 0.5)), 0.7);
+        // On the island body: no ground over U + 1 where the lip and pool clear the air (their air reaches U + 2),
+        // and the ring's patch at most FEATURE_MAX_FILL over natural ground.
+        int reachOut = (int) Math.ceil(FALL_POOL_R * (1.0 + POND_WOBBLE) + FALL_RING) + 1;
+        for (int a = 1; a <= FALL_POOL_OUT + reachOut; a++) {
+            for (int b = -reachOut; b <= reachOut; b++) {
+                int x = mx + ax * a - az * b;
+                int z = mz + az * a + ax * b;
+                double g = p.baseTopAt(x, z);
+                if (g == Double.NEGATIVE_INFINITY) {
+                    continue;
+                }
+                double pdx = x - cx;
+                double pdz = z - cz;
+                double dp = Math.hypot(pdx, pdz);
+                double rw = pondOutline(FALL_POOL_R, pondPhase(cx, cz), dp > 1e-9 ? pdx / dp : 1.0, dp > 1e-9 ? pdz / dp : 0.0);
+                boolean wet = dp < rw || (a == 1 && Math.abs(b) <= 1);
+                if (wet && l.altitude + g > upper + 1) {
+                    return false;
+                }
+                if (!wet && dp - rw < FALL_RING && level + 1 - (l.altitude + g) > FEATURE_MAX_FILL) {
+                    return false;
+                }
+            }
+        }
+        if (fallTouchesOtherIsland(l, lx, lz, r)) {
+            return false;
+        }
+        // The waterfall block, the catch pool, and bounds over the pool's reach and the ledge.
+        int fo = (int) data[RD_FALL];
+        data[fo + FD_MOUTH_X] = mx;
+        data[fo + FD_MOUTH_Z] = mz;
+        data[fo + FD_AXIS_X] = ax;
+        data[fo + FD_AXIS_Z] = az;
+        data[fo + FD_UPPER] = upper;
+        data[fo + FD_LEDGE_X] = lx;
+        data[fo + FD_LEDGE_Z] = lz;
+        data[fo + FD_LEDGE_R] = r;
+        data[fo + FD_LEDGE_BASE] = base;
+        data[RD_POOL_X] = cx;
+        data[RD_POOL_Z] = cz;
+        data[RD_POOL_R] = FALL_POOL_R;
+        data[RD_POOL_LEVEL] = level;
+        data[RD_POOL_DEPTH] = RIVER_MIN_DEPTH + columnHash(cx, cz, 0x165667B19E3779F9L) * (RIVER_MAX_DEPTH - RIVER_MIN_DEPTH);
+        double grow = Math.max(poolReach, Math.hypot(lx - cx, lz - cz) + r + LEDGE_ISLAND_GROW) + 1.0;
+        data[RD_MIN_X] = Math.min(data[RD_MIN_X], Math.floor(cx - grow));
+        data[RD_MIN_Z] = Math.min(data[RD_MIN_Z], Math.floor(cz - grow));
+        data[RD_MAX_X] = Math.max(data[RD_MAX_X], Math.ceil(cx + grow));
+        data[RD_MAX_Z] = Math.max(data[RD_MAX_Z], Math.ceil(cz + grow));
+        // The placer's views: the river as for any river (channel plus bank, the catch pool's bank), the WATERFALL as
+        // the ledge's island columns around its centre.
+        int samples = Math.max(2, (int) Math.ceil(length / RIVER_GROUND_STEP) + 1);
+        double[] core = new double[samples * 2];
+        double radius = 0.0;
+        for (int k = 0; k < samples; k++) {
+            double[] at = pointAt(verts, length * k / (samples - 1));
+            int bx = (int) Math.round(at[0]);
+            int bz = (int) Math.round(at[1]);
+            double wx = bx + IslandLayout.warpOffsetX(bx, bz);
+            double wz = bz + IslandLayout.warpOffsetZ(bx, bz);
+            core[2 * k] = wx;
+            core[2 * k + 1] = wz;
+            radius = Math.max(radius, warpedCover(bx, bz, wx, wz, half + RIVER_BANK));
+        }
+        // The catch pool and ledge are the WATERFALL site's to cover.
+        int sx = (int) verts[0];
+        int sz = (int) verts[1];
+        double swx = sx + IslandLayout.warpOffsetX(sx, sz);
+        double swz = sz + IslandLayout.warpOffsetZ(sx, sz);
+        core[0] = swx;
+        core[1] = swz;
+        int lbx = (int) Math.round(lx);
+        int lbz = (int) Math.round(lz);
+        double lwx = lbx + IslandLayout.warpOffsetX(lbx, lbz);
+        double lwz = lbz + IslandLayout.warpOffsetZ(lbx, lbz);
+        double ledgeRadius = warpedCover(lbx, lbz, lwx, lwz, r + LEDGE_ISLAND_GROW + 1.0);
+        if (p.check(Type.RIVER, swx, swz, radius, WATER_MIN_NORM, FALL_SOURCE_MAX_NORM, core) != null
+                || p.check(Type.WATERFALL, lwx, lwz, ledgeRadius, 0.0, Double.MAX_VALUE, null) != null
+                || riverTouchesOtherIsland(l, data, core, radius)) {
+            return false;
+        }
+        if (!p.tryPlace(Type.RIVER, swx, swz, radius, WATER_MIN_NORM, FALL_SOURCE_MAX_NORM, data[RD_LEVEL0], half, 0, 0, core)) {
+            return false;
+        }
+        p.attachData(data);
+        // The WATERFALL shares the river's data: LEVEL the catch pool's level, HEADING the mouth level, EXTRA_B the data.
+        return p.tryPlace(Type.WATERFALL, lwx, lwz, ledgeRadius, 0.0, Double.MAX_VALUE, level, upper, 0, p.paths.size() - 1, null);
+    }
+
+    /**
+     * The waterfall path with its head trimmed so the river can step down all the way to the rim: steps of
+     * {@link #RIVER_MAX_DROP} at most every {@link #RIVER_SAMPLE} blocks (none in the chute), plus a valley cut of
+     * {@link #RIVER_MAX_CUT}, must cover the ground's fall from every point down to the mouth level. Domes fall about
+     * 0.5 to 0.8 blocks per block near the rim, so a long river from normDist 0.3 would need a valley much deeper than
+     * that; the waterfall's river starts further down instead. Null when what is left is too short, the ground at
+     * the mouth is off the island, or the source lands past {@link #FALL_SOURCE_MAX_NORM}.
+     */
+    private static double[] fallHead(Placer p, double[] verts, double half, int ax, int az) {
+        int alt = p.layout.altitude;
+        int n = verts.length / 3;
+        double length = verts[3 * n - 1];
+        double mx = verts[3 * n - 3];
+        double mz = verts[3 * n - 2];
+        // The mouth level, about: a block under the lowest ground across the chute's last rows.
+        double low = Double.MAX_VALUE;
+        for (int t = 0; t <= (int) FALL_CHUTE_MIN; t += 2) {
+            for (int off = -1; off <= 1; off++) {
+                double g = p.baseTopAt(mx - ax * t - az * off * (half + 1.0), mz - az * t + ax * off * (half + 1.0));
+                if (g == Double.NEGATIVE_INFINITY) {
+                    return null;
+                }
+                low = Math.min(low, g);
+            }
+        }
+        double upper = Math.floor(alt + low) - 1.0;
+        double s0 = 0.0;
+        for (double s = Math.floor(length / RIVER_GROUND_STEP) * RIVER_GROUND_STEP; s >= 0.0; s -= RIVER_GROUND_STEP) {
+            double[] pt = pointAt(verts, s);
+            double room = Math.max(0.0, length - (FALL_CHUTE_MIN + 1.0) - s);
+            double reach = upper + RIVER_MAX_DROP * Math.floor(room / RIVER_SAMPLE) + RIVER_MAX_CUT - 1.0;
+            if (alt + p.baseTopAt(pt[0], pt[1]) > reach) {
+                s0 = s + RIVER_GROUND_STEP;
+                break;
+            }
+        }
+        if (s0 <= 0.0) {
+            return verts;
+        }
+        // Start at s0, or at the next vertex if that leaves a first segment under 4 blocks.
+        int i = 0;
+        while (i + 2 < n && verts[3 * (i + 1) + 2] <= s0) {
+            i++;
+        }
+        double[] at = pointAt(verts, s0);
+        double sx = Math.round(at[0]);
+        double sz = Math.round(at[1]);
+        if (Math.hypot(verts[3 * (i + 1)] - sx, verts[3 * (i + 1) + 1] - sz) < 4.0) {
+            i++;
+            sx = verts[3 * i];
+            sz = verts[3 * i + 1];
+        }
+        if (i + 1 >= n) {
+            return null;
+        }
+        double[] out = new double[(n - i) * 3];
+        out[0] = sx;
+        out[1] = sz;
+        int k = 1;
+        for (int j = i + 1; j < n; j++, k++) {
+            out[3 * k] = verts[3 * j];
+            out[3 * k + 1] = verts[3 * j + 1];
+            out[3 * k + 2] = out[3 * k - 1] + Math.hypot(out[3 * k] - out[3 * k - 3], out[3 * k + 1] - out[3 * k - 2]);
+        }
+        if (out[out.length - 1] < RIVER_MIN_LENGTH
+                || p.normDist(sx + IslandLayout.warpOffsetX((int) sx, (int) sz), sz + IslandLayout.warpOffsetZ((int) sx, (int) sz))
+                        > FALL_SOURCE_MAX_NORM) {
+            return null;
+        }
+        return out;
+    }
+
+    /**
+     * True when this island's own satellites or islets come within a few blocks of the ledge's island columns, or
+     * another island's body, satellites or islets, or a land bridge, within {@link #LEDGE_OTHER_GAP} (blocks, sampled
+     * every 3): farther than another island's own ledge reaches past its rim, so two ledges never meet, and no other
+     * contribution merges with this one. Islands are matched by cell. Cell lookups only, safe during a build.
+     */
+    private static boolean fallTouchesOtherIsland(CellularIslandDensityFunction.IslandLayout l, double lx, double lz, double r) {
+        double own = r + LEDGE_ISLAND_GROW + 3.0;
+        double reach = r + LEDGE_OTHER_GAP;
+        double wx = lx + IslandLayout.warpOffsetX((int) lx, (int) lz);
+        double wz = lz + IslandLayout.warpOffsetZ((int) lx, (int) lz);
+        double grow = 2.0 * reach + 4.0;
+        ArrayList<CellularIslandDensityFunction.IslandLayout> others = new ArrayList<>();
+        ArrayList<CellularIslandDensityFunction.IslandLayout[]> bridges = new ArrayList<>();
+        neighbours(l, wx - grow, wz - grow, wx + grow, wz + grow, others, bridges);
+        for (double rr = 0.0; rr <= reach; rr += 3.0) {
+            int m = Math.max(1, (int) Math.ceil(rr * Math.PI * 2.0 / 3.0));
+            for (int k = 0; k < m; k++) {
+                double b = k * (Math.PI * 2.0 / m);
+                double x = lx + Math.cos(b) * rr;
+                double z = lz + Math.sin(b) * rr;
+                // Own satellites and islets near the ledge itself; everything else out to the gap.
+                if (rr <= own ? blocked(l, others, bridges, x, z) : (!others.isEmpty() || !bridges.isEmpty())
+                        && blockedByOthers(others, bridges, x, z)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** {@link #blocked} without the island's own satellites and islets: another island's contributions or a bridge. */
+    private static boolean blockedByOthers(ArrayList<CellularIslandDensityFunction.IslandLayout> others,
+            ArrayList<CellularIslandDensityFunction.IslandLayout[]> bridges, double bx, double bz) {
+        int px = (int) Math.round(bx);
+        int pz = (int) Math.round(bz);
+        double wx = px + IslandLayout.warpOffsetX(px, pz);
+        double wz = pz + IslandLayout.warpOffsetZ(px, pz);
+        for (CellularIslandDensityFunction.IslandLayout o : others) {
+            if (IslandLayout.columnOnIslandOrExtra(o, wx, wz)) {
+                return true;
+            }
+        }
+        for (CellularIslandDensityFunction.IslandLayout[] b : bridges) {
+            if (IslandLayout.distanceToSegment(wx, wz, b[0].centerX, b[0].centerZ, b[1].centerX, b[1].centerZ)
+                    <= IslandLayout.LAND_BRIDGE_HALF_WIDTH + 2.0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** True when every point of the pool's bank circle (blocks) lies inside {@link #RIVER_POOL_MAX_NORM}. */
     private static boolean poolOnBody(Placer p, int poolX, int poolZ, double poolBank) {
         for (int i = 0; i < 32; i++) {
@@ -3320,9 +3843,13 @@ public final class IslandFeatures {
      * {@link #RIVER_STEP_GRID} grid, each at most a block under its lowest ground and never rising downstream; the
      * last is the pool. {@link #stepLevels} then picks the levels: steps at least {@link #RIVER_SAMPLE} apart, none
      * near a bend (the nearest-point arclength jumps on its inner side) or the pool, each at most
-     * {@link #RIVER_MAX_DROP}.
+     * {@link #RIVER_MAX_DROP}. poolMax is the stretch at the end kept free of steps (the pool's widest outline, or
+     * a waterfall's chute); poolRim caps the last level (a waterfall passes {@code Integer.MAX_VALUE}: its last reach
+     * just sits under its ground). With fall, the array gets room for the waterfall block (RD_FALL set, filled by the
+     * caller).
      */
-    private static double[] riverLevels(Placer p, double[] verts, double half, double depth, double poolR, double poolRim) {
+    private static double[] riverLevels(Placer p, double[] verts, double half, double depth, double poolMax, double poolRim,
+            boolean fall) {
         int alt = p.layout.altitude;
         int n = verts.length / 3;
         double length = verts[3 * n - 1];
@@ -3330,7 +3857,6 @@ public final class IslandFeatures {
         // stays wholly outside the pool, so pool water only meets channel water at the pool's level) and of every
         // bend: on a bend's inner side the nearest-point arclength jumps from s_v - delta to s_v + delta for columns
         // delta / tan(turn / 2) from the path, which could step over a sill.
-        double poolMax = poolR * (1.0 + POND_WOBBLE);
         double w = RIVER_SILL_WIDTH * 0.5;
         int reaches = Math.max(1, (int) Math.ceil(length / RIVER_STEP_GRID - 1e-9));
         double[] edges = new double[reaches + 1];
@@ -3396,7 +3922,7 @@ public final class IslandFeatures {
                 steps++;
             }
         }
-        double[] data = new double[RD_HEADER + 3 * n + RD_STEP_STRIDE * steps];
+        double[] data = new double[RD_HEADER + 3 * n + RD_STEP_STRIDE * steps + (fall ? FD_STRIDE : 0)];
         System.arraycopy(verts, 0, data, RD_HEADER, verts.length);
         int so = RD_HEADER + 3 * n;
         for (int r = 0; r + 1 < reaches; r++) {
@@ -3406,6 +3932,10 @@ public final class IslandFeatures {
                 data[so++] = w;
             }
         }
+        if (fall) {
+            data[RD_FALL] = so;
+        }
+        double poolR = poolMax / (1.0 + POND_WOBBLE);
         double reach = Math.max(half + RIVER_VALLEY, riverPoolReach(poolR)) + 1.0;
         double minX = Double.MAX_VALUE;
         double minZ = Double.MAX_VALUE;
@@ -3450,7 +3980,7 @@ public final class IslandFeatures {
      */
     private static boolean riverBanksFit(Placer p, double[] verts, double[] data, double half, double[] at) {
         int alt = p.layout.altitude;
-        double carve = half + RIVER_SHORE_RING;
+        boolean fall = data[RD_FALL] > 0;
         double reach = RIVER_VALLEY - RIVER_SHORE_RING;
         double patchOut = RIVER_BANK_RING - RIVER_SHORE_RING;
         // Ground samples every RIVER_GROUND_STEP, plus a block-spaced run through every step's lag, where the bank's
@@ -3469,6 +3999,9 @@ public final class IslandFeatures {
             double ld = riverLevelAt(data, all[k]) - alt;
             double patch = Math.max(ld + 1.0, riverBankLevelAt(data, all[k]) - alt);
             double[] pt = pointAt(verts, all[k]);
+            double carve = riverHalfAt(data, all[k]) + RIVER_SHORE_RING;
+            // A waterfall's chute runs out to the rim: past the bank's patch its fan may meet the island's edge.
+            boolean nearRim = fall && all[k] > length - RIVER_VALLEY - FALL_CHUTE_MIN;
             for (int ray = 0; ray < (k == 0 ? 3 : 2); ray++) {
                 // Left, right, and (at the source) back along the path.
                 double rx = ray == 0 ? -pt[3] : ray == 1 ? pt[3] : -pt[2];
@@ -3480,6 +4013,9 @@ public final class IslandFeatures {
                 for (int out = -(int) RIVER_SHORE_RING; out <= last; out++) {
                     double g = p.baseTopAt(pt[0] + rx * (carve + out), pt[1] + rz * (carve + out));
                     if (g == Double.NEGATIVE_INFINITY) {
+                        if (nearRim && out >= patchOut) {
+                            break;
+                        }
                         return false;
                     }
                     // The bank's floor patch, then the fan: neither more than FEATURE_MAX_FILL over natural ground.
@@ -3721,7 +4257,33 @@ public final class IslandFeatures {
                 dist > 1e-9 ? dx / dist : 1.0, dist > 1e-9 ? dz / dist : 0.0);
     }
 
-    /** Which part of the river column (x, z) belongs to: {@link #RIVER_NONE}, channel, sill, lip, pool or shore ring. */
+    /**
+     * The channel's half-width at arclength s: the river's own, except over a waterfall's last {@link #FALL_TAPER}
+     * blocks, where it narrows to {@link #FALL_HALF} at the mouth.
+     */
+    static double riverHalfAt(double[] d, double s) {
+        double half = d[RD_HALF];
+        if (d[RD_FALL] <= 0) {
+            return half;
+        }
+        double from = d[RD_LENGTH] - FALL_TAPER;
+        if (s <= from) {
+            return half;
+        }
+        return half + (FALL_HALF - half) * Math.min(1.0, (s - from) / FALL_TAPER);
+    }
+
+    /** A column's distance out past a waterfall's mouth along the chute axis (blocks; the mouth row is 0). */
+    static int fallAlong(double[] d, int fo, int x, int z) {
+        return (x - (int) d[fo + FD_MOUTH_X]) * (int) d[fo + FD_AXIS_X] + (z - (int) d[fo + FD_MOUTH_Z]) * (int) d[fo + FD_AXIS_Z];
+    }
+
+    /** A column's offset across a waterfall's chute axis (blocks; the chute's centre line is 0). */
+    static int fallPerp(double[] d, int fo, int x, int z) {
+        return -(x - (int) d[fo + FD_MOUTH_X]) * (int) d[fo + FD_AXIS_Z] + (z - (int) d[fo + FD_MOUTH_Z]) * (int) d[fo + FD_AXIS_X];
+    }
+
+    /** Which part of the river column (x, z) belongs to: {@link #RIVER_NONE}, channel, sill, lip, pool, shore ring or a waterfall's lip. */
     static int riverPart(double[] d, int x, int z) {
         if (!inRiverBounds(d, x, z)) {
             return RIVER_NONE;
@@ -3735,6 +4297,31 @@ public final class IslandFeatures {
     }
 
     private static int riverPart(double[] d, int x, int z, double dist, double s, double dp, double rw) {
+        int fo = (int) d[RD_FALL];
+        if (fo > 0) {
+            int along = fallAlong(d, fo, x, z);
+            if (along > 0) {
+                // Past the face: the lip, the catch pool and its ring only (no channel or channel bank out here).
+                if (along == 1 && Math.abs(fallPerp(d, fo, x, z)) <= 1) {
+                    return RIVER_FALL;
+                }
+                if (dp < rw) {
+                    return RIVER_POOL;
+                }
+                if (dp - rw < FALL_RING) {
+                    return RIVER_SHORE;
+                }
+                return dp - rw < RIVER_SHORE_RING + RIVER_POOL_REACH ? RIVER_CLEAR : RIVER_NONE;
+            }
+            double half = riverHalfAt(d, s);
+            if (dist < half) {
+                if (sillAt(d, s) >= 0) {
+                    return RIVER_SILL;
+                }
+                return lipStep(d, x, z, s) >= 0 ? RIVER_LIP : RIVER_CHANNEL;
+            }
+            return dist - half < RIVER_BANK_RING || dp - rw < FALL_RING ? RIVER_SHORE : RIVER_NONE;
+        }
         double half = d[RD_HALF];
         if (dp < rw) {
             return RIVER_POOL;
@@ -3774,17 +4361,22 @@ public final class IslandFeatures {
         if (near[0] >= riverReach(d) && dp >= riverPoolReach(d)) {
             return Double.NaN;
         }
-        return shapeRiver(d, alt, near[0], near[1], pdx, pdz, dp, top);
+        return shapeRiver(d, alt, x, z, near[0], near[1], pdx, pdz, dp, top);
     }
 
-    private static double shapeRiver(double[] d, int alt, double dist, double s, double pdx, double pdz, double dp,
-            double top) {
-        double half = d[RD_HALF];
+    private static double shapeRiver(double[] d, int alt, int x, int z, double dist, double s, double pdx, double pdz,
+            double dp, double top) {
+        double half = riverHalfAt(d, s);
         double carve = half + RIVER_SHORE_RING;
         double poolCarve = poolOutline(d, pdx, pdz, dp) + RIVER_SHORE_RING;
         double ldPool = d[RD_POOL_LEVEL] - alt;
-        boolean inPool = dp < poolCarve;
-        boolean inChannel = dist < carve;
+        // Past a waterfall's face only the catch pool shapes the ground: its carve and its fan, which cuts the rim's
+        // ground down towards the pool (the channel's would hold it at the mouth level).
+        int fo = (int) d[RD_FALL];
+        // Behind the face only the channel does: the face is the cliff line.
+        boolean pastFace = fo > 0 && fallAlong(d, fo, x, z) > 0;
+        boolean inPool = dp < poolCarve && (fo == 0 || pastFace);
+        boolean inChannel = dist < carve && !pastFace;
         if (inPool || inChannel) {
             double bed = Double.MAX_VALUE;
             if (inChannel) {
@@ -3801,7 +4393,11 @@ public final class IslandFeatures {
         // Pool bank first, so the channel's bank (never under the pool's) has the last word beside the channel. Both
         // are the pond fan: at most RIVER_MAX_BANK_STEP per block, with no fade (riverBanksFit and pondBankFits
         // reject ground the fan doesn't meet).
-        double t = shapeFan(ldPool, dp - poolCarve, top, RIVER_POOL_REACH, RIVER_MAX_BANK_STEP);
+        if (pastFace) {
+            // Only the fan's cut: the rim falls away past the face, and the ring's patch holds the bank at P + 1.
+            return Math.min(top, shapeFan(ldPool, dp - poolCarve, Double.MAX_VALUE, RIVER_POOL_REACH, RIVER_MAX_BANK_STEP));
+        }
+        double t = fo > 0 ? top : shapeFan(ldPool, dp - poolCarve, top, RIVER_POOL_REACH, RIVER_MAX_BANK_STEP);
         // The local level, not the bank's lagged one: interpolation would spread a higher valley floor over the lower
         // channel's edge just past a step. The ring's floor patch holds the lag column by column.
         return shapeFan(riverLevelAt(d, s) - alt, dist - carve, t, RIVER_VALLEY - RIVER_SHORE_RING, RIVER_MAX_BANK_STEP);
@@ -3834,6 +4430,13 @@ public final class IslandFeatures {
         int part = riverPart(d, x, z, near[0], near[1], dp, rw);
         if (part == RIVER_NONE) {
             return null;
+        }
+        if (d[RD_FALL] > 0) {
+            // Lip, catch pool and ring always answer here; channel columns behind the face get the deep patch here.
+            CellularIslandDensityFunction.WaterColumn w = fallWater(l, d, x, z, wx, wz, part, near, dp, rw);
+            if (w != null || part == RIVER_CLEAR) {
+                return w;
+            }
         }
         if (part == RIVER_SILL) {
             // Stone to a block under the upper level, the upper water over it.
@@ -3879,6 +4482,87 @@ public final class IslandFeatures {
                 CellularIslandDensityFunction.WaterColumn.NO_SPILL);
     }
 
+    /**
+     * A waterfall river's column (see the waterfall notes), or null to leave a channel or sill column to the river's
+     * usual rule. Lip: the catch pool's water at P with the spill at U and falling water between, air over it. Catch
+     * pool: water from its bed to P, air over it to U + FALL_AIR_ABOVE. Ring and bank: stone up to the higher bank
+     * they hold, patched down to P - FALL_RING_PATCH by the pool, to P - 3 behind the face. The pool's bed is the
+     * design's (over the ledge), not the shaped surface, so off the island body it needs no surface.
+     */
+    private static CellularIslandDensityFunction.WaterColumn fallWater(CellularIslandDensityFunction.IslandLayout l,
+            double[] d, int x, int z, double wx, double wz, int part, double[] near, double dp, double rw) {
+        int fo = (int) d[RD_FALL];
+        int upper = (int) d[fo + FD_UPPER];
+        int pool = (int) d[RD_POOL_LEVEL];
+        int air = upper + FALL_AIR_ABOVE;
+        int along = fallAlong(d, fo, x, z);
+        boolean face = along <= 0 && along > -FALL_FACE_DEPTH && dp - rw < FALL_RING + FALL_FACE_DEPTH + 2.0;
+        int faceBottom = pool - CellularIslandDensityFunction.WaterColumn.FLOOR_PATCH_DEPTH;
+        switch (part) {
+            case RIVER_FALL: {
+                int bed = pool - 2;
+                return new CellularIslandDensityFunction.WaterColumn(bed, pool, false,
+                        bed - CellularIslandDensityFunction.WaterColumn.FLOOR_PATCH_DEPTH, upper, air);
+            }
+            case RIVER_POOL: {
+                double f = Math.min(1.0, dp / Math.max(1e-9, rw));
+                int bed = pool - Math.max(1, (int) Math.round(d[RD_POOL_DEPTH] * (1.0 - 0.6 * f * f)));
+                return new CellularIslandDensityFunction.WaterColumn(bed, pool, false,
+                        bed - CellularIslandDensityFunction.WaterColumn.FLOOR_PATCH_DEPTH,
+                        CellularIslandDensityFunction.WaterColumn.NO_SPILL, air);
+            }
+            case RIVER_SHORE: {
+                int bank = Integer.MIN_VALUE;
+                int level = Integer.MIN_VALUE;
+                int bottom = Integer.MAX_VALUE;
+                if (along <= 0 && near[0] - riverHalfAt(d, near[1]) < RIVER_BANK_RING) {
+                    level = riverLevelAt(d, near[1]);
+                    bank = Math.max(level + 1, riverBankLevelAt(d, near[1]));
+                    bottom = level - (int) Math.ceil(RIVER_MAX_DEPTH) - 1;
+                }
+                if (dp - rw < FALL_RING) {
+                    bank = Math.max(bank, pool + 1);
+                    level = Math.max(level, pool);
+                    bottom = Math.min(bottom, pool - FALL_RING_PATCH);
+                }
+                if (face) {
+                    bottom = Math.min(bottom, faceBottom);
+                }
+                // Past the face the ring is the bank exactly: air over it, as over the pool.
+                return new CellularIslandDensityFunction.WaterColumn(bank, level, false, bottom,
+                        CellularIslandDensityFunction.WaterColumn.NO_SPILL,
+                        along > 0 ? air : CellularIslandDensityFunction.WaterColumn.NO_SPILL);
+            }
+            case RIVER_CLEAR: {
+                // Where the pool fan cuts the rim, its cut is the surface: patched up to and cleared over, no water.
+                // Uncut ground stays as interpolation makes it (the dome's design is near vertical at the very rim).
+                double[] tops = naturalAndShapedTop(l, x, z, wx, wz);
+                if (tops == null || tops[1] > tops[0] - 0.5 || tops[1] + tops[2] < FALL_CLEAR_THICK) {
+                    return null;
+                }
+                int ground = (int) Math.floor(l.altitude + tops[1]);
+                return new CellularIslandDensityFunction.WaterColumn(ground, ground - 1, false,
+                        ground - CellularIslandDensityFunction.WaterColumn.FLOOR_PATCH_DEPTH,
+                        CellularIslandDensityFunction.WaterColumn.NO_SPILL, Math.max(air, ground + 1));
+            }
+            case RIVER_CHANNEL: {
+                if (!face) {
+                    return null;
+                }
+                double top = shapedTop(l, x, z, wx, wz);
+                if (Double.isNaN(top)) {
+                    return null;
+                }
+                int ground = (int) Math.floor(l.altitude + top);
+                return new CellularIslandDensityFunction.WaterColumn(ground, riverLevelAt(d, near[1]), false,
+                        Math.min(ground - CellularIslandDensityFunction.WaterColumn.FLOOR_PATCH_DEPTH, faceBottom),
+                        CellularIslandDensityFunction.WaterColumn.NO_SPILL);
+            }
+            default:
+                return null;
+        }
+    }
+
     private static double riverDamping(double[] d, int x, int z) {
         double dist = riverNearest(d, x, z)[0];
         double half = d[RD_HALF];
@@ -3890,10 +4574,16 @@ public final class IslandFeatures {
 
     /** True when the river's channel plus bank, or its pool's bank, comes within reach blocks of the column. */
     private static boolean riverBankNear(double[] d, int x, int z, double reach) {
-        if (Math.hypot(x - d[RD_POOL_X], z - d[RD_POOL_Z]) < riverPoolBank(d[RD_POOL_R]) + reach) {
+        if (Math.hypot(x - d[RD_POOL_X], z - d[RD_POOL_Z]) < riverPoolBank(d[RD_POOL_R]) + reach || ledgeNear(d, x, z, reach)) {
             return true;
         }
         return riverNearest(d, x, z)[0] < d[RD_HALF] + RIVER_BANK + reach;
+    }
+
+    /** True when a waterfall river's ledge (its island columns, radius + {@link #LEDGE_ISLAND_GROW}) comes within reach of the column. */
+    static boolean ledgeNear(double[] d, double x, double z, double reach) {
+        int fo = (int) d[RD_FALL];
+        return fo > 0 && Math.hypot(x - d[fo + FD_LEDGE_X], z - d[fo + FD_LEDGE_Z]) < d[fo + FD_LEDGE_R] + LEDGE_ISLAND_GROW + reach;
     }
 
     /** True when this pond's shaping would meet an earlier river's valley or pool, in blocks. */
@@ -3905,7 +4595,7 @@ public final class IslandFeatures {
             }
             double[] d = p.paths.get((int) s[o + EXTRA_B]);
             if (Math.hypot(bx - d[RD_POOL_X], bz - d[RD_POOL_Z]) < reach + riverPoolReach(d)
-                    || riverNearest(d, bx, bz)[0] < reach + riverReach(d)) {
+                    || riverNearest(d, bx, bz)[0] < reach + riverReach(d) || ledgeNear(d, bx, bz, reach)) {
                 return true;
             }
         }
@@ -4266,8 +4956,94 @@ public final class IslandFeatures {
         return t == Type.TOR || t == Type.SPRING;
     }
 
-    /** Task 11: derived from the RIVER sites that reach the rim. */
-    private static void placeWaterfalls(Placer p, SplittableRandom rng) {
+
+    // ---- waterfall column queries -------------------------------------------------------------------------
+
+    /** The layout's ledge records ({@link #LEDGE_STRIDE}), building its sites if needed; empty without a waterfall. */
+    static double[] ledgesOf(CellularIslandDensityFunction.IslandLayout l) {
+        sites(l);
+        double[] g = l.featureLedges;
+        return g == null ? NO_SITES : g;
+    }
+
+    /**
+     * Cheap first reject for the per-column ledge checks: only river islands carry waterfalls, and a ledge lies within
+     * {@link #LEDGE_WARPED_REACH} of the island's widest shape (warped distance from its centre, distSq).
+     */
+    static boolean mayHaveLedge(CellularIslandDensityFunction.IslandLayout l, double distSq) {
+        if (l.baseRadius < 75) {
+            return false;
+        }
+        double far = l.baseRadius * IslandLayout.MAX_SHAPE_SCALE + LEDGE_WARPED_REACH;
+        return distSq < far * far && eligible(Type.WATERFALL, l);
+    }
+
+    /**
+     * True when block column (x, z) is one of the layout's waterfall ledge columns (the ledge disc grown by
+     * {@link #LEDGE_ISLAND_GROW}, which holds the lip, the catch pool and its ring): an island column, like a satellite.
+     * Builds the layout's sites if needed, so never call it during a site build.
+     */
+    static boolean onWaterfallLedge(CellularIslandDensityFunction.IslandLayout l, int x, int z, double distSq) {
+        if (!mayHaveLedge(l, distSq)) {
+            return false;
+        }
+        double[] g = ledgesOf(l);
+        for (int o = 0; o < g.length; o += LEDGE_STRIDE) {
+            double dx = x - g[o + LG_X];
+            double dz = z - g[o + LG_Z];
+            double r = g[o + LG_R] + LEDGE_ISLAND_GROW;
+            if (dx * dx + dz * dz < r * r) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True on a rim waterfall's lip columns, the three that hold its spill and falling water: the only columns where
+     * FlowingFluidMixin lets water fall into open air. One cached layout lookup, then an empty array for every island
+     * without a waterfall; the layout salt must be bound.
+     */
+    public static boolean isWaterfallColumn(int x, int z) {
+        CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutContaining(x, z);
+        if (l == null || l.baseRadius < 75 || !eligible(Type.WATERFALL, l)) {
+            return false;
+        }
+        double[] g = ledgesOf(l);
+        for (int o = 0; o < g.length; o += LEDGE_STRIDE) {
+            int ax = (int) g[o + LG_AXIS_X];
+            int az = (int) g[o + LG_AXIS_Z];
+            int dx = x - (int) g[o + LG_MOUTH_X];
+            int dz = z - (int) g[o + LG_MOUTH_Z];
+            if (dx * ax + dz * az == 1 && Math.abs(-dx * az + dz * ax) <= 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * A waterfall's water column at a column off the layout's body (the lip, catch pool and ring past the rim; see
+     * {@link #fallWater}), or null. Columns on the body get theirs from {@link #waterColumn}.
+     */
+    static CellularIslandDensityFunction.WaterColumn waterfallWater(CellularIslandDensityFunction.IslandLayout l,
+            int x, int z, double wx, double wz, double distSq) {
+        if (!mayHaveLedge(l, distSq)) {
+            return null;
+        }
+        double[] g = ledgesOf(l);
+        for (int o = 0; o < g.length; o += LEDGE_STRIDE) {
+            double dx = x - g[o + LG_X];
+            double dz = z - g[o + LG_Z];
+            double r = g[o + LG_R] + LEDGE_ISLAND_GROW;
+            if (dx * dx + dz * dz < r * r) {
+                CellularIslandDensityFunction.WaterColumn w = riverWater(l, l.featurePaths[(int) g[o + LG_DATA]], x, z, wx, wz);
+                if (w != null) {
+                    return w;
+                }
+            }
+        }
+        return null;
     }
 
     // ---- column queries -----------------------------------------------------------------------------------
@@ -4615,6 +5391,17 @@ public final class IslandFeatures {
 
         private double effectiveRadius(double dx, double dz) {
             return layout.baseRadius * IslandVolume.getShapeMod(layout.archetype, Math.atan2(dz, dx), phase1, phase2);
+        }
+
+        private double[] blockCentre;
+
+        /** The block column at the island's (warped) centre, unwarped once per build. */
+        double[] blockCentre() {
+            if (blockCentre == null) {
+                long[] c = IslandLayout.unwarp(layout.centerX, layout.centerZ);
+                blockCentre = new double[] {c[0], c[1]};
+            }
+            return blockCentre;
         }
 
         /**

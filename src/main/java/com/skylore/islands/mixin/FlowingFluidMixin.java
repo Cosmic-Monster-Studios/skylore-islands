@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.ChunkOccupancy;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
@@ -20,7 +21,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Water must stay on islands. Flow into empty sky and long cliff sheets
- * cause huge fluid-tick lag. Short on-island waterfalls are still allowed.
+ * cause huge fluid-tick lag. Short on-island waterfalls are still allowed, and so are the rim waterfalls'
+ * lip columns (falling onto their catch pool on a ledge, which counts as island).
  */
 @Mixin(FlowingFluid.class)
 public abstract class FlowingFluidMixin {
@@ -45,9 +47,11 @@ public abstract class FlowingFluidMixin {
             ci.cancel();
             return;
         }
+        // A rim waterfall's lip columns are the one place water may fall into open air (onto its catch pool).
         if (direction == Direction.DOWN && blockState.isAir()
                 && !CellularIslandDensityFunction.isInsideWaterBasin(pos.getX(), pos.getY(), pos.getZ())
-                && !hasSupportWithin(level, pos, 3, fluidState)) {
+                && !hasSupportWithin(level, pos, 3, fluidState)
+                && !IslandFeatures.isWaterfallColumn(pos.getX(), pos.getZ())) {
             ci.cancel();
         }
     }

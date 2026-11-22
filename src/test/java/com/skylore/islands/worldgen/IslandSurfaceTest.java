@@ -32,8 +32,8 @@ class IslandSurfaceTest {
                 for (int x = (int) d[IslandFeatures.RD_MIN_X]; x <= d[IslandFeatures.RD_MAX_X]; x++) {
                     for (int z = (int) d[IslandFeatures.RD_MIN_Z]; z <= d[IslandFeatures.RD_MAX_Z]; z++) {
                         int part = IslandFeatures.riverPart(d, x, z);
-                        if (part != IslandFeatures.RIVER_CHANNEL && part != IslandFeatures.RIVER_POOL) {
-                            continue;
+                        if (part != IslandFeatures.RIVER_CHANNEL && part != IslandFeatures.RIVER_POOL || RiverTest.pastFace(d, x, z)) {
+                            continue; // a rim waterfall's catch pool lies on its ledge, by design (WaterfallTest)
                         }
                         CellularIslandDensityFunction.WaterColumn w = IslandWater.waterColumnAt(x, z);
                         double[] g = geometry(l, x, z);

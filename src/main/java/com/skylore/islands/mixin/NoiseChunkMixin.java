@@ -39,6 +39,8 @@ public abstract class NoiseChunkMixin {
                 return CellularIslandDensityFunction.basinSpill();
             case ChunkGenColumnCache.FILL_FALL:
                 return CellularIslandDensityFunction.basinFall();
+            case ChunkGenColumnCache.FILL_AIR:
+                return Blocks.AIR.defaultBlockState();
             default:
                 return original;
         }

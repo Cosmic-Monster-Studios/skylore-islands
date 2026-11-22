@@ -162,7 +162,8 @@ public final class IslandWater {
         double dz = wz - layout.centerZ;
         double distSq = dx * dx + dz * dz;
         if (distSq > baseRadius * baseRadius * IslandLayout.MAX_SHAPE_SCALE_SQ) {
-            return null;
+            // Off the body: only a rim waterfall's lip, catch pool and ring can hold water here.
+            return IslandFeatures.waterfallWater(layout, x, z, wx, wz, distSq);
         }
         double dist = Math.sqrt(distSq);
         double angle = Math.atan2(dz, dx);
@@ -174,7 +175,7 @@ public final class IslandWater {
         double effectiveRadius = baseRadius * shapeMod;
 
         if (dist >= effectiveRadius) {
-            return null;
+            return IslandFeatures.waterfallWater(layout, x, z, wx, wz, distSq);
         }
 
         double normDist = dist / effectiveRadius;

@@ -319,6 +319,12 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
          * waterLevel &lt; y &lt; spillY. {@link #NO_SPILL} elsewhere.
          */
         public final int spillY;
+        /**
+         * A rim waterfall's lip and catch pool (see IslandFeatures, waterfalls): noise fill leaves air for
+         * max(waterLevel, spillY) &lt; y &lt;= airTopY whatever the interpolated terrain says, so no ground hangs over
+         * the fall or the pool. {@link #NO_SPILL} (no air) elsewhere.
+         */
+        public final int airTopY;
 
         /** final_density is interpolated, so the stone floor can sit a little below the exact seabed. */
         public static final int FLOOR_PATCH_DEPTH = 4;
@@ -329,11 +335,16 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         }
 
         public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl, int floorBottomY, int spillY) {
+            this(seabedY, waterLevel, oceanBowl, floorBottomY, spillY, NO_SPILL);
+        }
+
+        public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl, int floorBottomY, int spillY, int airTopY) {
             this.seabedY = seabedY;
             this.waterLevel = waterLevel;
             this.oceanBowl = oceanBowl;
             this.floorBottomY = floorBottomY;
             this.spillY = spillY;
+            this.airTopY = airTopY;
         }
     }
 
@@ -361,6 +372,11 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         public double[][] featurePaths;
         /** Bounding boxes of the sites column queries care about. Written before {@link #features}, like the paths. */
         public double[] featureFootprints;
+        /**
+         * Rim waterfall ledges (block space, see IslandFeatures#LEDGE_STRIDE), empty when there are none. Written
+         * before {@link #features} like the paths, so the per-column ledge checks reject on one array length.
+         */
+        public double[] featureLedges;
 
         public IslandLayout(int cellX, int cellZ, int centerX, int centerZ, int altitude, int baseRadius, int archetype, boolean mega, long cellHash) {
             this.cellX = cellX;

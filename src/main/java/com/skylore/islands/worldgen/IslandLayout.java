@@ -316,7 +316,7 @@ public final class IslandLayout {
         int n = nearbyLayoutsForColumn(x, z, cellX, cellZ, cellSize, minAlt, maxAlt, minRad, maxRad);
         CellularIslandDensityFunction.IslandLayout[] nearby = NEARBY_LAYOUTS.get();
         for (int i = 0; i < n; i++) {
-            if (columnOnIslandOrExtra(nearby[i], wx, wz)) {
+            if (columnOnIslandOrExtra(nearby[i], x, z, wx, wz)) {
                 rememberFootprint(x, z, true);
                 return nearby[i];
             }
@@ -740,6 +740,25 @@ public final class IslandLayout {
         return 1 + (int) Math.floor((spill + skip + FAR_CELL_PAD) / cellSize);
     }
 
+    /**
+     * True when block column (x, z), warped to (wx, wz), is on the island: its body, satellites, islets, or a rim
+     * waterfall's ledge (which holds the waterfall's lip and catch pool). The ledge comes from the layout's feature
+     * sites, so this builds them if needed: feature site builds use {@link #columnOnIslandOrExtra(
+     * CellularIslandDensityFunction.IslandLayout, double, double)} instead.
+     */
+    public static boolean columnOnIslandOrExtra(CellularIslandDensityFunction.IslandLayout layout, int x, int z, double wx, double wz) {
+        if (columnOnIslandOrExtra(layout, wx, wz)) {
+            return true;
+        }
+        double dx = wx - layout.centerX;
+        double dz = wz - layout.centerZ;
+        return IslandFeatures.onWaterfallLedge(layout, x, z, dx * dx + dz * dz);
+    }
+
+    /**
+     * The island's body, satellites and islets at warped point (wx, wz), without feature bodies (waterfall ledges):
+     * reads nothing but the layout, so it is safe while feature sites are being built.
+     */
     public static boolean columnOnIslandOrExtra(CellularIslandDensityFunction.IslandLayout layout, double wx, double wz) {
         double dx = wx - layout.centerX;
         double dz = wz - layout.centerZ;
@@ -994,7 +1013,7 @@ public final class IslandLayout {
         }
         boolean on = false;
         for (int i = 0; i < nearbyCount; i++) {
-            if (columnOnIslandOrExtra(nearby[i], wx, wz)) {
+            if (columnOnIslandOrExtra(nearby[i], x, z, wx, wz)) {
                 on = true;
                 break;
             }

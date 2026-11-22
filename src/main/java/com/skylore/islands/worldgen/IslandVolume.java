@@ -84,6 +84,9 @@ public final class IslandVolume {
                     fillSatellites(contrib, layout, wx, wz);
                 }
             }
+            if (IslandFeatures.mayHaveLedge(layout, distSq)) {
+                fillLedges(contrib, layout, x, z);
+            }
             if (layout.islets.length > 0) {
                 double inner = layout.baseRadius * 0.50;
                 if (distSq >= inner * inner) {
@@ -202,6 +205,29 @@ public final class IslandVolume {
             sat.smooth = Math.cos((dist / rad) * (Math.PI / 2.0));
             sat.top = 10.0 * Math.pow(sat.smooth, 0.7);
             sat.bot = 22.0 * Math.pow(sat.smooth, 1.2);
+            contrib.sats[contrib.satCount++] = sat;
+        }
+    }
+
+    /**
+     * Rim waterfall ledges (block space, see IslandFeatures' waterfall notes): a satellite-like body with top
+     * LEDGE_TOP smooth^0.7 over its base and bottom LEDGE_BOTTOM smooth^1.2 under it.
+     */
+    static void fillLedges(ColumnContrib contrib, CellularIslandDensityFunction.IslandLayout layout, int x, int z) {
+        double[] g = IslandFeatures.ledgesOf(layout);
+        for (int o = 0; o < g.length && contrib.satCount < contrib.sats.length; o += IslandFeatures.LEDGE_STRIDE) {
+            double rad = g[o + IslandFeatures.LG_R];
+            double dx = x - g[o + IslandFeatures.LG_X];
+            double dz = z - g[o + IslandFeatures.LG_Z];
+            double distSq = dx * dx + dz * dz;
+            if (distSq >= rad * rad) {
+                continue;
+            }
+            ColumnSat sat = new ColumnSat();
+            sat.smooth = Math.cos((Math.sqrt(distSq) / rad) * (Math.PI / 2.0));
+            sat.top = IslandFeatures.LEDGE_TOP * Math.pow(sat.smooth, 0.7);
+            sat.bot = IslandFeatures.LEDGE_BOTTOM * Math.pow(sat.smooth, 1.2);
+            sat.yOffset = g[o + IslandFeatures.LG_BASE] - contrib.altitude;
             contrib.sats[contrib.satCount++] = sat;
         }
     }
@@ -596,8 +622,8 @@ public final class IslandVolume {
         /** Density floor over noise in the middle of the column, past the edge ramp: 0 inland, 1 at the rim. */
         double deepRamp;
         int satCount;
-        /** Up to 3 satellites first, then islets fill the remaining slots. */
-        final ColumnSat[] sats = new ColumnSat[6];
+        /** Up to 3 satellites first, then waterfall ledges, then islets fill the remaining slots. */
+        final ColumnSat[] sats = new ColumnSat[7];
 
         void setNoiseScale(double scale) {
             noiseScale = scale;

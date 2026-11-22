@@ -24,7 +24,7 @@ class RiverTest {
     private static final int[][] SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
     /** A river site with the layout it sits on. */
-    private record River(IslandLayout layout, int offset) {
+    record River(IslandLayout layout, int offset) {
         double[] sites() {
             return IslandFeatures.sites(layout);
         }
@@ -43,8 +43,13 @@ class RiverTest {
 
         String where() {
             double[] d = data();
-            return "river from " + (int) d[IslandFeatures.RD_HEADER] + "," + (int) d[IslandFeatures.RD_HEADER + 1]
-                    + " on cell " + layout.cellX + "," + layout.cellZ;
+            return (fall() ? "waterfall river from " : "river from ") + (int) d[IslandFeatures.RD_HEADER] + ","
+                    + (int) d[IslandFeatures.RD_HEADER + 1] + " on cell " + layout.cellX + "," + layout.cellZ;
+        }
+
+        /** True for a river that ends in a rim waterfall (its RD_POOL_* fields are then the catch pool). */
+        boolean fall() {
+            return data()[IslandFeatures.RD_FALL] > 0;
         }
     }
 
@@ -57,12 +62,20 @@ class RiverTest {
     }
 
     private static List<River> riversNearOrigin(int wanted) {
+        return riversNearOrigin(wanted, false);
+    }
+
+    /** The first rivers found ring by ring around cell 0,0: pool rivers, or rim waterfall rivers when falls is set. */
+    static List<River> riversNearOrigin(int wanted, boolean falls) {
+        // useSeed binds the overworld salt: keep the caller's (WaterfallTest checks the Nether layout too).
+        long salt = com.skylore.islands.worldgen.density.CellularIslandDensityFunction.layoutSalt();
         TerrainProbe.useSeed(TerrainProbe.SEED + 1);
         TerrainProbe.layoutOfCell(0, 0);
         com.skylore.islands.worldgen.IslandLayout.layoutContaining(0, 0);
         TerrainProbe.useSeed(TerrainProbe.SEED);
+        com.skylore.islands.worldgen.density.CellularIslandDensityFunction.setLayoutSalt(salt);
         List<River> out = new ArrayList<>();
-        for (int r = 0; r <= 40 && out.size() < wanted; r++) {
+        for (int r = 0; r <= (falls ? 90 : 40) && out.size() < wanted; r++) {
             for (int cx = -r; cx <= r && out.size() < wanted; cx++) {
                 for (int cz = -r; cz <= r && out.size() < wanted; cz++) {
                     if (Math.max(Math.abs(cx), Math.abs(cz)) != r) {
@@ -75,7 +88,10 @@ class RiverTest {
                     double[] s = IslandFeatures.sites(l);
                     for (int o = 0; o < s.length && out.size() < wanted; o += IslandFeatures.STRIDE) {
                         if ((int) s[o + IslandFeatures.TYPE] == Type.RIVER.ordinal()) {
-                            out.add(new River(l, o));
+                            River river = new River(l, o);
+                            if (river.fall() == falls) {
+                                out.add(river);
+                            }
                         }
                     }
                 }
@@ -89,25 +105,25 @@ class RiverTest {
         SkyloreConfig.clearTestOverride();
     }
 
-    private static WaterColumn featureColumn(River r, int x, int z) {
+    static WaterColumn featureColumn(River r, int x, int z) {
         com.skylore.islands.worldgen.IslandLayout.WarpedPoint w =
                 com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
         return IslandFeatures.waterColumn(r.layout, x, z, w.wx, w.wz);
     }
 
-    private static int fill(int x, int y, int z) {
+    static int fill(int x, int y, int z) {
         ChunkGenColumnCache.ensureFor(x, z);
         return ChunkGenColumnCache.basinFill(x, y, z);
     }
 
     /** What the game holds at a block: noise fill wins over interpolated stone (NoiseChunkMixin sees null for solid). */
-    private static final int AIR = 0;
-    private static final int STONE = 1;
-    private static final int SOURCE = 2;
-    private static final int SPILL = 3;
-    private static final int FALL = 4;
+    static final int AIR = 0;
+    static final int STONE = 1;
+    static final int SOURCE = 2;
+    static final int SPILL = 3;
+    static final int FALL = 4;
 
-    private static int game(int x, int y, int z) {
+    static int game(int x, int y, int z) {
         switch (fill(x, y, z)) {
             case ChunkGenColumnCache.FILL_FLOOR:
                 return STONE;
@@ -117,17 +133,20 @@ class RiverTest {
                 return SPILL;
             case ChunkGenColumnCache.FILL_FALL:
                 return FALL;
+            case ChunkGenColumnCache.FILL_AIR:
+                return AIR;
             default:
                 return TerrainProbe.solid(x, y, z) ? STONE : AIR;
         }
     }
 
-    private static boolean water(int g) {
+    static boolean water(int g) {
         return g == SOURCE || g == SPILL || g == FALL;
     }
 
-    private static boolean wet(int part) {
-        return part == IslandFeatures.RIVER_CHANNEL || part == IslandFeatures.RIVER_POOL || part == IslandFeatures.RIVER_LIP;
+    static boolean wet(int part) {
+        return part == IslandFeatures.RIVER_CHANNEL || part == IslandFeatures.RIVER_POOL || part == IslandFeatures.RIVER_LIP
+                || part == IslandFeatures.RIVER_FALL;
     }
 
     @Test
@@ -221,7 +240,7 @@ class RiverTest {
      * built to; spill and falling cells sit only in a sill's lip columns, on water or solid ground; every step has
      * a spill on its lip; and every 8 blocks of path have open water.
      */
-    private static void checkContainment(List<River> rivers) {
+    static void checkContainment(List<River> rivers) {
         for (River r : rivers) {
             double[] d = r.data();
             double length = d[IslandFeatures.RD_LENGTH];
@@ -237,6 +256,9 @@ class RiverTest {
                         continue;
                     }
                     WaterColumn w = featureColumn(r, x, z);
+                    if (w == null && part == IslandFeatures.RIVER_CLEAR) {
+                        continue; // a waterfall's cleared ground needs the island's surface: off the island there is none
+                    }
                     assertNotNull(w, "river part without a water column at " + x + "," + z + ", " + r.where());
                     WaterColumn game = IslandWater.waterColumnAt(x, z);
                     assertNotNull(game, "the game misses the river at " + x + "," + z + ", " + r.where());
@@ -248,17 +270,21 @@ class RiverTest {
                         continue;
                     }
                     columns++;
-                    // No ground over the water: another contribution merged over the river would show here.
+                    // No ground over the water: another contribution merged over the river would show here. A waterfall's
+                    // lip and catch pool clear their air at noise fill (FILL_AIR), whatever the probe's terrain says;
+                    // the game-model checks below and checkOutline hold them.
                     int surface = TerrainProbe.surfaceY(x, z);
-                    assertTrue(surface <= w.waterLevel + 2, "ground at " + surface + " over water " + w.waterLevel + " at " + x + "," + z + ", " + r.where());
+                    boolean pastFace = pastFace(d, x, z);
+                    assertTrue(pastFace || surface <= w.waterLevel + 2, "ground at " + surface + " over water " + w.waterLevel + " at " + x + "," + z + ", " + r.where());
                     double s = IslandFeatures.riverNearest(d, x, z)[1];
                     int top = Math.max(w.waterLevel, w.spillY);
                     for (int y = w.seabedY + 1; y <= top; y++) {
                         int g = game(x, y, z);
                         if (g == SPILL || g == FALL) {
-                            assertEquals(IslandFeatures.RIVER_LIP, part, "flowing water off the lip at " + x + "," + y + "," + z + ", " + r.where());
+                            assertTrue(part == IslandFeatures.RIVER_LIP || part == IslandFeatures.RIVER_FALL,
+                                    "flowing water off the lip at " + x + "," + y + "," + z + ", " + r.where());
                             assertTrue(game(x, y - 1, z) != AIR, "flowing water over air at " + x + "," + y + "," + z + ", " + r.where());
-                            if (g == SPILL) {
+                            if (g == SPILL && part == IslandFeatures.RIVER_LIP) {
                                 spills[stepOf(d, s)]++;
                             }
                             continue;
@@ -293,6 +319,21 @@ class RiverTest {
                         + " blocks along " + r.where());
             }
         }
+    }
+
+    /** True for a column past a waterfall's face (along the chute axis beyond the mouth row); false for pool rivers. */
+    static boolean pastFace(double[] d, int x, int z) {
+        return alongFace(d, x, z) > 0;
+    }
+
+    /** A column's distance out past a waterfall's mouth row along the chute axis; minus infinity for a pool river. */
+    static int alongFace(double[] d, int x, int z) {
+        int fo = (int) d[IslandFeatures.RD_FALL];
+        if (fo <= 0) {
+            return Integer.MIN_VALUE;
+        }
+        return (x - (int) d[fo + IslandFeatures.FD_MOUTH_X]) * (int) d[fo + IslandFeatures.FD_AXIS_X]
+                + (z - (int) d[fo + IslandFeatures.FD_MOUTH_Z]) * (int) d[fo + IslandFeatures.FD_AXIS_Z];
     }
 
     /** The step whose spill a lip column at arclength s belongs to: the last step at or before s. */
@@ -337,7 +378,7 @@ class RiverTest {
         checkContinuous(riversNearOrigin(RIVERS));
     }
 
-    private static void checkContinuous(List<River> rivers) {
+    static void checkContinuous(List<River> rivers) {
         for (River r : rivers) {
             double[] d = r.data();
             int top = (int) d[IslandFeatures.RD_LEVEL0] + 6;
@@ -372,7 +413,7 @@ class RiverTest {
         checkTicks(riversNearOrigin(RIVERS));
     }
 
-    private static void checkTicks(List<River> rivers) {
+    static void checkTicks(List<River> rivers) {
         for (River r : rivers) {
             double[] d = r.data();
             FluidSim sim = new FluidSim((x, y, z) -> switch (game(x, y, z)) {
@@ -417,7 +458,7 @@ class RiverTest {
         checkOutline(riversNearOrigin(RIVERS));
     }
 
-    private static void checkOutline(List<River> rivers) {
+    static void checkOutline(List<River> rivers) {
         int poking = 0;
         int columns = 0;
         StringBuilder worst = new StringBuilder();
@@ -462,7 +503,7 @@ class RiverTest {
         checkBanks(riversNearOrigin(RIVERS));
     }
 
-    private static void checkBanks(List<River> rivers) {
+    static void checkBanks(List<River> rivers) {
         int over = 0;
         int worstStep = 0;
         int worstNatural = 0;
@@ -507,7 +548,7 @@ class RiverTest {
     }
 
     /** The top stone the game builds: the probe's surface, or the floor patch over it (the shore ring's bank). */
-    private static int groundY(int x, int z) {
+    static int groundY(int x, int z) {
         int y = TerrainProbe.surfaceY(x, z);
         while (fill(x, y + 1, z) == ChunkGenColumnCache.FILL_FLOOR) {
             y++;
@@ -518,6 +559,11 @@ class RiverTest {
     /** Dry ground of the river's shaping (the shore ring out to its reach), on the river's own island. */
     private static boolean inBank(River r, int x, int z) {
         double[] d = r.data();
+        // A waterfall's cliff (the face and the rows just behind it, where interpolation runs down to the catch pool)
+        // and everything past it are WaterfallTest's to check.
+        if (alongFace(d, x, z) > -FACE_ROWS) {
+            return false;
+        }
         int part = r.part(x, z);
         if (part != IslandFeatures.RIVER_NONE && part != IslandFeatures.RIVER_SHORE) {
             return false;
@@ -530,6 +576,9 @@ class RiverTest {
         IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
         return l != null && l.cellX == r.layout.cellX && l.cellZ == r.layout.cellZ;
     }
+
+    /** Rows behind a waterfall's face that bank checks leave to WaterfallTest: the face rows and one interpolation cell. */
+    private static final int FACE_ROWS = IslandFeatures.FALL_FACE_DEPTH + 4;
 
     /** True when the river moved this column's designed surface by half a block or more. */
     private static boolean reshaped(River r, int x, int z) {

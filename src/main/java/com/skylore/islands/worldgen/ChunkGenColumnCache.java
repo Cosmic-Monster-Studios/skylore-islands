@@ -53,9 +53,12 @@ public final class ChunkGenColumnCache {
     public static final int FILL_FALL = 3;
     /** Flowing basin fluid (amount 7, not falling): a river's spill cell, just past a sill at the upper level. */
     public static final int FILL_SPILL = 4;
+    /** Air whatever the terrain says: over a rim waterfall's lip and catch pool, up to the column's airTopY. */
+    public static final int FILL_AIR = 5;
     /**
-     * What noise fill should put at a block: nothing, a basin floor patch, basin fluid, or a river spill's
-     * flowing or falling fluid. One cache lookup per block, and an early out for chunks with no interior water.
+     * What noise fill should put at a block: nothing, a basin floor patch, basin fluid, a river spill's flowing or
+     * falling fluid, or a waterfall's cleared air. One cache lookup per block, and an early out for chunks with no
+     * interior water.
      */
     public static int basinFill(int x, int y, int z) {
         State state = STATE.get();
@@ -87,9 +90,10 @@ public final class ChunkGenColumnCache {
         if (y <= water.waterLevel) {
             return FILL_FLUID;
         }
-        // Over the water: only a river lip's spill (spillY is NO_SPILL everywhere else).
+        // Over the water: only a river lip's spill (spillY is NO_SPILL everywhere else), then a waterfall's air
+        // (airTopY is NO_SPILL everywhere else).
         if (y > water.spillY) {
-            return FILL_NONE;
+            return y <= water.airTopY ? FILL_AIR : FILL_NONE;
         }
         return y == water.spillY ? FILL_SPILL : FILL_FALL;
     }
