@@ -154,7 +154,6 @@ public final class IslandWater {
 
     private static WaterColumn waterColumnOnLayout(CellularIslandDensityFunction.IslandLayout layout, int x, int z, double wx, double wz) {
         int archetype = layout.archetype;
-        boolean isMega = layout.mega;
         int baseRadius = layout.baseRadius;
         long cellHash = layout.cellHash;
         int altitude = layout.altitude;
@@ -180,38 +179,32 @@ public final class IslandWater {
 
         double normDist = dist / effectiveRadius;
         double smoothHoriz = Math.cos(normDist * (Math.PI / 2.0));
-        double macroNoise = IslandVolume.surfaceNoise2D(x, z);
-        double topSurfaceNoise = FastNoise.noise2D(x * 0.035, z * 0.035, 401) * 6.5;
 
         if (archetype == 4 && normDist < 0.70) {
-            double seabedRatio = normDist / 0.70;
-            double basinDepth = 26.0 * (1.0 - Math.pow(seabedRatio, 1.5));
-            int seabedY = (int) Math.floor(altitude - 4.0 - basinDepth + (topSurfaceNoise + macroNoise * 0.3) * smoothHoriz);
+            double baseTop = IslandSurface.baseTop(layout, x, z, wx, wz, normDist, angle, smoothHoriz);
+            int seabedY = (int) Math.floor(altitude + baseTop);
             return new WaterColumn(seabedY, altitude - 4, true);
         }
         if (archetype == 1 && normDist < 0.45) {
-            double lakeRatio = normDist / 0.45;
-            double lakeDepth = 16.0 * (1.0 - Math.pow(lakeRatio, 1.6));
-            int seabedY = (int) Math.floor(altitude - 4.0 - lakeDepth + (topSurfaceNoise + macroNoise * 0.3) * smoothHoriz);
+            double baseTop = IslandSurface.baseTop(layout, x, z, wx, wz, normDist, angle, smoothHoriz);
+            int seabedY = (int) Math.floor(altitude + baseTop);
             return new WaterColumn(seabedY, altitude - 4, false);
         }
         if (archetype == 5 && normDist < 0.60) {
             double swampNoise = FastNoise.noise2D(wx * 0.04, wz * 0.04, 801);
             if (swampNoise < -0.15) {
-                double islandHeight = 34.0 + ((cellHash >> 3) & 15);
-                double baseTop = (islandHeight * 0.6) * Math.pow(smoothHoriz, 0.7) + (topSurfaceNoise + macroNoise * 0.4) * smoothHoriz;
+                double baseTop = IslandSurface.baseTop(layout, x, z, wx, wz, normDist, angle, smoothHoriz);
                 double poolDepth = 3.0 * (-0.15 - swampNoise) * (1.0 - normDist / 0.60);
                 int poolBed = (int) Math.floor(altitude + baseTop - poolDepth);
                 int poolWater = (int) Math.floor(altitude + baseTop);
                 return new WaterColumn(poolBed, poolWater, false);
             }
         }
-        boolean hasRiver = ((cellHash >> 9) & 3) == 0 && baseRadius >= 75;
-        if (hasRiver && normDist < 0.55) {
+        // Terrain only carves rivers on islands that are not bowl, caldera or swamp.
+        if (archetype != 4 && archetype != 1 && archetype != 5 && normDist < 0.55 && IslandVolume.islandHasRiver(layout)) {
             double riverNoise = Math.abs(FastNoise.noise2D(wx * 0.012 + 500, wz * 0.012 + 500, 701));
             if (riverNoise < 0.07) {
-                double islandHeight = isMega ? 80.0 : 34.0 + ((cellHash >> 3) & 15);
-                double baseTop = islandHeight * Math.pow(smoothHoriz, 0.7) + (topSurfaceNoise + macroNoise * 0.5) * smoothHoriz;
+                double baseTop = IslandSurface.baseTop(layout, x, z, wx, wz, normDist, angle, smoothHoriz);
                 double riverDepth = 4.5 * (1.0 - riverNoise / 0.07) * (1.0 - normDist / 0.55);
                 int riverBed = (int) Math.floor(altitude + baseTop - riverDepth);
                 int riverWater = (int) Math.floor(altitude + baseTop - 1.0);

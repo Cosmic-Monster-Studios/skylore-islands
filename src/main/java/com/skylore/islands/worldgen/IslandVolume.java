@@ -150,84 +150,15 @@ public final class IslandVolume {
 
     public static void fillBodyThickness(ColumnContrib contrib, CellularIslandDensityFunction.IslandLayout layout, double wx, double wz,
             int x, int z, double angle, double phase1, double normDist) {
-        int archetype = layout.archetype;
         boolean isMega = layout.mega;
+        int archetype = layout.archetype;
         long cellHash = layout.cellHash;
         double smoothHoriz = contrib.smoothHoriz;
-        double islandHeight = isMega ? 80.0 : (archetype == 4 ? 48.0 : 34.0 + ((cellHash >> 3) & 15));
         double islandDepth = isMega ? 160.0 : (archetype == 4 ? 110.0 : 95.0 + ((cellHash >> 7) & 31));
         double macroNoise = surfaceNoise2D(x, z);
-        double topSurfaceNoise = FastNoise.noise2D(x * 0.035, z * 0.035, 401) * 6.5;
-        double topThickness;
 
-        if (archetype == 4) {
-            if (normDist < 0.70) {
-                double seabedRatio = normDist / 0.70;
-                double basinDepth = 26.0 * (1.0 - Math.pow(seabedRatio, 1.5));
-                topThickness = -4.0 - basinDepth + (topSurfaceNoise + macroNoise * 0.3) * smoothHoriz;
-            } else if (normDist < 0.88) {
-                double beachRatio = (normDist - 0.70) / 0.18;
-                double coastalHeight = -4.0 + 20.0 * Math.sin(beachRatio * (Math.PI / 2.0));
-                topThickness = coastalHeight + (topSurfaceNoise + macroNoise * 0.3) * smoothHoriz;
-            } else {
-                double cliffRatio = (normDist - 0.88) / 0.12;
-                double cliffHeight = 16.0 * Math.cos(cliffRatio * (Math.PI / 2.0));
-                topThickness = cliffHeight + (topSurfaceNoise + macroNoise * 0.3) * smoothHoriz;
-            }
-        } else if (archetype == 1) {
-            if (normDist < 0.45) {
-                double lakeRatio = normDist / 0.45;
-                double lakeDepth = 16.0 * (1.0 - Math.pow(lakeRatio, 1.6));
-                topThickness = -4.0 - lakeDepth + (topSurfaceNoise + macroNoise * 0.3) * smoothHoriz;
-            } else if (normDist < 0.78) {
-                double mountainRatio = (normDist - 0.45) / 0.33;
-                double mountainHeight = -4.0 + 36.0 * Math.sin(mountainRatio * (Math.PI / 2.0));
-                topThickness = mountainHeight + (topSurfaceNoise + macroNoise * 0.3) * smoothHoriz;
-            } else {
-                double outerRatio = (normDist - 0.78) / 0.22;
-                double outerHeight = 32.0 * Math.cos(outerRatio * (Math.PI / 2.0));
-                topThickness = outerHeight + (topSurfaceNoise + macroNoise * 0.3) * smoothHoriz;
-            }
-        } else if (archetype == 5) {
-            double swampNoise = FastNoise.noise2D(wx * 0.04, wz * 0.04, 801);
-            double baseTop = (islandHeight * 0.6) * Math.pow(smoothHoriz, 0.7) + (topSurfaceNoise + macroNoise * 0.4) * smoothHoriz;
-            if (normDist < 0.60 && swampNoise < -0.15) {
-                topThickness = baseTop - 3.0 * (-0.15 - swampNoise) * (1.0 - normDist / 0.60);
-            } else {
-                topThickness = baseTop;
-            }
-        } else {
-            double baseTop = islandHeight * Math.pow(smoothHoriz, 0.7) + (topSurfaceNoise + macroNoise * 0.5) * smoothHoriz;
-            if (archetype == 2 && hasRidge(layout)) {
-                baseTop *= 1.0 + 0.55 * Math.abs(Math.sin(angle - phase1));
-            }
-            if (archetype == 0 && hasTwinPeak(layout)) {
-                baseTop *= 1.0 + 0.40 * Math.abs(Math.sin(2.0 * angle + phase1));
-            }
-            if (archetype == 2 && hasNetherSpine(layout)) {
-                baseTop *= 1.0 + 0.70 * Math.abs(Math.sin(5.0 * angle + phase1));
-            }
-            if (archetype == 3 && !isMega) {
-                double step = hasStrongTerrace(layout) ? 4.0 : 7.0;
-                baseTop = Math.floor(Math.max(0.0, baseTop) / step) * step;
-            }
-            if (hasAshPlateau(layout)) {
-                baseTop *= 0.55;
-            }
-            boolean hasRiver = ((cellHash >> 9) & 3) == 0 && layout.baseRadius >= 75;
-            if (hasRiver && normDist < 0.55) {
-                double riverNoise = Math.abs(FastNoise.noise2D(wx * 0.012 + 500, wz * 0.012 + 500, 701));
-                if (riverNoise < 0.07) {
-                    topThickness = baseTop - 4.5 * (1.0 - riverNoise / 0.07) * (1.0 - normDist / 0.55);
-                } else {
-                    topThickness = baseTop;
-                }
-            } else {
-                topThickness = baseTop;
-            }
-        }
-
-        contrib.topThickness = topThickness;
+        contrib.topThickness = IslandSurface.top(layout, wx, wz, normDist, angle, smoothHoriz, macroNoise,
+                IslandSurface.topSurfaceNoise(x, z));
         contrib.bottomBase = islandDepth * Math.pow(smoothHoriz, 1.35) + macroNoise * smoothHoriz;
         if (IslandLayout.isLargeLand(layout)) {
             contrib.bottomBase += spireDepth(x, z, smoothHoriz, contrib.bottomBase);
