@@ -122,6 +122,11 @@ public final class IslandFeatures {
      * that would need more (a wall where the slope is cut, or a drop past the bank floor) are rejected.
      */
     static final double POND_MAX_BANK_STEP = 1.5;
+    /**
+     * No tall artificial mounds: a pond's or river's built ground (the shaped surface, or a bank's floor patch) stands
+     * at most this far over the natural surface anywhere in its reach. Sites that would need more are rejected.
+     */
+    static final double FEATURE_MAX_FILL = 3.0;
     /** The deep ramp covers a pond's reach plus one terrain cell of corners, then eases off over this many blocks. */
     private static final double POND_RAMP_CORNERS = 4.0;
     private static final double POND_RAMP_FALLOFF = 4.0;
@@ -639,8 +644,9 @@ public final class IslandFeatures {
      * True when the pond's banks stay gentle: along {@link #POND_BANK_RAYS} rays from the shore ring out to the end
      * of the shaping (reach past the carve), the shaped ground ({@link #shapeFan}) never steps more than
      * {@link #POND_MAX_BANK_STEP} between samples a block apart, except where both samples are natural ground the
-     * fan left alone. Natural ground still outside the fan at the reach shows up as a step at the last sample. Also
-     * for a river's pool.
+     * fan left alone. Natural ground still outside the fan at the reach shows up as a step at the last sample. The
+     * ring's patch and the fan never stand more than {@link #FEATURE_MAX_FILL} over natural ground. Also for a
+     * river's pool.
      */
     private static boolean pondBankFits(Placer p, int bx, int bz, double r, double phase, double level, double reach,
             double maxStep) {
@@ -652,13 +658,23 @@ public final class IslandFeatures {
             double from = pondOutline(r, phase, cos, sin) + POND_SHORE_RING;
             double prev = ld + 1.0;
             double prevNatural = ld + 1.0;
-            for (int out = 0; out <= (int) reach; out++) {
+            for (int out = -(int) POND_SHORE_RING; out <= (int) reach; out++) {
                 double d = from + out;
                 double t = p.baseTopAt(bx + cos * d, bz + sin * d);
                 if (t == Double.NEGATIVE_INFINITY) {
                     return false;
                 }
+                if (out < 0) {
+                    // The shore ring: its floor patch builds the bank at level + 1.
+                    if (ld + 1.0 - t > FEATURE_MAX_FILL) {
+                        return false;
+                    }
+                    continue;
+                }
                 double shaped = shapeFan(ld, out, t, reach, maxStep);
+                if (shaped - t > FEATURE_MAX_FILL) {
+                    return false;
+                }
                 double step = Math.abs(shaped - prev);
                 // Natural ground left alone on both sides (a TerrainSteps ledge) is not ours to judge.
                 if (step > maxStep + 1e-9 && !(shaped == t && prev == prevNatural)) {
@@ -666,6 +682,19 @@ public final class IslandFeatures {
                 }
                 prev = shaped;
                 prevNatural = t;
+            }
+            // Between two rays: the fill only, over the ring and where the fan's floor holds the bank high.
+            double b = a + Math.PI / POND_BANK_RAYS;
+            double bc = Math.cos(b);
+            double bs = Math.sin(b);
+            double bfrom = pondOutline(r, phase, bc, bs) + POND_SHORE_RING;
+            for (int out = -(int) POND_SHORE_RING; out <= (int) POND_BANK + 2; out++) {
+                double d = bfrom + out;
+                double t = p.baseTopAt(bx + bc * d, bz + bs * d);
+                double built = out < 0 ? ld + 1.0 : shapeFan(ld, out, t, reach, maxStep);
+                if (t == Double.NEGATIVE_INFINITY || built - t > FEATURE_MAX_FILL) {
+                    return false;
+                }
             }
         }
         return true;
@@ -1350,27 +1379,54 @@ public final class IslandFeatures {
      * True when the valley's banks stay gentle (the pond rule of 5b): at every ground sample along the path, on rays
      * out either side from the carve (and backwards from the source), the fan ({@link #shapeFan}) never steps more
      * than {@link #RIVER_MAX_BANK_STEP} between samples a block apart, except between natural ground it left alone.
-     * Natural ground the fan hasn't met by the valley's end shows up as a step at the last sample.
+     * Natural ground the fan hasn't met by the valley's end shows up as a step at the last sample. The bank's
+     * patch and the fan never stand more than {@link #FEATURE_MAX_FILL} over natural ground.
      */
     private static boolean riverBanksFit(Placer p, double[] verts, double[] data, double half, double[] at) {
         int alt = p.layout.altitude;
         double carve = half + RIVER_SHORE_RING;
         double reach = RIVER_VALLEY - RIVER_SHORE_RING;
-        for (int k = 0; k < at.length; k++) {
-            double ld = riverLevelAt(data, at[k]) - alt;
-            double[] pt = pointAt(verts, at[k]);
+        double patchOut = RIVER_BANK_RING - RIVER_SHORE_RING;
+        // Ground samples every RIVER_GROUND_STEP, plus a block-spaced run through every step's lag, where the bank's
+        // patch stands at the upper level.
+        int steps = (int) data[RD_STEPS];
+        int so = riverStepOffset(data);
+        double length = data[RD_LENGTH];
+        double[] all = Arrays.copyOf(at, at.length + steps * 4);
+        int n = at.length;
+        for (int j = 0; j < steps; j++) {
+            for (int i = 0; i < 4; i++) {
+                all[n++] = Math.min(length, data[so + RD_STEP_STRIDE * j] + i * (RIVER_BANK_LAG / 3.0));
+            }
+        }
+        for (int k = 0; k < all.length; k++) {
+            double ld = riverLevelAt(data, all[k]) - alt;
+            double patch = Math.max(ld + 1.0, riverBankLevelAt(data, all[k]) - alt);
+            double[] pt = pointAt(verts, all[k]);
             for (int ray = 0; ray < (k == 0 ? 3 : 2); ray++) {
                 // Left, right, and (at the source) back along the path.
                 double rx = ray == 0 ? -pt[3] : ray == 1 ? pt[3] : -pt[2];
                 double rz = ray == 0 ? pt[2] : ray == 1 ? -pt[2] : -pt[3];
                 double prev = ld + 1.0;
                 double prevNatural = ld + 1.0;
-                for (int out = 0; out <= (int) reach; out++) {
+                // A lag sample checks only the patch.
+                int last = k < at.length ? (int) reach : (int) Math.ceil(patchOut) - 1;
+                for (int out = -(int) RIVER_SHORE_RING; out <= last; out++) {
                     double g = p.baseTopAt(pt[0] + rx * (carve + out), pt[1] + rz * (carve + out));
                     if (g == Double.NEGATIVE_INFINITY) {
                         return false;
                     }
+                    // The bank's floor patch, then the fan: neither more than FEATURE_MAX_FILL over natural ground.
+                    if (out < patchOut && patch - g > FEATURE_MAX_FILL) {
+                        return false;
+                    }
+                    if (out < 0 || k >= at.length) {
+                        continue;
+                    }
                     double shaped = shapeFan(ld, out, g, reach, RIVER_MAX_BANK_STEP);
+                    if (shaped - g > FEATURE_MAX_FILL) {
+                        return false;
+                    }
                     if (Math.abs(shaped - prev) > RIVER_MAX_BANK_STEP + 1e-9 && !(shaped == g && prev == prevNatural)) {
                         return false;
                     }
