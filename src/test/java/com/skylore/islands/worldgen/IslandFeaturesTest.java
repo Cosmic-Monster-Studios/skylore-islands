@@ -380,10 +380,10 @@ class IslandFeaturesTest {
         int[] col = islandColumn(l, 0.4, clearOfArch(l));
         com.skylore.islands.worldgen.IslandLayout.WarpedPoint w =
                 com.skylore.islands.worldgen.IslandLayout.warpedPoint(col[0], col[1], SkyloreConfig.cellSize());
-        assertNull(IslandFeatures.nearest(Type.TOR, l.centerX, l.centerZ, 2), "no TOR sites exist yet");
+        
         double[] sites = {Type.TOR.ordinal(), w.wx, w.wz, 3, 0, 0, 0, 0};
         withSites(l, sites, new double[0][], () -> {
-            int[] hit = IslandFeatures.nearest(Type.TOR, l.centerX + 300, l.centerZ, 3);
+            int[] hit = IslandFeatures.nearest(Type.TOR, col[0], col[1], 3);
             assertNotNull(hit);
             assertTrue(Math.abs(hit[0] - col[0]) <= 1 && Math.abs(hit[2] - col[1]) <= 1,
                     "found " + hit[0] + "," + hit[2] + " expected " + col[0] + "," + col[1]);
@@ -487,11 +487,7 @@ class IslandFeaturesTest {
         assertShareWithSite(Type.GORGE, 1.0 / 6.0);
     }
 
-    @Disabled("Task 9 enables this once tors are generated")
-    @Test
-    void torRatesMatch() {
-        assertMeanCount(Type.TOR, 2.0); // 0 to 4 per land island
-    }
+    // torRatesMatch lives in IslandDecorTest (default and pack config).
 
     @Disabled("Task 10 enables this once hot springs are generated")
     @Test
@@ -601,6 +597,10 @@ class IslandFeaturesTest {
                 Type ta = Type.values()[(int) sites[a]];
                 Type tb = Type.values()[(int) sites[b]];
                 if ((ta == Type.WATERFALL && tb == Type.RIVER) || (ta == Type.RIVER && tb == Type.WATERFALL)) {
+                    continue;
+                }
+                if (ta == Type.TOR && tb == Type.TOR) {
+                    // Tors keep apart in blocks instead (IslandDecorTest.torsKeepClearOfOtherFeatures).
                     continue;
                 }
                 double need = sites[a + 3] + sites[b + 3] + IslandFeatures.SITE_GAP;

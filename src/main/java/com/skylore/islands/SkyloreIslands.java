@@ -13,6 +13,7 @@ import com.skylore.islands.gameplay.PlayerTasks;
 import com.skylore.islands.gameplay.VoidFallProtectionHandler;
 import com.skylore.islands.init.SkyloreBlocks;
 import com.skylore.islands.init.SkyloreDensityFunctions;
+import com.skylore.islands.init.SkyloreFeatures;
 import com.skylore.islands.worldgen.CrashSiteSearch;
 import com.skylore.islands.worldgen.StructureRelocation;
 import net.neoforged.bus.api.IEventBus;
@@ -31,6 +32,7 @@ public class SkyloreIslands {
     public SkyloreIslands(IEventBus modEventBus, ModContainer modContainer) {
         SkyloreDensityFunctions.register(modEventBus);
         SkyloreBlocks.register(modEventBus);
+        SkyloreFeatures.register(modEventBus);
 
         modEventBus.addListener(this::commonSetup);
         modEventBus.addListener(CutscenePayloads::register);

@@ -84,6 +84,16 @@ public final class IslandFeatures {
     /** Candidate positions a generator tries per rolled feature before giving the roll up. */
     static final int FEATURE_TRIES = 6;
 
+    // Tors (Task 9). A tor's ellipsoids lie within TOR_REACH blocks of its centre column (see IslandDecorFeature.Tor);
+    // TOR_CLEAR is the clearance kept from other features, two more so the ring the feature samples ground from is clear.
+    /** Most tors rolled per island. */
+    public static final int TOR_MAX_ROLL = 4;
+    /** Block radius around its centre column that a tor's blocks stay within. */
+    public static final double TOR_REACH = 7.0;
+    public static final double TOR_CLEAR = TOR_REACH + 2.0;
+    /** Blocks added around a decoration site's footprint when asking which sites touch a chunk. */
+    public static final int DECOR_PAD = 8;
+
     // Ponds. The island warp stretches distances by 0.3x to 2x over a pond's width, so a pond is drawn in block
     // space around its centre column: HEADING and EXTRA_B hold that column's x and z, EXTRA_A the base radius.
     // X and Z are the column's warped position. RADIUS is the warped distance covering the pond out to the end
@@ -3149,9 +3159,147 @@ public final class IslandFeatures {
         return false;
     }
 
-    /** Task 9: 0 to 4 per land island. */
+    /**
+     * 0 to {@link #TOR_MAX_ROLL} tors per land island, each roll trying up to {@link #FEATURE_TRIES} positions. A tor
+     * is a rock pile of block-precision ellipsoids ({@code IslandDecorFeature}); its site holds only the centre column
+     * and a seed, in block space like a pond's: HEADING and EXTRA_B hold the column's x and z, EXTRA_A the shape seed
+     * (an int), RADIUS the warped cover of {@link #TOR_REACH}. Tors only place blocks in decoration, so they take no
+     * part in terrain shaping, water or the crash-site footprint ({@link #featureNear} ignores them). They keep
+     * {@link #TOR_CLEAR} blocks clear of ponds, rivers, sinkholes and gorges, which measure their own reach.
+     */
     private static void placeTors(Placer p, SplittableRandom rng) {
-        // TODO(Task 9): keep each tor's whole reach clear of gorges in blocks (gorgeTooClose), as ponds do.
+        CellularIslandDensityFunction.IslandLayout l = p.layout;
+        int rolls = rng.nextInt(TOR_MAX_ROLL + 1);
+        for (int i = 0; i < rolls; i++) {
+            for (int t = 0; t < FEATURE_TRIES; t++) {
+                // Every draw up front, so a try always takes the same numbers whatever rejects it.
+                double a = rng.nextDouble() * (Math.PI * 2.0);
+                double u = rng.nextDouble();
+                int seed = rng.nextInt();
+                double eff = p.effectiveRadius(Math.cos(a), Math.sin(a));
+                double cover = POND_TYPICAL_STRETCH * TOR_CLEAR + 2.0;
+                double nearMin = eff;
+                for (int k = -4; k <= 4; k++) {
+                    double b = a + k * 0.15;
+                    nearMin = Math.min(nearMin, p.effectiveRadius(Math.cos(b), Math.sin(b)));
+                }
+                double maxNorm = (FOOTPRINT_MAX_NORM * nearMin - cover) / eff;
+                if (maxNorm <= 0.05) {
+                    continue;
+                }
+                // Uniform over the ring's area, not bunched at the centre. A hanging shelf's zone is no place for one.
+                double minNorm = IslandVolume.hasHangingShelf(l)
+                        ? SHELF_NORM + (POND_TYPICAL_STRETCH * TOR_REACH + 2.0) / nearMin : 0.0;
+                if (minNorm >= maxNorm) {
+                    continue;
+                }
+                double n = Math.sqrt(minNorm * minNorm + u * (maxNorm * maxNorm - minNorm * minNorm));
+                double x = l.centerX + Math.cos(a) * n * eff;
+                double z = l.centerZ + Math.sin(a) * n * eff;
+                if (p.check(Type.TOR, x, z, TOR_REACH * 0.5, 0.0, FOOTPRINT_MAX_NORM, null) != null) {
+                    continue;
+                }
+                long[] c = IslandLayout.unwarp(x, z);
+                int bx = (int) c[0];
+                int bz = (int) c[1];
+                double wx = bx + IslandLayout.warpOffsetX(bx, bz);
+                double wz = bz + IslandLayout.warpOffsetZ(bx, bz);
+                double radius = warpedCover(bx, bz, wx, wz, TOR_REACH);
+                if (p.check(Type.TOR, wx, wz, radius, 0.0, FOOTPRINT_MAX_NORM, null) != null) {
+                    continue;
+                }
+                if (torTooClose(p, bx, bz) || gorgeTooClose(p, bx, bz, TOR_CLEAR) || pondTooClose(p, bx, bz, TOR_CLEAR)
+                        || riverTooClose(p, bx, bz, TOR_CLEAR) || sinkholeTooClose(p, bx, bz, TOR_CLEAR)
+                        || sinkholeTouchesOtherIsland(l, bx, bz, wx, wz, radius, TOR_CLEAR)) {
+                    continue;
+                }
+                if (p.tryPlace(Type.TOR, wx, wz, radius, 0.0, FOOTPRINT_MAX_NORM, 0.0, bx, seed, bz, null)) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /** True when an earlier tor's footprint, or the ring this one samples its ground from, would meet this one's. */
+    private static boolean torTooClose(Placer p, int bx, int bz) {
+        double[] s = p.sites;
+        double need = 2.0 * TOR_CLEAR;
+        for (int o = 0; o < p.count * STRIDE; o += STRIDE) {
+            if ((int) s[o + TYPE] == Type.TOR.ordinal() && Math.hypot(bx - s[o + HEADING], bz - s[o + EXTRA_B]) < need) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ---- decoration sites ---------------------------------------------------------------------------------
+
+    /**
+     * The decoration sites ({@link #isDecorType}) whose block footprint touches the chunk, as a flat array of site
+     * records ({@link #STRIDE} each, a copy), or a shared empty array. A footprint is the centre column's block
+     * position grown by {@link #TOR_REACH} and {@link #DECOR_PAD}. Cheap for the many chunks with none: a few cached
+     * cell lookups and one distance test per island, and sites are built only for islands near the chunk. The layout
+     * salt must already be bound for the level.
+     */
+    public static double[] sitesTouchingChunk(int chunkX, int chunkZ) {
+        int cellSize = SkyloreConfig.cellSize();
+        int minAlt = SkyloreConfig.minIslandAltitude();
+        int maxAlt = SkyloreConfig.maxIslandAltitude();
+        int minRad = SkyloreConfig.minIslandRadius();
+        int maxRad = SkyloreConfig.maxIslandRadius();
+        int minX = chunkX << 4;
+        int minZ = chunkZ << 4;
+        IslandLayout.WarpedPoint w = IslandLayout.warpedPoint(minX + 8, minZ + 8, cellSize);
+        double[] out = NO_SITES;
+        for (int ox = -1; ox <= 1; ox++) {
+            for (int oz = -1; oz <= 1; oz++) {
+                out = collectDecor(out, IslandLayout.layoutForCell(w.cellX + ox, w.cellZ + oz, cellSize, minAlt, maxAlt, minRad, maxRad),
+                        minX, minZ);
+            }
+        }
+        for (CellularIslandDensityFunction.IslandLayout far : IslandLayout.farLayoutsForCell(w.cellX, w.cellZ, cellSize,
+                minAlt, maxAlt, minRad, maxRad)) {
+            out = collectDecor(out, far, minX, minZ);
+        }
+        return out;
+    }
+
+    /** Appends the layout's decoration sites touching the chunk whose min corner is (minX, minZ) to out. */
+    private static double[] collectDecor(double[] out, CellularIslandDensityFunction.IslandLayout l, int minX, int minZ) {
+        if (l == null) {
+            return out;
+        }
+        // The island's sites lie inside its warped footprint; the block position differs from it by at most the warp.
+        double reach = IslandLayout.layoutSkipRadius(l) + IslandLayout.WARP_SLACK + DECOR_PAD + TOR_REACH + 16.0;
+        double dx = minX + 8 - l.centerX;
+        double dz = minZ + 8 - l.centerZ;
+        if (dx * dx + dz * dz > reach * reach) {
+            return out;
+        }
+        double[] s = sites(l);
+        double grow = TOR_REACH + DECOR_PAD;
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if (!isDecorType(Type.of(s[o + TYPE]))) {
+                continue;
+            }
+            double bx = s[o + HEADING];
+            double bz = s[o + EXTRA_B];
+            if (bx < minX - grow || bx > minX + 15 + grow || bz < minZ - grow || bz > minZ + 15 + grow) {
+                continue;
+            }
+            int at = out.length;
+            out = Arrays.copyOf(out, at + STRIDE);
+            System.arraycopy(s, o, out, at, STRIDE);
+        }
+        return out;
+    }
+
+    /**
+     * Site types the decoration feature places, all stored in block space (HEADING = x, EXTRA_B = z of the centre
+     * column). Tasks 10 and 11 add their types here.
+     */
+    public static boolean isDecorType(Type t) {
+        return t == Type.TOR;
     }
 
     /** Task 11: derived from the RIVER sites that reach the rim. */
@@ -3476,7 +3624,9 @@ public final class IslandFeatures {
             double[] core = path != null ? path : new double[] {x, z};
             for (int i = 0; i < count; i++) {
                 Type other = Type.of(sites[i * STRIDE + TYPE]);
-                if (riverAndItsFall(type, other)) {
+                if (riverAndItsFall(type, other) || (type == Type.TOR && other == Type.TOR)) {
+                    // A tor's block footprint is exact and small; tors keep apart in blocks (torTooClose), not by the
+                    // warped cover plus the gap, which would leave a small island room for one.
                     continue;
                 }
                 double need = radius + sites[i * STRIDE + RADIUS] + SITE_GAP;

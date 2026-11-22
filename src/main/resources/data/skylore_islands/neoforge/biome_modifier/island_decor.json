@@ -1,0 +1,6 @@
+{
+  "type": "neoforge:add_features",
+  "biomes": "#skylore_islands:island_decor_biomes",
+  "features": "skylore_islands:island_decor",
+  "step": "top_layer_modification"
+}
