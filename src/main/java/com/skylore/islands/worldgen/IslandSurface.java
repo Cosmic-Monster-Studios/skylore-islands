@@ -18,7 +18,7 @@ public final class IslandSurface {
 
     /**
      * Top thickness with every archetype modifier (basins, ridge, twin peak, spine, terrace, ash plateau),
-     * but without the river and swamp-pool carving that {@link #top} adds.
+     * but without the swamp-pool carving and feature shaping (ponds, rivers) that {@link #top} adds.
      */
     public static double baseTop(CellularIslandDensityFunction.IslandLayout layout, int x, int z, double wx, double wz,
             double normDist, double angle, double smoothHoriz) {
@@ -104,7 +104,7 @@ public final class IslandSurface {
         return TerrainSteps.apply(top, h, strength);
     }
 
-    /** {@link #baseTop} plus river and swamp-pool carving, then the feature shaping (ponds). */
+    /** {@link #baseTop} plus swamp-pool carving, then the feature shaping (ponds, rivers). */
     public static double top(CellularIslandDensityFunction.IslandLayout layout, int x, int z, double wx, double wz,
             double normDist, double angle, double smoothHoriz) {
         return top(layout, wx, wz, normDist, angle, smoothHoriz, IslandVolume.surfaceNoise2D(x, z), topSurfaceNoise(x, z), x, z);
@@ -127,12 +127,6 @@ public final class IslandSurface {
                 }
             }
             return baseTop;
-        }
-        if (archetype != 4 && archetype != 1 && normDist < 0.55 && IslandVolume.islandHasRiver(layout)) {
-            double riverNoise = Math.abs(FastNoise.noise2D(wx * 0.012 + 500, wz * 0.012 + 500, 701));
-            if (riverNoise < 0.07) {
-                return baseTop - 4.5 * (1.0 - riverNoise / 0.07) * (1.0 - normDist / 0.55);
-            }
         }
         return baseTop;
     }

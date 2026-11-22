@@ -154,8 +154,25 @@ public class SkyloreConfig {
         return SERVER_SPEC != null && SERVER_SPEC.isLoaded();
     }
 
+    /**
+     * TEST ONLY. Island layout values (cell size, min/max altitude, min/max radius) that every getter returns ahead
+     * of the spec and the defaults, so tests can run under another config (the pack's). Null in the game; tests set
+     * it with {@link #setTestOverride} and clear it with {@link #clearTestOverride} in {@code @AfterEach}.
+     */
+    private static int[] testOverride;
+
+    /** TEST ONLY: see {@link #testOverride}. */
+    public static void setTestOverride(int cellSize, int minAltitude, int maxAltitude, int minRadius, int maxRadius) {
+        testOverride = new int[] {cellSize, minAltitude, maxAltitude, minRadius, maxRadius};
+    }
+
+    /** TEST ONLY: see {@link #testOverride}. */
+    public static void clearTestOverride() {
+        testOverride = null;
+    }
+
     public static int cellSize() {
-        return loaded() ? SERVER.cellSize.get() : DEFAULT_CELL_SIZE;
+        return testOverride != null ? testOverride[0] : loaded() ? SERVER.cellSize.get() : DEFAULT_CELL_SIZE;
     }
 
     public static int islandDensity() {
@@ -163,39 +180,39 @@ public class SkyloreConfig {
     }
 
     public static int minIslandAltitude() {
-        return loaded() ? SERVER.minIslandAltitude.get() : DEFAULT_MIN_ALTITUDE;
+        return testOverride != null ? testOverride[1] : loaded() ? SERVER.minIslandAltitude.get() : DEFAULT_MIN_ALTITUDE;
     }
 
     public static int maxIslandAltitude() {
-        return loaded() ? SERVER.maxIslandAltitude.get() : DEFAULT_MAX_ALTITUDE;
+        return testOverride != null ? testOverride[2] : loaded() ? SERVER.maxIslandAltitude.get() : DEFAULT_MAX_ALTITUDE;
     }
 
     public static int minIslandRadius() {
-        return loaded() ? SERVER.minIslandRadius.get() : DEFAULT_MIN_RADIUS;
+        return testOverride != null ? testOverride[3] : loaded() ? SERVER.minIslandRadius.get() : DEFAULT_MIN_RADIUS;
     }
 
     public static int maxIslandRadius() {
-        return loaded() ? SERVER.maxIslandRadius.get() : DEFAULT_MAX_RADIUS;
+        return testOverride != null ? testOverride[4] : loaded() ? SERVER.maxIslandRadius.get() : DEFAULT_MAX_RADIUS;
     }
 
     public static int cellSize(int fallback) {
-        return loaded() ? SERVER.cellSize.get() : fallback;
+        return testOverride != null ? testOverride[0] : loaded() ? SERVER.cellSize.get() : fallback;
     }
 
     public static int minIslandAltitude(int fallback) {
-        return loaded() ? SERVER.minIslandAltitude.get() : fallback;
+        return testOverride != null ? testOverride[1] : loaded() ? SERVER.minIslandAltitude.get() : fallback;
     }
 
     public static int maxIslandAltitude(int fallback) {
-        return loaded() ? SERVER.maxIslandAltitude.get() : fallback;
+        return testOverride != null ? testOverride[2] : loaded() ? SERVER.maxIslandAltitude.get() : fallback;
     }
 
     public static int minIslandRadius(int fallback) {
-        return loaded() ? SERVER.minIslandRadius.get() : fallback;
+        return testOverride != null ? testOverride[3] : loaded() ? SERVER.minIslandRadius.get() : fallback;
     }
 
     public static int maxIslandRadius(int fallback) {
-        return loaded() ? SERVER.maxIslandRadius.get() : fallback;
+        return testOverride != null ? testOverride[4] : loaded() ? SERVER.maxIslandRadius.get() : fallback;
     }
 
     public static boolean crashIslandsEnabled() {

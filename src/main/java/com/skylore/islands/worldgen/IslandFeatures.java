@@ -125,6 +125,99 @@ public final class IslandFeatures {
     /** noise2D seldom leaves +-0.7, so it is stretched to use the whole wobble. */
     private static final double POND_NOISE_SPAN = 0.7;
 
+    // Rivers. Like ponds they are drawn in block space: the path is drawn in warped space (where normDist is
+    // natural), each vertex is unwarped once, and every column measures its distance to the block polyline. The
+    // site keeps a warped polyline (dense forward-warped samples of the block path, EXTRA_A) for the shared placer
+    // rules, and a block-space data array (EXTRA_B, RD_* layout) with vertices, levels and the terminal pool.
+    // X and Z are the source column's warped position, RADIUS the warped cover of the channel plus bank and the
+    // pool's bank, LEVEL the source level, HEADING the half-width.
+    //
+    // The water level steps down along the path. Every step is sealed by a dry sill: a strip across the channel
+    // whose bed is at the upper level, so the floor patch noise fill lays under it is stone at both levels whatever
+    // interpolation does. A source next to air would flow, and a flowing cell between two sources turns into a
+    // source itself, so an open step front would creep downstream; the sill keeps both pools still.
+    public static final double RIVER_MIN_HALF = 2.0;
+    public static final double RIVER_MAX_HALF = 4.0;
+    /** Depth below the level at the channel's centre line; 2 for the narrowest channel, 3 for the widest. */
+    public static final double RIVER_MIN_DEPTH = 2.0;
+    public static final double RIVER_MAX_DEPTH = 3.0;
+    /** Level samples along the path, and the largest single drop between two reaches. */
+    public static final double RIVER_SAMPLE = 6.0;
+    /**
+     * Candidate step positions sit every RIVER_STEP_GRID blocks, and two steps are at least two grid cells
+     * (RIVER_SAMPLE blocks) apart: a sill and then at least four blocks of water, never a staircase of sills.
+     */
+    public static final double RIVER_STEP_GRID = 3.0;
+    /** Planner cost of a step, so it prefers fewer, bigger drops. */
+    private static final double RIVER_STEP_COST = 3.0;
+    public static final int RIVER_MAX_DROP = 2;
+    /** Valley walls: at most level + 1 + slope * (d - half), blended back to natural ground by d = half + valley. */
+    public static final double RIVER_VALLEY = 12.0;
+    public static final double RIVER_VALLEY_SLOPE = 0.6;
+    public static final double RIVER_FADE = 4.0;
+    /** Past the channel the ground stays at least a block over the (upstream) level for this far, then falls away. */
+    public static final double RIVER_BANK = 4.0;
+    /** Dry columns this far past the channel edge still get a water column, for its floor patch. */
+    public static final double RIVER_SHORE_RING = 2.0;
+    /** Width, along the path, of the dry sill that seals each step. */
+    public static final double RIVER_SILL_WIDTH = 2.0;
+    /** Downstream of a sill the bed stays within the sill's floor patch for this far. */
+    public static final double RIVER_BELOW_SILL = 4.0;
+    /** A path that does not suit the ground gets one more chance with its source this far down the first segment. */
+    private static final double RIVER_HEAD_TRIM = 4.0;
+    /** 3D noise scale: RIVER_DAMP within half + RIVER_DAMP_REACH, back to 1 at the valley's edge. */
+    public static final double RIVER_DAMP = 0.25;
+    public static final double RIVER_DAMP_REACH = 8.0;
+    public static final double RIVER_SOURCE_MIN_NORM = 0.30;
+    public static final double RIVER_SOURCE_MAX_NORM = 0.45;
+    public static final double RIVER_END_MIN_NORM = 0.72;
+    public static final double RIVER_END_MAX_NORM = 0.80;
+    public static final int RIVER_MIN_SEGMENTS = 3;
+    public static final int RIVER_MAX_SEGMENTS = 5;
+    /** Heading change per segment, either way. */
+    public static final double RIVER_JITTER = Math.toRadians(35.0);
+    /** Shortest block path that still reads as a river (controller ruling: sources may start as far out as 0.45). */
+    public static final double RIVER_MIN_LENGTH = 25.0;
+    public static final double RIVER_POOL_MIN_RADIUS = 3.5;
+    public static final double RIVER_POOL_MAX_RADIUS = 5.0;
+    /** A segment may point at most this far off the outward direction, so the river keeps going downhill. */
+    private static final double RIVER_MAX_OFF_RADIAL = Math.toRadians(65.0);
+    /** The first segment leaves the source up to this far off the outward direction: a slanting river is longer and gentler. */
+    private static final double RIVER_START_SLANT = Math.toRadians(30.0);
+    /** Centre-line ground may stand at most this far over the water (the valley is cut that deep). */
+    private static final double RIVER_MAX_CUT = 12.0;
+    /** Where the valley fade starts, natural ground may sit this far under the bank floor or over the wall. */
+    private static final double RIVER_DAM_SLACK = 2.5;
+    private static final double RIVER_CUT_SLACK = 4.0;
+    private static final double RIVER_GROUND_STEP = 2.0;
+    /** The pool's bank stays inside this normDist, clear of the rim. */
+    private static final double RIVER_POOL_MAX_NORM = 0.92;
+
+    /** {@link #riverPart} results. */
+    public static final int RIVER_NONE = 0;
+    public static final int RIVER_CHANNEL = 1;
+    public static final int RIVER_SILL = 2;
+    public static final int RIVER_POOL = 3;
+    public static final int RIVER_SHORE = 4;
+
+    /** River data layout (block space). Vertices (x, z, arclength) start at RD_HEADER; steps (arclength, level after) follow. */
+    public static final int RD_MIN_X = 0;
+    public static final int RD_MIN_Z = 1;
+    public static final int RD_MAX_X = 2;
+    public static final int RD_MAX_Z = 3;
+    public static final int RD_HALF = 4;
+    public static final int RD_DEPTH = 5;
+    public static final int RD_POOL_X = 6;
+    public static final int RD_POOL_Z = 7;
+    public static final int RD_POOL_R = 8;
+    public static final int RD_POOL_LEVEL = 9;
+    public static final int RD_VERTS = 10;
+    public static final int RD_STEPS = 11;
+    public static final int RD_LEVEL0 = 12;
+    public static final int RD_LENGTH = 13;
+    public static final int RD_POOL_DEPTH = 14;
+    public static final int RD_HEADER = 16;
+
     private static final long SITE_SALT = 0x5EEDF00DL;
     private static final double[] NO_SITES = new double[0];
     private static final double[][] NO_PATHS = new double[0][];
@@ -154,6 +247,17 @@ public final class IslandFeatures {
         sites(l);
         double[][] p = l.featurePaths;
         return p == null ? NO_PATHS : p;
+    }
+
+    /** True when the layout has at least one site of this type (builds the sites if needed). */
+    public static boolean hasSite(CellularIslandDensityFunction.IslandLayout l, Type t) {
+        double[] s = sites(l);
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if ((int) s[o + TYPE] == t.ordinal()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether a layout may carry this type at all; the per-type rates are measured over these layouts. */
@@ -210,17 +314,18 @@ public final class IslandFeatures {
 
     /**
      * Footprint packing: min x, min z, max x, max z (core bounds grown by the radius), radius, site offset. Warped
-     * coordinates, except for POND entries, which are in blocks like the pond itself: centre column, and the
-     * outline at its widest plus the bank as radius.
+     * coordinates, except for POND and RIVER entries, which are in blocks like the features themselves: a pond's
+     * centre column with the outline at its widest plus the bank as radius; a river's block bounds, with the
+     * channel half-width plus the bank as radius (its pool is checked from the river data).
      */
     static final int FOOTPRINT_STRIDE = 6;
 
     /**
-     * True for the types {@link #featureNear} reports: the ones you can't build, land or dig on. A pond counts
-     * out to its bank, because cutting into the bank lets the water out.
+     * True for the types {@link #featureNear} reports: the ones you can't build, land or dig on. Ponds and rivers
+     * count out to their banks, because cutting into a bank lets the water out.
      */
     private static boolean isFootprintType(Type t) {
-        return t == Type.SINKHOLE || t == Type.GORGE || t == Type.SPRING || t == Type.POND;
+        return t == Type.SINKHOLE || t == Type.GORGE || t == Type.SPRING || t == Type.POND || t == Type.RIVER;
     }
 
     /** The footprint-type sites with their bounding boxes, so column queries skip the rest cheaply. */
@@ -247,6 +352,17 @@ public final class IslandFeatures {
                 out[f + 2] = s[o + HEADING] + r;
                 out[f + 3] = s[o + EXTRA_B] + r;
                 out[f + 4] = r;
+                out[f + 5] = o;
+                f += FOOTPRINT_STRIDE;
+                continue;
+            }
+            if (Type.of(s[o + TYPE]) == Type.RIVER) {
+                double[] d = riverData(s, o, paths);
+                out[f] = d[RD_MIN_X];
+                out[f + 1] = d[RD_MIN_Z];
+                out[f + 2] = d[RD_MAX_X];
+                out[f + 3] = d[RD_MAX_Z];
+                out[f + 4] = d[RD_HALF] + RIVER_BANK;
                 out[f + 5] = o;
                 f += FOOTPRINT_STRIDE;
                 continue;
@@ -278,10 +394,6 @@ public final class IslandFeatures {
 
     /** Task 8: 1 in 6 of {@code isLargeLand || mega}. */
     private static void placeGorges(Placer p, SplittableRandom rng) {
-    }
-
-    /** Task 6: 1 in 2 of {@code baseRadius >= 75}, never with a through-arch. */
-    private static void placeRivers(Placer p, SplittableRandom rng) {
     }
 
     /** Task 7: 1 in 5 of {@code isLargeLand}. */
@@ -334,7 +446,7 @@ public final class IslandFeatures {
                 if (p.check(Type.POND, wx, wz, radius, WATER_MIN_NORM, WATER_MAX_NORM, null) != null) {
                     continue;
                 }
-                if (pondTooClose(p, bx, bz, reach) || touchesOtherIsland(l, bx, bz, wx, wz, warpedCover(bx, bz, wx, wz, reach), reach)) {
+                if (pondTooClose(p, bx, bz, reach) || riverTooClose(p, bx, bz, reach) || touchesOtherIsland(l, bx, bz, wx, wz, warpedCover(bx, bz, wx, wz, reach), reach)) {
                     continue;
                 }
                 double level = pondLevel(p, bx, bz, r);
@@ -452,9 +564,17 @@ public final class IslandFeatures {
      * offsets in blocks from the centre column, so one unwarp (the caller's) serves them all.
      */
     private static double pondLevel(Placer p, int bx, int bz, double r) {
-        CellularIslandDensityFunction.IslandLayout l = p.layout;
         double phase = pondPhase(bx, bz);
-        double depth = pondDepth(bx, bz);
+        double level = rimLevel(p, bx, bz, r, phase);
+        if (Double.isNaN(level) || !basinFits(p, bx, bz, r, phase, pondDepth(bx, bz), level)) {
+            return Double.NaN;
+        }
+        return level;
+    }
+
+    /** One block under the lowest of {@link #POND_RIM_POINTS} rim points at {@link #POND_RIM} times the outline, or NaN off the island. */
+    private static double rimLevel(Placer p, int bx, int bz, double r, double phase) {
+        CellularIslandDensityFunction.IslandLayout l = p.layout;
         double rimMin = Double.MAX_VALUE;
         for (int i = 0; i < POND_RIM_POINTS; i++) {
             double a = i * (Math.PI * 2.0 / POND_RIM_POINTS);
@@ -466,8 +586,15 @@ public final class IslandFeatures {
         if (rimMin == Double.NEGATIVE_INFINITY) {
             return Double.NaN;
         }
-        double level = Math.floor(rimMin) - 1.0;
-        double ld = level - l.altitude;
+        return Math.floor(rimMin) - 1.0;
+    }
+
+    /**
+     * True when a basin with this outline, depth and level fits the ground: no tall dam or cut where the fade
+     * starts, and no deep hole under the bed.
+     */
+    private static boolean basinFits(Placer p, int bx, int bz, double r, double phase, double depth, double level) {
+        double ld = level - p.layout.altitude;
         // Where the fade starts, natural ground must sit near the bank limits, so the fade back to it stays gentle
         // and the bank, not the fade, decides the shape.
         double fadeFrom = POND_REACH - POND_FADE;
@@ -480,7 +607,7 @@ public final class IslandFeatures {
             double d = pondOutline(r, phase, cos, sin) + fadeFrom;
             double t = p.baseTopAt(bx + cos * d, bz + sin * d);
             if (t < lo - POND_DAM_SLACK || t > hi + POND_CUT_SLACK) {
-                return Double.NaN;
+                return false;
             }
         }
         // Inside, natural ground may dip a little under the bed but no further: deep holes would undercut the bank.
@@ -489,13 +616,10 @@ public final class IslandFeatures {
             double f = i == 12 ? 0.0 : 0.5;
             double d = f * pondOutline(r, phase, Math.cos(a), Math.sin(a));
             if (p.baseTopAt(bx + Math.cos(a) * d, bz + Math.sin(a) * d) < ld - depth * (1.0 - f * f) - 2.0) {
-                return Double.NaN;
+                return false;
             }
         }
-        if (p.crossesNoiseRiver(bx, bz, pondReach(r))) {
-            return Double.NaN;
-        }
-        return level;
+        return true;
     }
 
     // ---- pond shape ---------------------------------------------------------------------------------------
@@ -553,7 +677,16 @@ public final class IslandFeatures {
             return top;
         }
         for (int o = 0; o < s.length; o += STRIDE) {
-            if ((int) s[o + TYPE] != Type.POND.ordinal()) {
+            int type = (int) s[o + TYPE];
+            if (type == Type.RIVER.ordinal()) {
+                double[] d = riverData(s, o, l.featurePaths);
+                if (inRiverBounds(d, x, z)) {
+                    // Ponds keep their whole reach out of a river's (riverTooClose), so one feature shapes a column.
+                    return shapeRiver(d, l.altitude, x, z, top);
+                }
+                continue;
+            }
+            if (type != Type.POND.ordinal()) {
                 continue;
             }
             double dx = x - s[o + HEADING];
@@ -579,6 +712,11 @@ public final class IslandFeatures {
             double f = d / rw;
             return Math.min(top, ld - pondDepth(s, o) * (1.0 - f * f));
         }
+        return shapePondBank(ld, out, top);
+    }
+
+    /** Ground out blocks past a basin's shore: between the bank floor and the cut, fading back to natural ground. */
+    private static double shapePondBank(double ld, double out, double top) {
         if (out >= POND_REACH) {
             return top;
         }
@@ -595,10 +733,11 @@ public final class IslandFeatures {
     }
 
     /**
-     * The pond water column here, or null. Columns inside the outline hold water from their bed up to the level.
-     * Dry columns up to {@link #POND_SHORE_RING} past the shore also get a column, with the bed at most one block
-     * over the level: noise fill lays its floor patch under every water column, which seals the shore wherever
-     * interpolation would leave the bank a block short. Consulted before river and swamp water.
+     * The pond or river water column here, or null. Columns inside a pond's outline (or a river's channel or pool)
+     * hold water from their bed up to the level. Dry columns up to {@link #POND_SHORE_RING} past the shore also
+     * get a column, with the bed at most one block over the level: noise fill lays its floor patch under every
+     * water column, which seals the shore wherever interpolation would leave the bank a block short. River sills
+     * get a dry column whose bed is the upper level. Consulted before bowl and swamp water.
      */
     public static CellularIslandDensityFunction.WaterColumn waterColumn(CellularIslandDensityFunction.IslandLayout l,
             int x, int z, double wx, double wz) {
@@ -607,7 +746,18 @@ public final class IslandFeatures {
             return null;
         }
         for (int o = 0; o < s.length; o += STRIDE) {
-            if ((int) s[o + TYPE] != Type.POND.ordinal()) {
+            int type = (int) s[o + TYPE];
+            if (type == Type.RIVER.ordinal()) {
+                double[] d = riverData(s, o, l.featurePaths);
+                if (inRiverBounds(d, x, z)) {
+                    CellularIslandDensityFunction.WaterColumn w = riverWater(l, d, x, z, wx, wz);
+                    if (w != null) {
+                        return w;
+                    }
+                }
+                continue;
+            }
+            if (type != Type.POND.ordinal()) {
                 continue;
             }
             double dx = x - s[o + HEADING];
@@ -620,19 +770,12 @@ public final class IslandFeatures {
             double d = Math.sqrt(dSq);
             double rw = pondOutline(s, o, d > 1e-9 ? dx / d : 1.0, d > 1e-9 ? dz / d : 0.0);
             if (d - rw >= POND_SHORE_RING) {
+                continue;
+            }
+            double top = shapedTop(l, x, z, wx, wz);
+            if (Double.isNaN(top)) {
                 return null;
             }
-            double ldx = wx - l.centerX;
-            double ldz = wz - l.centerZ;
-            double dist = Math.sqrt(ldx * ldx + ldz * ldz);
-            double angle = Math.atan2(ldz, ldx);
-            double eff = l.baseRadius * IslandVolume.getShapeMod(l.archetype, angle,
-                    ((l.cellHash >> 16) & 0xFF) * 0.025, ((l.cellHash >> 24) & 0xFF) * 0.025);
-            if (dist >= eff) {
-                return null;
-            }
-            double normDist = dist / eff;
-            double top = IslandSurface.top(l, x, z, wx, wz, normDist, angle, Math.cos(normDist * (Math.PI / 2.0)));
             int level = (int) s[o + LEVEL];
             int bed = Math.min((int) Math.floor(l.altitude + top), level + 1);
             return new CellularIslandDensityFunction.WaterColumn(bed, level, false);
@@ -640,9 +783,26 @@ public final class IslandFeatures {
         return null;
     }
 
+    /** {@link IslandSurface#top} at the column, or NaN off the island body. */
+    private static double shapedTop(CellularIslandDensityFunction.IslandLayout l, int x, int z, double wx, double wz) {
+        double ldx = wx - l.centerX;
+        double ldz = wz - l.centerZ;
+        double dist = Math.sqrt(ldx * ldx + ldz * ldz);
+        double angle = Math.atan2(ldz, ldx);
+        double eff = l.baseRadius * IslandVolume.getShapeMod(l.archetype, angle,
+                ((l.cellHash >> 16) & 0xFF) * 0.025, ((l.cellHash >> 24) & 0xFF) * 0.025);
+        if (dist >= eff) {
+            return Double.NaN;
+        }
+        double normDist = dist / eff;
+        return IslandSurface.top(l, x, z, wx, wz, normDist, angle, Math.cos(normDist * (Math.PI / 2.0)));
+    }
+
     /**
      * Scale for the 3D detail noise at column (x, z), 1 being full noise: {@link #POND_DAMP} within
      * {@link #POND_DAMP_INNER} pond radii of a pond centre, ramping back to 1 at {@link #POND_DAMP_OUTER} radii.
+     * Rivers: {@link #RIVER_DAMP} within half + {@link #RIVER_DAMP_REACH} of the path, back to 1 at the valley's
+     * edge, and the pond rule around the terminal pool.
      */
     public static double noiseDamping(CellularIslandDensityFunction.IslandLayout l, int x, int z, double wx, double wz) {
         double[] s = sites(l);
@@ -651,23 +811,885 @@ public final class IslandFeatures {
         }
         double scale = 1.0;
         for (int o = 0; o < s.length; o += STRIDE) {
-            if ((int) s[o + TYPE] != Type.POND.ordinal()) {
+            int type = (int) s[o + TYPE];
+            if (type == Type.RIVER.ordinal()) {
+                double[] d = riverData(s, o, l.featurePaths);
+                if (inRiverBounds(d, x, z)) {
+                    scale = Math.min(scale, riverDamping(d, x, z));
+                }
                 continue;
             }
-            double r = s[o + EXTRA_A];
-            double outer = POND_DAMP_OUTER * r;
-            double dx = x - s[o + HEADING];
-            double dz = z - s[o + EXTRA_B];
-            double dSq = dx * dx + dz * dz;
-            if (dSq >= outer * outer) {
+            if (type != Type.POND.ordinal()) {
                 continue;
             }
-            double inner = POND_DAMP_INNER * r;
-            double d = Math.sqrt(dSq);
-            double here = d <= inner ? POND_DAMP : POND_DAMP + (1.0 - POND_DAMP) * (d - inner) / (outer - inner);
-            scale = Math.min(scale, here);
+            scale = Math.min(scale, basinDamping(s[o + EXTRA_A], x - s[o + HEADING], z - s[o + EXTRA_B]));
         }
         return scale;
+    }
+
+    private static double basinDamping(double r, double dx, double dz) {
+        double outer = POND_DAMP_OUTER * r;
+        double dSq = dx * dx + dz * dz;
+        if (dSq >= outer * outer) {
+            return 1.0;
+        }
+        double inner = POND_DAMP_INNER * r;
+        double d = Math.sqrt(dSq);
+        return d <= inner ? POND_DAMP : POND_DAMP + (1.0 - POND_DAMP) * (d - inner) / (outer - inner);
+    }
+
+    // ---- rivers -------------------------------------------------------------------------------------------
+
+    /**
+     * Up to {@link #FEATURE_TRIES} paths on every eligible island (controller ruling: no 1-in-2 roll). A path is drawn in warped
+     * space from a source near normDist 0.3 to a pool near 0.8, each vertex is unwarped once, and the levels come
+     * from the ground along the block path (see {@link #riverLevels}).
+     */
+    private static void placeRivers(Placer p, SplittableRandom rng) {
+        if (!eligible(Type.RIVER, p.layout)) {
+            return;
+        }
+        for (int t = 0; t < FEATURE_TRIES; t++) {
+            if (tryRiver(p, rng)) {
+                return;
+            }
+        }
+    }
+
+    private static boolean tryRiver(Placer p, SplittableRandom rng) {
+        CellularIslandDensityFunction.IslandLayout l = p.layout;
+        // Every draw up front, so a try always takes the same numbers whatever rejects it.
+        double half = RIVER_MIN_HALF + rng.nextDouble() * (RIVER_MAX_HALF - RIVER_MIN_HALF);
+        int segs = RIVER_MIN_SEGMENTS + rng.nextInt(RIVER_MAX_SEGMENTS - RIVER_MIN_SEGMENTS + 1);
+        double a = rng.nextDouble() * (Math.PI * 2.0);
+        double n0 = RIVER_SOURCE_MIN_NORM + rng.nextDouble() * (RIVER_SOURCE_MAX_NORM - RIVER_SOURCE_MIN_NORM);
+        double nEnd = RIVER_END_MIN_NORM + rng.nextDouble() * (RIVER_END_MAX_NORM - RIVER_END_MIN_NORM);
+        double poolR = RIVER_POOL_MIN_RADIUS + rng.nextDouble() * (RIVER_POOL_MAX_RADIUS - RIVER_POOL_MIN_RADIUS);
+        double slant = (rng.nextDouble() * 2.0 - 1.0) * RIVER_START_SLANT;
+        double[] jitter = new double[RIVER_MAX_SEGMENTS];
+        for (int i = 0; i < jitter.length; i++) {
+            jitter[i] = (rng.nextDouble() * 2.0 - 1.0) * RIVER_JITTER;
+        }
+        double depth = RIVER_MIN_DEPTH + (half - RIVER_MIN_HALF) / (RIVER_MAX_HALF - RIVER_MIN_HALF) * (RIVER_MAX_DEPTH - RIVER_MIN_DEPTH);
+
+        // Path in warped space, where normDist is natural.
+        double[] warped = new double[(segs + 1) * 2];
+        double eff = p.effectiveRadius(Math.cos(a), Math.sin(a));
+        double px = l.centerX + Math.cos(a) * n0 * eff;
+        double pz = l.centerZ + Math.sin(a) * n0 * eff;
+        warped[0] = px;
+        warped[1] = pz;
+        // The pool's bank stays inside RIVER_POOL_MAX_NORM: pull the end in on narrow islands.
+        double endEff = p.effectiveRadius(Math.cos(a + slant * 0.5), Math.sin(a + slant * 0.5));
+        nEnd = Math.min(nEnd, RIVER_POOL_MAX_NORM - (pondBankRadius(poolR) * POND_TYPICAL_STRETCH + 1.0) / endEff);
+        if (nEnd < RIVER_END_MIN_NORM - 0.04) {
+            return false;
+        }
+        // Segments of at least about 9 blocks: fewer of them on small islands.
+        segs = Math.max(RIVER_MIN_SEGMENTS, Math.min(segs, (int) ((nEnd - n0) * endEff / 9.0)));
+        warped = new double[(segs + 1) * 2];
+        warped[0] = px;
+        warped[1] = pz;
+        double heading = a + slant;
+        for (int i = 1; i <= segs; i++) {
+            if (i > 1) {
+                heading += jitter[i - 1];
+            }
+            double radial = Math.atan2(pz - l.centerZ, px - l.centerX);
+            if (Math.abs(Math.IEEEremainder(heading - radial, Math.PI * 2.0)) > RIVER_MAX_OFF_RADIAL) {
+                return false;
+            }
+            double target = n0 + (nEnd - n0) * i / segs;
+            double hx = Math.cos(heading);
+            double hz = Math.sin(heading);
+            double len = 0.0;
+            while (p.normDist(px + hx * len, pz + hz * len) < target) {
+                len += 0.5;
+                if (len > 400.0) {
+                    return false;
+                }
+            }
+            px += hx * len;
+            pz += hz * len;
+            warped[2 * i] = px;
+            warped[2 * i + 1] = pz;
+        }
+        // Cheap rules first, before any unwarp.
+        if (p.check(Type.RIVER, warped[0], warped[1], half, WATER_MIN_NORM, WATER_MAX_NORM, warped) != null) {
+            return false;
+        }
+        // Vertices in blocks: each unwarped once.
+        int n = segs + 1;
+        double[] verts = new double[n * 3];
+        double length = 0.0;
+        for (int i = 0; i < n; i++) {
+            long[] c = IslandLayout.unwarp(warped[2 * i], warped[2 * i + 1]);
+            verts[3 * i] = c[0];
+            verts[3 * i + 1] = c[1];
+            if (i > 0) {
+                double seg = Math.hypot(verts[3 * i] - verts[3 * i - 3], verts[3 * i + 1] - verts[3 * i - 2]);
+                if (seg < 4.0) {
+                    return false;
+                }
+                length += seg;
+            }
+            verts[3 * i + 2] = length;
+        }
+        // The pool's bank stays inside RIVER_POOL_MAX_NORM: slide the pool back along the last segment until it does.
+        double poolBank = pondBankRadius(poolR);
+        int poolX = (int) verts[3 * (n - 1)];
+        int poolZ = (int) verts[3 * (n - 1) + 1];
+        for (int slide = 0; !poolOnBody(p, poolX, poolZ, poolBank); slide++) {
+            double ex = warped[2 * n - 2];
+            double ez = warped[2 * n - 1];
+            double bx = warped[2 * n - 4];
+            double bz = warped[2 * n - 3];
+            double len = Math.hypot(ex - bx, ez - bz);
+            if (slide >= 8 || len < 8.0) {
+                return false;
+            }
+            warped[2 * n - 2] = ex + (bx - ex) * 2.0 / len;
+            warped[2 * n - 1] = ez + (bz - ez) * 2.0 / len;
+            if (p.normDist(warped[2 * n - 2], warped[2 * n - 1]) < RIVER_END_MIN_NORM - 0.06) {
+                return false;
+            }
+            long[] c = IslandLayout.unwarp(warped[2 * n - 2], warped[2 * n - 1]);
+            poolX = (int) c[0];
+            poolZ = (int) c[1];
+            double seg = Math.hypot(poolX - verts[3 * n - 6], poolZ - verts[3 * n - 5]);
+            if (seg < 4.0) {
+                return false;
+            }
+            verts[3 * n - 3] = poolX;
+            verts[3 * n - 2] = poolZ;
+            verts[3 * n - 1] = verts[3 * n - 4] + seg;
+            length = verts[3 * n - 1];
+        }
+        double poolPhase = pondPhase(poolX, poolZ);
+        double poolDepth = RIVER_MIN_DEPTH + columnHash(poolX, poolZ, 0x165667B19E3779F9L) * (RIVER_MAX_DEPTH - RIVER_MIN_DEPTH);
+        if (length < RIVER_MIN_LENGTH) {
+            return false;
+        }
+        double poolLevel = rimLevel(p, poolX, poolZ, poolR, poolPhase);
+        if (Double.isNaN(poolLevel)) {
+            return false;
+        }
+        double[] data = riverLevels(p, verts, half, depth, poolR, poolLevel);
+        if (data == null && verts[5] >= RIVER_HEAD_TRIM + 6.0 && length - RIVER_HEAD_TRIM >= RIVER_MIN_LENGTH) {
+            // Most misfits are at the head, where the valley would cut deepest: start the channel a little further down.
+            double f = RIVER_HEAD_TRIM / verts[5];
+            verts[0] = Math.round(verts[0] + (verts[3] - verts[0]) * f);
+            verts[1] = Math.round(verts[1] + (verts[4] - verts[1]) * f);
+            double first = Math.hypot(verts[3] - verts[0], verts[4] - verts[1]);
+            double shift = verts[5] - first;
+            for (int i = 1; i < n; i++) {
+                verts[3 * i + 2] -= shift;
+            }
+            length = verts[3 * n - 1];
+            data = riverLevels(p, verts, half, depth, poolR, poolLevel);
+        }
+        if (data == null) {
+            return false;
+        }
+        data[RD_POOL_DEPTH] = poolDepth;
+        if (!basinFits(p, poolX, poolZ, poolR, poolPhase, poolDepth, data[RD_POOL_LEVEL])) {
+            return false;
+        }
+        // The placer's warped view: dense forward-warped samples of the block path, and a radius covering the
+        // channel plus bank around every sample and the pool's bank.
+        int samples = Math.max(2, (int) Math.ceil(length / RIVER_GROUND_STEP) + 1);
+        double[] core = new double[samples * 2];
+        double radius = 0.0;
+        for (int k = 0; k < samples; k++) {
+            double[] at = pointAt(verts, length * k / (samples - 1));
+            int bx = (int) Math.round(at[0]);
+            int bz = (int) Math.round(at[1]);
+            double wx = bx + IslandLayout.warpOffsetX(bx, bz);
+            double wz = bz + IslandLayout.warpOffsetZ(bx, bz);
+            core[2 * k] = wx;
+            core[2 * k + 1] = wz;
+            radius = Math.max(radius, warpedCover(bx, bz, wx, wz, half + RIVER_BANK));
+        }
+        double pwx = poolX + IslandLayout.warpOffsetX(poolX, poolZ);
+        double pwz = poolZ + IslandLayout.warpOffsetZ(poolX, poolZ);
+        radius = Math.max(radius, warpedCover(poolX, poolZ, pwx, pwz, poolBank));
+        int sx = (int) verts[0];
+        int sz = (int) verts[1];
+        double swx = sx + IslandLayout.warpOffsetX(sx, sz);
+        double swz = sz + IslandLayout.warpOffsetZ(sx, sz);
+        core[0] = swx;
+        core[1] = swz;
+        if (p.check(Type.RIVER, swx, swz, radius, WATER_MIN_NORM, WATER_MAX_NORM, core) != null) {
+            return false;
+        }
+        if (riverTouchesOtherIsland(l, data, core, radius)) {
+            return false;
+        }
+        if (!p.tryPlace(Type.RIVER, swx, swz, radius, WATER_MIN_NORM, WATER_MAX_NORM, data[RD_LEVEL0], half, 0, 0, core)) {
+            return false;
+        }
+        p.attachData(data);
+        return true;
+    }
+
+    /** True when every point of the pool's bank circle (blocks) lies inside {@link #RIVER_POOL_MAX_NORM}. */
+    private static boolean poolOnBody(Placer p, int poolX, int poolZ, double poolBank) {
+        for (int i = 0; i < 32; i++) {
+            double b = i * (Math.PI * 2.0 / 32);
+            int qx = (int) Math.round(poolX + Math.cos(b) * poolBank);
+            int qz = (int) Math.round(poolZ + Math.sin(b) * poolBank);
+            if (p.normDist(qx + IslandLayout.warpOffsetX(qx, qz), qz + IslandLayout.warpOffsetZ(qx, qz)) > RIVER_POOL_MAX_NORM) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The point at arclength s along a block path packed as x, z, arclength triples. */
+    private static double[] pointAt(double[] verts, double s) {
+        int n = verts.length / 3;
+        for (int i = 0; i + 1 < n; i++) {
+            double s0 = verts[3 * i + 2];
+            double s1 = verts[3 * i + 5];
+            if (s <= s1 || i + 2 == n) {
+                double f = s1 > s0 ? Math.max(0.0, Math.min(1.0, (s - s0) / (s1 - s0))) : 0.0;
+                return new double[] {verts[3 * i] + (verts[3 * i + 3] - verts[3 * i]) * f,
+                        verts[3 * i + 1] + (verts[3 * i + 4] - verts[3 * i + 1]) * f,
+                        (verts[3 * i + 3] - verts[3 * i]) / Math.max(1e-9, s1 - s0),
+                        (verts[3 * i + 4] - verts[3 * i + 1]) / Math.max(1e-9, s1 - s0)};
+            }
+        }
+        return new double[] {verts[0], verts[1], 1.0, 0.0};
+    }
+
+    /**
+     * Levels for a block path, packed into the river data array, or null when the ground does not suit. Ground
+     * is sampled every {@link #RIVER_GROUND_STEP} blocks across the channel and its shore. Steps may sit every
+     * {@link #RIVER_SAMPLE} blocks, but not near a bend (the nearest-point arclength jumps on its inner side) nor
+     * near the pool. Each reach sits a block under its lowest ground, the levels never rise downstream, the last
+     * reach is the pool, and walking back from the pool no step drops more than {@link #RIVER_MAX_DROP}.
+     */
+    private static double[] riverLevels(Placer p, double[] verts, double half, double depth, double poolR, double poolRim) {
+        int alt = p.layout.altitude;
+        int n = verts.length / 3;
+        double length = verts[3 * n - 1];
+        // Reaches on a RIVER_STEP_GRID grid. A step may sit at a boundary clear of the source, of the pool (its sill
+        // stays wholly outside the pool, so pool water only meets channel water at the pool's level) and of every
+        // bend: on a bend's inner side the nearest-point arclength jumps from s_v - delta to s_v + delta for columns
+        // delta / tan(turn / 2) from the path, which could step over a sill.
+        double poolMax = poolR * (1.0 + POND_WOBBLE);
+        double w = RIVER_SILL_WIDTH * 0.5;
+        int reaches = Math.max(1, (int) Math.ceil(length / RIVER_STEP_GRID - 1e-9));
+        double[] edges = new double[reaches + 1];
+        boolean[] open = new boolean[reaches + 1];
+        for (int e = 0; e <= reaches; e++) {
+            double b = Math.min(length, e * RIVER_STEP_GRID);
+            edges[e] = b;
+            boolean clear = e > 0 && e < reaches && b - w > 0.5 && b + w < length - poolMax - 0.5;
+            for (int i = 1; i + 1 < n && clear; i++) {
+                double h1 = Math.atan2(verts[3 * i + 1] - verts[3 * i - 2], verts[3 * i] - verts[3 * i - 3]);
+                double h2 = Math.atan2(verts[3 * i + 4] - verts[3 * i + 1], verts[3 * i + 3] - verts[3 * i]);
+                double turn = Math.abs(Math.IEEEremainder(h2 - h1, Math.PI * 2.0));
+                double delta = (half + RIVER_SHORE_RING + 1.0) * Math.tan(Math.min(turn, Math.toRadians(80)) * 0.5);
+                clear = Math.abs(b - verts[3 * i + 2]) >= delta + w + 0.5;
+            }
+            open[e] = clear;
+        }
+        // Lowest ground per reach (a sill sits on the upper reach's ground too): centre line and both banks.
+        double[] lowest = new double[reaches];
+        Arrays.fill(lowest, Double.MAX_VALUE);
+        int samples = (int) Math.ceil(length / RIVER_GROUND_STEP) + 1;
+        double[] centre = new double[samples];
+        double[] at = new double[samples];
+        for (int k = 0; k < samples; k++) {
+            double s = Math.min(length, k * RIVER_GROUND_STEP);
+            at[k] = s;
+            double[] pt = pointAt(verts, s);
+            double nx = -pt[3];
+            double nz = pt[2];
+            double g = p.baseTopAt(pt[0], pt[1]);
+            centre[k] = g;
+            double off = half + 1.0;
+            double low = Math.min(g, Math.min(p.baseTopAt(pt[0] + nx * off, pt[1] + nz * off), p.baseTopAt(pt[0] - nx * off, pt[1] - nz * off)));
+            if (low == Double.NEGATIVE_INFINITY) {
+                return null;
+            }
+            for (int r = 0; r < reaches; r++) {
+                if (s >= edges[r] - 1.0 && s <= edges[r + 1] + w + 1.0) {
+                    lowest[r] = Math.min(lowest[r], low);
+                }
+            }
+        }
+        // Each reach at most a block under its lowest ground, never rising downstream.
+        int[] upper = new int[reaches];
+        for (int r = 0; r < reaches; r++) {
+            upper[r] = (int) Math.floor(alt + lowest[r]) - 1;
+            if (r > 0) {
+                upper[r] = Math.min(upper[r], upper[r - 1]);
+            }
+        }
+        int pool = (int) Math.min(upper[reaches - 1], poolRim);
+        int[] level = stepLevels(upper, open, pool);
+        if (level == null) {
+            return null;
+        }
+        int steps = 0;
+        for (int r = 0; r + 1 < reaches; r++) {
+            if (level[r] != level[r + 1]) {
+                steps++;
+            }
+        }
+        double[] data = new double[RD_HEADER + 3 * n + RD_STEP_STRIDE * steps];
+        System.arraycopy(verts, 0, data, RD_HEADER, verts.length);
+        int so = RD_HEADER + 3 * n;
+        for (int r = 0; r + 1 < reaches; r++) {
+            if (level[r] != level[r + 1]) {
+                data[so++] = edges[r + 1];
+                data[so++] = level[r + 1];
+                data[so++] = w;
+            }
+        }
+        double reach = Math.max(half + RIVER_VALLEY, poolR * (1.0 + POND_WOBBLE) + POND_REACH) + 1.0;
+        double minX = Double.MAX_VALUE;
+        double minZ = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxZ = -Double.MAX_VALUE;
+        for (int i = 0; i < n; i++) {
+            minX = Math.min(minX, verts[3 * i]);
+            minZ = Math.min(minZ, verts[3 * i + 1]);
+            maxX = Math.max(maxX, verts[3 * i]);
+            maxZ = Math.max(maxZ, verts[3 * i + 1]);
+        }
+        data[RD_MIN_X] = Math.floor(minX - reach);
+        data[RD_MIN_Z] = Math.floor(minZ - reach);
+        data[RD_MAX_X] = Math.ceil(maxX + reach);
+        data[RD_MAX_Z] = Math.ceil(maxZ + reach);
+        data[RD_HALF] = half;
+        data[RD_DEPTH] = depth;
+        data[RD_POOL_X] = verts[3 * (n - 1)];
+        data[RD_POOL_Z] = verts[3 * (n - 1) + 1];
+        data[RD_POOL_R] = poolR;
+        data[RD_POOL_LEVEL] = pool;
+        data[RD_VERTS] = n;
+        data[RD_STEPS] = steps;
+        data[RD_LEVEL0] = level[0];
+        data[RD_LENGTH] = length;
+
+        // The valley must suit the ground: the cut on the centre line stays moderate, and where the valley fades
+        // out natural ground sits near the bank limits, as for ponds.
+        double fadeFrom = RIVER_VALLEY - RIVER_FADE;
+        for (int k = 0; k < samples; k++) {
+            double s = at[k];
+            if (alt + centre[k] - riverLevelAt(data, s) > RIVER_MAX_CUT) {
+                return null;
+            }
+            double ldHi = riverLevelAt(data, s) - alt;
+            double outF = fadeFrom - RIVER_SHORE_RING;
+            double lo = ldHi + 1.0 - Math.max(0.0, outF - RIVER_BANK);
+            double hi = ldHi + 1.0 + RIVER_VALLEY_SLOPE * fadeFrom;
+            double[] pt = pointAt(verts, s);
+            double nx = -pt[3];
+            double nz = pt[2];
+            double off = half + fadeFrom;
+            for (int side = -1; side <= 1; side += 2) {
+                double g = p.baseTopAt(pt[0] + nx * off * side, pt[1] + nz * off * side);
+                if (g < lo - RIVER_DAM_SLACK || g > hi + RIVER_CUT_SLACK) {
+                    return null;
+                }
+            }
+            if (k == 0) {
+                double g = p.baseTopAt(pt[0] - pt[2] * off, pt[1] - pt[3] * off);
+                if (g < lo - RIVER_DAM_SLACK || g > hi + RIVER_CUT_SLACK) {
+                    return null;
+                }
+            }
+        }
+        return data;
+    }
+
+    /**
+     * Integer levels per reach: each at most upper[r], never rising, ending at pool, dropping only at open
+     * boundaries and by at most {@link #RIVER_MAX_DROP}. Among those, a small dynamic programme picks the one
+     * that keeps every reach closest under its ground (squared cut) with the fewest steps. Steps are at least two
+     * reaches apart. Null when no such levels exist.
+     */
+    private static int[] stepLevels(int[] upper, boolean[] open, int pool) {
+        int m = upper.length;
+        int top = upper[0];
+        if (pool > upper[m - 1]) {
+            return null;
+        }
+        int span = top - pool + 1;
+        double inf = Double.MAX_VALUE / 4;
+        // cost[r][l][c]: best cost of reaches r..m-1 with reach r at level pool + l; c = 1 when a step ends reach r.
+        // c: the drop of the step ending reach r (0 when none); a step may not end reach r - 1 as well.
+        double[][][] cost = new double[m][span][3];
+        int[][][] next = new int[m][span][3];
+        for (double[][] a : cost) {
+            for (double[] b : a) {
+                Arrays.fill(b, inf);
+            }
+        }
+        cost[m - 1][0][0] = 0.0;
+        for (int r = m - 2; r >= 0; r--) {
+            for (int l = 0; l < span; l++) {
+                if (pool + l > upper[r]) {
+                    continue;
+                }
+                double cut = upper[r] - (pool + l);
+                double here = cut * cut;
+                for (int drop = 0; drop <= RIVER_MAX_DROP; drop++) {
+                    int nl = l - drop;
+                    if (nl < 0 || (drop > 0 && !open[r + 1])) {
+                        continue;
+                    }
+                    for (int c = 0; c < 3; c++) {
+                        double after = cost[r + 1][nl][c];
+                        if (after >= inf) {
+                            continue;
+                        }
+                        // Steps at least two grid cells (RIVER_SAMPLE blocks) apart: never a staircase of sills.
+                        if (drop > 0 && c > 0) {
+                            continue;
+                        }
+                        double total = here + after + (drop > 0 ? RIVER_STEP_COST : 0.0);
+                        int cc = drop;
+                        if (total < cost[r][l][cc]) {
+                            cost[r][l][cc] = total;
+                            next[r][l][cc] = nl * 3 + c;
+                        }
+                    }
+                }
+            }
+        }
+        double best = inf;
+        int bl = -1;
+        int bc = 0;
+        for (int l = 0; l < span; l++) {
+            for (int c = 0; c < 3; c++) {
+                if (cost[0][l][c] < best) {
+                    best = cost[0][l][c];
+                    bl = l;
+                    bc = c;
+                }
+            }
+        }
+        if (bl < 0) {
+            return null;
+        }
+        int[] level = new int[m];
+        int l = bl;
+        int c = bc;
+        for (int r = 0; r < m; r++) {
+            level[r] = pool + l;
+            if (r + 1 < m) {
+                int nx = next[r][l][c];
+                l = nx / 3;
+                c = nx % 3;
+            }
+        }
+        return level;
+    }
+
+    /** The river data array of the RIVER site at offset o. */
+    static double[] riverData(double[] s, int o, double[][] paths) {
+        return paths[(int) s[o + EXTRA_B]];
+    }
+
+    /** Doubles per step in a river data array: arclength, level after, sill half-width. */
+    static final int RD_STEP_STRIDE = 3;
+
+    /** Offset of the first step (arclength, level after, sill half-width) in a river data array. */
+    static int riverStepOffset(double[] d) {
+        return RD_HEADER + 3 * (int) d[RD_VERTS];
+    }
+
+    /** Block distance from a river's path at which all its valley shaping has ended. */
+    static double riverReach(double[] d) {
+        return d[RD_HALF] + RIVER_VALLEY;
+    }
+
+    private static boolean inRiverBounds(double[] d, int x, int z) {
+        return x >= d[RD_MIN_X] && x <= d[RD_MAX_X] && z >= d[RD_MIN_Z] && z <= d[RD_MAX_Z];
+    }
+
+    /** {block distance to the path, arclength of the nearest point}. Before the source the arclength is 0. */
+    static double[] riverNearest(double[] d, int x, int z) {
+        int n = (int) d[RD_VERTS];
+        double best = Double.MAX_VALUE;
+        double bestS = 0.0;
+        for (int i = 0; i + 1 < n; i++) {
+            int v = RD_HEADER + 3 * i;
+            double ax = d[v];
+            double az = d[v + 1];
+            double vx = d[v + 3] - ax;
+            double vz = d[v + 4] - az;
+            double lenSq = vx * vx + vz * vz;
+            double t = lenSq > 0 ? ((x - ax) * vx + (z - az) * vz) / lenSq : 0.0;
+            t = Math.max(0.0, Math.min(1.0, t));
+            double ex = x - (ax + vx * t);
+            double ez = z - (az + vz * t);
+            double dSq = ex * ex + ez * ez;
+            if (dSq < best) {
+                best = dSq;
+                bestS = d[v + 2] + t * (d[v + 5] - d[v + 2]);
+            }
+        }
+        return new double[] {Math.sqrt(best), bestS};
+    }
+
+    /** The water level at arclength s, outside sills: the source level less every step passed. */
+    static int riverLevelAt(double[] d, double s) {
+        int level = (int) d[RD_LEVEL0];
+        int so = riverStepOffset(d);
+        int steps = (int) d[RD_STEPS];
+        for (int j = 0; j < steps && s >= d[so + RD_STEP_STRIDE * j]; j++) {
+            level = (int) d[so + RD_STEP_STRIDE * j + 1];
+        }
+        return level;
+    }
+
+    /** The step whose sill covers arclength s, or -1. */
+    private static int sillAt(double[] d, double s) {
+        int so = riverStepOffset(d);
+        int steps = (int) d[RD_STEPS];
+        for (int j = 0; j < steps; j++) {
+            if (Math.abs(s - d[so + RD_STEP_STRIDE * j]) < d[so + RD_STEP_STRIDE * j + 2]) {
+                return j;
+            }
+        }
+        return -1;
+    }
+
+    /** The level upstream of step j. */
+    private static int levelAbove(double[] d, int j) {
+        return j == 0 ? (int) d[RD_LEVEL0] : (int) d[riverStepOffset(d) + RD_STEP_STRIDE * (j - 1) + 1];
+    }
+
+    private static double poolOutline(double[] d, double dx, double dz, double dist) {
+        return pondOutline(d[RD_POOL_R], pondPhase((int) d[RD_POOL_X], (int) d[RD_POOL_Z]),
+                dist > 1e-9 ? dx / dist : 1.0, dist > 1e-9 ? dz / dist : 0.0);
+    }
+
+    /** Which part of the river column (x, z) belongs to: {@link #RIVER_NONE}, channel, sill, pool or shore ring. */
+    static int riverPart(double[] d, int x, int z) {
+        if (!inRiverBounds(d, x, z)) {
+            return RIVER_NONE;
+        }
+        double[] near = riverNearest(d, x, z);
+        double pdx = x - d[RD_POOL_X];
+        double pdz = z - d[RD_POOL_Z];
+        double dp = Math.sqrt(pdx * pdx + pdz * pdz);
+        double rw = poolOutline(d, pdx, pdz, dp);
+        return riverPart(d, near[0], near[1], dp, rw);
+    }
+
+    private static int riverPart(double[] d, double dist, double s, double dp, double rw) {
+        double half = d[RD_HALF];
+        if (dp < rw) {
+            return RIVER_POOL;
+        }
+        if (dist < half) {
+            return sillAt(d, s) >= 0 ? RIVER_SILL : RIVER_CHANNEL;
+        }
+        if (dist - half < RIVER_SHORE_RING || dp - rw < RIVER_SHORE_RING) {
+            return RIVER_SHORE;
+        }
+        return RIVER_NONE;
+    }
+
+    /**
+     * Surface thickness with the river cut in. Terrain is interpolated from density corners 4 blocks apart, so
+     * the carve is wider than the water: the bed parabola (depth * (1 - (d / carve)^2) under the level) runs out to
+     * the shore ring's outer edge, about 1.5 under the level where the water ends. The shore ring's floor patch
+     * then builds the bank at level + 1 column by column, so the water's edge follows the water columns, not the
+     * corners. A sill is flat at the upper level; just below a sill the bed stays within the sill's floor patch.
+     * Past the ring the ground is held between a floor one block over the level and valley walls climbing
+     * {@link #RIVER_VALLEY_SLOPE} per block, blended back to natural ground by half + {@link #RIVER_VALLEY}. The
+     * pool is carved the same way around its outline.
+     */
+    private static double shapeRiver(double[] d, int alt, int x, int z, double top) {
+        double[] near = riverNearest(d, x, z);
+        double dist = near[0];
+        double s = near[1];
+        double half = d[RD_HALF];
+        double carve = half + RIVER_SHORE_RING;
+        double pdx = x - d[RD_POOL_X];
+        double pdz = z - d[RD_POOL_Z];
+        double dp = Math.sqrt(pdx * pdx + pdz * pdz);
+        double poolCarve = poolOutline(d, pdx, pdz, dp) + RIVER_SHORE_RING;
+        double ldPool = d[RD_POOL_LEVEL] - alt;
+        boolean inPool = dp < poolCarve;
+        boolean inChannel = dist < carve;
+        if (inPool || inChannel) {
+            double bed = Double.MAX_VALUE;
+            if (inChannel) {
+                int j = sillAt(d, s);
+                if (j >= 0) {
+                    bed = levelAbove(d, j) - alt + 0.5;
+                } else {
+                    double f = dist / carve;
+                    bed = riverLevelAt(d, s) - alt - d[RD_DEPTH] * (1.0 - f * f);
+                    bed = Math.max(bed, belowSillFloor(d, s) - alt);
+                }
+            }
+            if (inPool) {
+                double f = dp / poolCarve;
+                bed = Math.min(bed, ldPool - d[RD_POOL_DEPTH] * (1.0 - f * f));
+            }
+            return Math.min(top, bed);
+        }
+        // Pool bank first, so the channel's bank floor (never under the pool's) has the last word beside the channel.
+        double t = shapePondBank(ldPool, dp - poolCarve, top);
+        double out = dist - carve;
+        double valley = RIVER_VALLEY - RIVER_SHORE_RING;
+        if (out < valley) {
+            double ld = riverLevelAt(d, s) - alt;
+            double lo = ld + 1.0 - Math.max(0.0, out - RIVER_BANK);
+            // The brief's valley wall: level + 1 + slope * (d - half).
+            double hi = ld + 1.0 + RIVER_VALLEY_SLOPE * (dist - half);
+            double shaped = Math.max(lo, Math.min(hi, t));
+            double fadeFrom = valley - RIVER_FADE;
+            if (out > fadeFrom) {
+                double f = (out - fadeFrom) / RIVER_FADE;
+                f = f * f * (3.0 - 2.0 * f);
+                shaped += (t - shaped) * f;
+            }
+            t = shaped;
+        }
+        return t;
+    }
+
+    /**
+     * The lowest bed allowed at arclength s: within {@link #RIVER_BELOW_SILL} downstream of a sill, three blocks
+     * under the sill top, so the sill's 4-block floor patch reaches the bed beside it. Negative infinity elsewhere.
+     */
+    private static double belowSillFloor(double[] d, double s) {
+        int so = riverStepOffset(d);
+        int steps = (int) d[RD_STEPS];
+        for (int j = 0; j < steps; j++) {
+            double sigma = d[so + RD_STEP_STRIDE * j];
+            if (s >= sigma && s < sigma + RIVER_BELOW_SILL) {
+                return levelAbove(d, j) - 3.0;
+            }
+        }
+        return Double.NEGATIVE_INFINITY;
+    }
+
+    private static CellularIslandDensityFunction.WaterColumn riverWater(CellularIslandDensityFunction.IslandLayout l,
+            double[] d, int x, int z, double wx, double wz) {
+        double[] near = riverNearest(d, x, z);
+        double pdx = x - d[RD_POOL_X];
+        double pdz = z - d[RD_POOL_Z];
+        double dp = Math.sqrt(pdx * pdx + pdz * pdz);
+        double rw = poolOutline(d, pdx, pdz, dp);
+        int part = riverPart(d, near[0], near[1], dp, rw);
+        if (part == RIVER_NONE) {
+            return null;
+        }
+        if (part == RIVER_SILL) {
+            int j = sillAt(d, near[1]);
+            return new CellularIslandDensityFunction.WaterColumn(levelAbove(d, j), (int) d[riverStepOffset(d) + RD_STEP_STRIDE * j + 1], false);
+        }
+        double top = shapedTop(l, x, z, wx, wz);
+        if (Double.isNaN(top)) {
+            return null;
+        }
+        int ground = (int) Math.floor(l.altitude + top);
+        if (part == RIVER_POOL) {
+            return new CellularIslandDensityFunction.WaterColumn(ground, (int) d[RD_POOL_LEVEL], false);
+        }
+        if (part == RIVER_CHANNEL) {
+            return new CellularIslandDensityFunction.WaterColumn(ground, riverLevelAt(d, near[1]), false);
+        }
+        // Shore ring: the carve lies under the level here, and the floor patch builds the bank at level + 1.
+        int level = Integer.MIN_VALUE;
+        if (near[0] - d[RD_HALF] < RIVER_SHORE_RING) {
+            level = riverLevelAt(d, near[1]);
+        }
+        if (dp - rw < RIVER_SHORE_RING) {
+            level = Math.max(level, (int) d[RD_POOL_LEVEL]);
+        }
+        return new CellularIslandDensityFunction.WaterColumn(level + 1, level, false);
+    }
+
+    private static double riverDamping(double[] d, int x, int z) {
+        double dist = riverNearest(d, x, z)[0];
+        double half = d[RD_HALF];
+        double inner = half + RIVER_DAMP_REACH;
+        double outer = half + RIVER_VALLEY;
+        double here = dist <= inner ? RIVER_DAMP : dist >= outer ? 1.0 : RIVER_DAMP + (1.0 - RIVER_DAMP) * (dist - inner) / (outer - inner);
+        return Math.min(here, basinDamping(d[RD_POOL_R], x - d[RD_POOL_X], z - d[RD_POOL_Z]));
+    }
+
+    /** True when the river's channel plus bank, or its pool's bank, comes within reach blocks of the column. */
+    private static boolean riverBankNear(double[] d, int x, int z, double reach) {
+        if (Math.hypot(x - d[RD_POOL_X], z - d[RD_POOL_Z]) < pondBankRadius(d[RD_POOL_R]) + reach) {
+            return true;
+        }
+        return riverNearest(d, x, z)[0] < d[RD_HALF] + RIVER_BANK + reach;
+    }
+
+    /** True when this pond's shaping would meet an earlier river's valley or pool, in blocks. */
+    private static boolean riverTooClose(Placer p, int bx, int bz, double reach) {
+        double[] s = p.sites;
+        for (int o = 0; o < p.count * STRIDE; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.RIVER.ordinal()) {
+                continue;
+            }
+            double[] d = p.paths.get((int) s[o + EXTRA_B]);
+            if (Math.hypot(bx - d[RD_POOL_X], bz - d[RD_POOL_Z]) < reach + pondReach(d[RD_POOL_R])
+                    || riverNearest(d, bx, bz)[0] < reach + riverReach(d)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when any sampled column of the river's whole reach lies on another island's body, satellites or islets,
+     * on this island's own satellites or islets, or on a land bridge: there the density merge could put another contribution's
+     * ground over the water, and a column holds one water column. Cell lookups only, safe during a build.
+     */
+    private static boolean riverTouchesOtherIsland(CellularIslandDensityFunction.IslandLayout l, double[] d,
+            double[] core, double radius) {
+        int cellSize = SkyloreConfig.cellSize();
+        int minAlt = SkyloreConfig.minIslandAltitude();
+        int maxAlt = SkyloreConfig.maxIslandAltitude();
+        int minRad = SkyloreConfig.minIslandRadius();
+        int maxRad = SkyloreConfig.maxIslandRadius();
+        // Warped box of the whole reach: the core grown by the radius and the valley at double stretch.
+        double grow = radius + 2.0 * (RIVER_VALLEY + POND_REACH);
+        double minX = Double.MAX_VALUE;
+        double minZ = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxZ = -Double.MAX_VALUE;
+        for (int i = 0; i + 1 < core.length; i += 2) {
+            minX = Math.min(minX, core[i]);
+            maxX = Math.max(maxX, core[i]);
+            minZ = Math.min(minZ, core[i + 1]);
+            maxZ = Math.max(maxZ, core[i + 1]);
+        }
+        minX -= grow;
+        minZ -= grow;
+        maxX += grow;
+        maxZ += grow;
+        ArrayList<CellularIslandDensityFunction.IslandLayout> all = new ArrayList<>();
+        for (int ox = -1; ox <= 1; ox++) {
+            for (int oz = -1; oz <= 1; oz++) {
+                CellularIslandDensityFunction.IslandLayout other = IslandLayout.layoutForCell(l.cellX + ox, l.cellZ + oz,
+                        cellSize, minAlt, maxAlt, minRad, maxRad);
+                addByCell(all, other);
+            }
+        }
+        for (CellularIslandDensityFunction.IslandLayout other : IslandLayout.farLayoutsForCell(l.cellX, l.cellZ,
+                cellSize, minAlt, maxAlt, minRad, maxRad)) {
+            addByCell(all, other);
+        }
+        ArrayList<CellularIslandDensityFunction.IslandLayout> others = new ArrayList<>();
+        for (CellularIslandDensityFunction.IslandLayout other : all) {
+            if (other == l || (other.cellX == l.cellX && other.cellZ == l.cellZ)) {
+                continue;
+            }
+            double far = IslandLayout.layoutSkipRadius(other);
+            double cx = Math.max(minX, Math.min(maxX, other.centerX));
+            double cz = Math.max(minZ, Math.min(maxZ, other.centerZ));
+            if (Math.hypot(cx - other.centerX, cz - other.centerZ) < far) {
+                others.add(other);
+            }
+        }
+        ArrayList<CellularIslandDensityFunction.IslandLayout[]> bridges = new ArrayList<>();
+        // The island itself by cell: a cached lookup may hand back another instance of the same layout.
+        all.removeIf(o -> o.cellX == l.cellX && o.cellZ == l.cellZ);
+        all.add(l);
+        for (int i = 0; i < all.size(); i++) {
+            for (int j = i + 1; j < all.size(); j++) {
+                if (IslandLayout.isLandBridge(all.get(i), all.get(j))) {
+                    bridges.add(new CellularIslandDensityFunction.IslandLayout[] {all.get(i), all.get(j)});
+                }
+            }
+        }
+        boolean ownIslets = l.islets.length > 0;
+        if (others.isEmpty() && bridges.isEmpty() && !ownIslets) {
+            return false;
+        }
+        // Columns every few blocks over the valley around the path and over the pool's reach.
+        double half = d[RD_HALF];
+        double valley = half + RIVER_VALLEY;
+        double length = d[RD_LENGTH];
+        double[] verts = Arrays.copyOfRange(d, RD_HEADER, RD_HEADER + 3 * (int) d[RD_VERTS]);
+        for (double s = -valley; s <= length + valley; s += 3.0) {
+            double[] pt = pointAt(verts, Math.max(0.0, Math.min(length, s)));
+            double ex = s < 0 ? s : s > length ? s - length : 0.0;
+            double bx0 = pt[0] + pt[2] * ex;
+            double bz0 = pt[1] + pt[3] * ex;
+            for (double off = -valley; off <= valley; off += 3.0) {
+                if (blocked(l, others, bridges, bx0 - pt[3] * off, bz0 + pt[2] * off)) {
+                    return true;
+                }
+            }
+        }
+        double poolReach = pondReach(d[RD_POOL_R]);
+        for (double rr = 0.0; rr <= poolReach + 2.0; rr += 3.0) {
+            int m = Math.max(1, (int) Math.ceil(rr * Math.PI * 2.0 / 3.0));
+            for (int i = 0; i < m; i++) {
+                double b = i * (Math.PI * 2.0 / m);
+                if (blocked(l, others, bridges, d[RD_POOL_X] + Math.cos(b) * rr, d[RD_POOL_Z] + Math.sin(b) * rr)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Adds a layout unless one for the same cell is already there (lookups may return different instances). */
+    private static void addByCell(ArrayList<CellularIslandDensityFunction.IslandLayout> all,
+            CellularIslandDensityFunction.IslandLayout layout) {
+        if (layout == null) {
+            return;
+        }
+        for (CellularIslandDensityFunction.IslandLayout o : all) {
+            if (o.cellX == layout.cellX && o.cellZ == layout.cellZ) {
+                return;
+            }
+        }
+        all.add(layout);
+    }
+
+    private static boolean blocked(CellularIslandDensityFunction.IslandLayout l,
+            ArrayList<CellularIslandDensityFunction.IslandLayout> others,
+            ArrayList<CellularIslandDensityFunction.IslandLayout[]> bridges, double bx, double bz) {
+        int px = (int) Math.round(bx);
+        int pz = (int) Math.round(bz);
+        double wx = px + IslandLayout.warpOffsetX(px, pz);
+        double wz = pz + IslandLayout.warpOffsetZ(px, pz);
+        if (IslandLayout.onIslet(l, wx, wz)) {
+            return true;
+        }
+        // The island's own satellites are filled on any column past 1.1 base radii, and lobes reach further.
+        if (IslandLayout.hasSatellites(l)) {
+            double[] sats = l.satellites;
+            for (int o = 0; o < sats.length; o += IslandLayout.SATELLITE_STRIDE) {
+                double sdx = wx - sats[o];
+                double sdz = wz - sats[o + 1];
+                double rad = sats[o + 2] + 2.0;
+                if (sdx * sdx + sdz * sdz < rad * rad) {
+                    return true;
+                }
+            }
+        }
+        for (CellularIslandDensityFunction.IslandLayout o : others) {
+            if (IslandLayout.columnOnIslandOrExtra(o, wx, wz)) {
+                return true;
+            }
+        }
+        for (CellularIslandDensityFunction.IslandLayout[] b : bridges) {
+            if (IslandLayout.distanceToSegment(wx, wz, b[0].centerX, b[0].centerZ, b[1].centerX, b[1].centerZ)
+                    <= IslandLayout.LAND_BRIDGE_HALF_WIDTH + 2.0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Task 9: 0 to 4 per land island. */
@@ -680,15 +1702,15 @@ public final class IslandFeatures {
 
     // ---- column queries -----------------------------------------------------------------------------------
 
-    /** True on any SINKHOLE, GORGE, SPRING or POND footprint, padded by {@link #FEATURE_COLUMN_PAD}. */
+    /** True on any SINKHOLE, GORGE, SPRING, POND or RIVER footprint, padded by {@link #FEATURE_COLUMN_PAD}. */
     public static boolean isFeatureColumn(int x, int z) {
         return featureNear(x, z, FEATURE_COLUMN_PAD);
     }
 
     /**
-     * True when a SINKHOLE, GORGE, SPRING or POND footprint comes within reach blocks of the column: for a thing
-     * of radius R centred here, pass R plus any margin. Bounding boxes reject far sites before any path math.
-     * Ponds are measured in blocks, out to their bank.
+     * True when a SINKHOLE, GORGE, SPRING, POND or RIVER footprint comes within reach blocks of the column: for a
+     * thing of radius R centred here, pass R plus any margin. Bounding boxes reject far sites before any path math.
+     * Ponds and rivers are measured in blocks, out to their banks (a river's pool too).
      */
     public static boolean featureNear(int x, int z, double reach) {
         CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutContaining(x, z);
@@ -713,6 +1735,13 @@ public final class IslandFeatures {
             if (Type.of(s[o + TYPE]) == Type.POND) {
                 if (x > fp[f] - reach && z > fp[f + 1] - reach && x < fp[f + 2] + reach && z < fp[f + 3] + reach
                         && Math.hypot(x - s[o + HEADING], z - s[o + EXTRA_B]) < fp[f + 4] + reach) {
+                    return true;
+                }
+                continue;
+            }
+            if (Type.of(s[o + TYPE]) == Type.RIVER) {
+                if (x > fp[f] - reach && z > fp[f + 1] - reach && x < fp[f + 2] + reach && z < fp[f + 3] + reach
+                        && riverBankNear(riverData(s, o, paths), x, z, reach)) {
                     return true;
                 }
                 continue;
@@ -935,6 +1964,15 @@ public final class IslandFeatures {
             return true;
         }
 
+        /**
+         * Stores a data array (not a polyline) for the site just placed and puts its index in that site's extraB.
+         * Rivers keep their block-space path and levels this way.
+         */
+        void attachData(double[] data) {
+            sites[(count - 1) * STRIDE + EXTRA_B] = paths.size();
+            paths.add(data);
+        }
+
         /** Why the last {@link #tryPlace} failed, or null if it succeeded. */
         Reject lastReject() {
             return lastReject;
@@ -1011,36 +2049,6 @@ public final class IslandFeatures {
             }
             double n = dist / eff;
             return IslandSurface.baseTop(layout, bx, bz, wx, wz, n, angle, Math.cos(n * (Math.PI / 2.0)));
-        }
-
-        /**
-         * True when the noise river {@link IslandSurface#top} still carves on river islands comes within reach
-         * blocks of column (x, z), sampled every 3 blocks with a wider threshold than the carve to cover the gaps.
-         */
-        boolean crossesNoiseRiver(int x, int z, double reach) {
-            int a = layout.archetype;
-            if (a == 1 || a == 4 || a == 5 || !IslandVolume.islandHasRiver(layout)) {
-                return false;
-            }
-            for (double ox = -reach; ox <= reach; ox += 3.0) {
-                for (double oz = -reach; oz <= reach; oz += 3.0) {
-                    if (ox * ox + oz * oz > reach * reach) {
-                        continue;
-                    }
-                    int bx = (int) Math.round(x + ox);
-                    int bz = (int) Math.round(z + oz);
-                    double wx = bx + IslandLayout.warpOffsetX(bx, bz);
-                    double wz = bz + IslandLayout.warpOffsetZ(bx, bz);
-                    if (normDist(wx, wz) >= 0.6) {
-                        continue;
-                    }
-                    double n = Math.abs(CellularIslandDensityFunction.FastNoise.noise2D(wx * 0.012 + 500, wz * 0.012 + 500, 701));
-                    if (n < 0.12) {
-                        return true;
-                    }
-                }
-            }
-            return false;
         }
 
         double normDist(double x, double z) {

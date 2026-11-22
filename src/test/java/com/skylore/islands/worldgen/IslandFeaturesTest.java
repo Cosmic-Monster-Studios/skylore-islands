@@ -4,6 +4,7 @@ import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.IslandFeatures.Reject;
 import com.skylore.islands.worldgen.IslandFeatures.Type;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
@@ -397,10 +398,42 @@ class IslandFeaturesTest {
         assertTrue(mean >= 0.45 && mean <= 2.1, "POND mean " + total + "/" + eligible + " = " + mean);
     }
 
-    @Disabled("Task 6 enables this once rivers are generated")
     @Test
     void riverRatesMatch() {
-        assertShareWithSite(Type.RIVER, 1.0 / 2.0); // 1 in 2 of baseRadius >= 75
+        // Controller ruling (Task 6): every eligible island (baseRadius >= 75, no through-arch, not a bowl) tries a
+        // river and containment and shape rules stay as they are. Default-config domes are steep, so this is a
+        // regression band around the measured mean (about 0.15); the pack-config test below holds the real target.
+        double mean = riverMean("default");
+        assertTrue(mean >= 0.12 && mean <= 0.5, "RIVER mean on default config " + mean);
+    }
+
+    @Test
+    void riverRatesMatchOnPackConfig() {
+        // Controller ruling (Task 6): under the pack's config (cell 512, altitude 60-260, radius 65-230) the mean
+        // must lie in [0.2, 0.9] rivers per eligible island.
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        double mean = riverMean("pack");
+        assertTrue(mean >= 0.2 && mean <= 0.9, "RIVER mean on pack config " + mean);
+    }
+
+    @AfterEach
+    void clearConfig() {
+        SkyloreConfig.clearTestOverride();
+    }
+
+    private static double riverMean(String config) {
+        int eligible = 0;
+        int total = 0;
+        for (IslandLayout l : layouts(RATE_LAYOUTS)) {
+            if (IslandFeatures.eligible(Type.RIVER, l)) {
+                eligible++;
+                total += count(IslandFeatures.sites(l), Type.RIVER);
+            }
+        }
+        assertTrue(eligible > 30, "too few eligible islands: " + eligible);
+        double mean = total / (double) eligible;
+        System.out.println("RIVER mean on " + config + " config: " + total + "/" + eligible + " = " + mean);
+        return mean;
     }
 
     @Disabled("Task 7 enables this once sinkholes are generated")

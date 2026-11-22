@@ -9,6 +9,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class IslandSurfaceTest {
 
+    /**
+     * River water sits on the terrain the game builds (the bed is the shaped top), never above the natural
+     * ground, and never deeper under it than the valley's cut, on the islands whose surface the archetype
+     * modifiers change most (terraces, ridges).
+     */
     @Test
     void riverWaterMatchesTerrainOnModifiedIslands() {
         TerrainProbe.useSeed(TerrainProbe.SEED);
@@ -17,21 +22,31 @@ class IslandSurfaceTest {
         assertNotNull(terraced, "no terraced island with a river");
         assertNotNull(ridged, "no ridged island with a river");
         for (IslandLayout l : new IslandLayout[] {terraced, ridged}) {
+            double[] s = IslandFeatures.sites(l);
             int checked = 0;
-            for (int x = l.centerX - l.baseRadius; x <= l.centerX + l.baseRadius; x++) {
-                for (int z = l.centerZ - l.baseRadius; z <= l.centerZ + l.baseRadius; z++) {
-                    CellularIslandDensityFunction.WaterColumn w = IslandWater.waterColumnAt(x, z);
-                    if (w == null || w.oceanBowl) {
-                        continue;
+            for (int o = 0; o < s.length; o += IslandFeatures.STRIDE) {
+                if ((int) s[o] != IslandFeatures.Type.RIVER.ordinal()) {
+                    continue;
+                }
+                double[] d = IslandFeatures.riverData(s, o, IslandFeatures.paths(l));
+                for (int x = (int) d[IslandFeatures.RD_MIN_X]; x <= d[IslandFeatures.RD_MAX_X]; x++) {
+                    for (int z = (int) d[IslandFeatures.RD_MIN_Z]; z <= d[IslandFeatures.RD_MAX_Z]; z++) {
+                        int part = IslandFeatures.riverPart(d, x, z);
+                        if (part != IslandFeatures.RIVER_CHANNEL && part != IslandFeatures.RIVER_POOL) {
+                            continue;
+                        }
+                        CellularIslandDensityFunction.WaterColumn w = IslandWater.waterColumnAt(x, z);
+                        double[] g = geometry(l, x, z);
+                        assertNotNull(w, "no water on the river at " + x + "," + z);
+                        assertNotNull(g);
+                        double natural = l.altitude + IslandSurface.baseTop(l, x, z, g[0], g[1], g[2], g[3], g[4]);
+                        double top = l.altitude + IslandSurface.top(l, x, z, g[0], g[1], g[2], g[3], g[4]);
+                        String at = "arch " + l.archetype + " at " + x + "," + z + " water " + w.waterLevel + " natural " + natural;
+                        assertEquals((int) Math.floor(top), w.seabedY, at);
+                        assertTrue(w.waterLevel <= natural + 1.0, "perched water: " + at);
+                        assertTrue(w.waterLevel >= natural - 12.0, "water in a canyon: " + at);
+                        checked++;
                     }
-                    double[] g = geometry(l, x, z);
-                    if (g == null) {
-                        continue;
-                    }
-                    double top = l.altitude + IslandSurface.baseTop(l, x, z, g[0], g[1], g[2], g[3], g[4]);
-                    checked++;
-                    assertTrue(w.waterLevel <= top && w.waterLevel >= top - 2,
-                            "arch " + l.archetype + " at " + x + "," + z + " water " + w.waterLevel + " vs top " + top);
                 }
             }
             assertTrue(checked > 20, "barely any river columns on archetype " + l.archetype + ": " + checked);
@@ -71,7 +86,7 @@ class IslandSurfaceTest {
                             IslandVolume.ColumnContrib c = new IslandVolume.ColumnContrib();
                             c.smoothHoriz = g[2];
                             IslandVolume.fillBodyThickness(c, l, wx, wz, x, z, g[3], g[5], g[0]);
-                            // Feature shaping (ponds) is applied on top of the old formula, as in IslandSurface.top.
+                            // Feature shaping (ponds, rivers) is applied on top of the old formula, as in IslandSurface.top.
                             double old = IslandFeatures.surfaceAdjust(l, x, z, wx, wz,
                                     oldTopThickness(l, wx, wz, x, z, g[3], g[5], g[0], g[2]));
                             assertEquals(old, c.topThickness, 0.0, "arch " + l.archetype + " salt " + salt + " at " + x + "," + z);
@@ -189,7 +204,7 @@ class IslandSurfaceTest {
         return oldTopThickness(layout, wx, wz, x, z, angle, phase1, normDist, smoothHoriz, true);
     }
 
-    /** The same surface with step shaping off, river carving included. */
+    /** The same surface with step shaping off (and no feature shaping). */
     private static double unsteppedTop(IslandLayout layout, double wx, double wz, int x, int z, double angle,
             double phase1, double normDist, double smoothHoriz) {
         return oldTopThickness(layout, wx, wz, x, z, angle, phase1, normDist, smoothHoriz, false);
@@ -258,18 +273,8 @@ class IslandSurfaceTest {
             if (IslandVolume.hasAshPlateau(layout)) {
                 baseTop *= 0.55;
             }
-            baseTop = steps ? IslandSurface.applySteps(layout, x, z, baseTop, smoothHoriz) : baseTop;
-            boolean hasRiver = ((cellHash >> 9) & 3) == 0 && layout.baseRadius >= 75;
-            if (hasRiver && normDist < 0.55) {
-                double riverNoise = Math.abs(FastNoise.noise2D(wx * 0.012 + 500, wz * 0.012 + 500, 701));
-                if (riverNoise < 0.07) {
-                    topThickness = baseTop - 4.5 * (1.0 - riverNoise / 0.07) * (1.0 - normDist / 0.55);
-                } else {
-                    topThickness = baseTop;
-                }
-            } else {
-                topThickness = baseTop;
-            }
+            // The old noise river carving is gone: rivers are feature sites now, shaped by surfaceAdjust.
+            topThickness = steps ? IslandSurface.applySteps(layout, x, z, baseTop, smoothHoriz) : baseTop;
         }
         return topThickness;
     }

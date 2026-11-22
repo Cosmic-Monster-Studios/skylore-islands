@@ -458,8 +458,12 @@ public final class IslandVolume {
                 && ((layout.cellHash >> 26) & 1) == 0;
     }
 
+    /**
+     * True when the layout has a RIVER feature site. Rivers never go on islands with a through-arch, so on those
+     * (and on any layout that cannot carry one) this answers without building the sites.
+     */
     public static boolean islandHasRiver(CellularIslandDensityFunction.IslandLayout layout) {
-        return ((layout.cellHash >> 9) & 3) == 0 && layout.baseRadius >= 75;
+        return IslandFeatures.eligible(IslandFeatures.Type.RIVER, layout) && IslandFeatures.hasSite(layout, IslandFeatures.Type.RIVER);
     }
 
     public static double surfaceNoise2D(int x, int z) {

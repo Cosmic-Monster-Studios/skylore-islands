@@ -180,7 +180,7 @@ public final class IslandWater {
         double normDist = dist / effectiveRadius;
         double smoothHoriz = Math.cos(normDist * (Math.PI / 2.0));
 
-        // Ponds first: their columns sit inside land the river and swamp checks would otherwise read.
+        // Feature water (ponds, rivers) first: their columns sit inside land the swamp check would otherwise read.
         WaterColumn pond = IslandFeatures.waterColumn(layout, x, z, wx, wz);
         if (pond != null) {
             return pond;
@@ -203,17 +203,6 @@ public final class IslandWater {
                 int poolBed = (int) Math.floor(altitude + baseTop - poolDepth);
                 int poolWater = (int) Math.floor(altitude + baseTop);
                 return new WaterColumn(poolBed, poolWater, false);
-            }
-        }
-        // Terrain only carves rivers on islands that are not bowl, caldera or swamp.
-        if (archetype != 4 && archetype != 1 && archetype != 5 && normDist < 0.55 && IslandVolume.islandHasRiver(layout)) {
-            double riverNoise = Math.abs(FastNoise.noise2D(wx * 0.012 + 500, wz * 0.012 + 500, 701));
-            if (riverNoise < 0.07) {
-                double baseTop = IslandSurface.baseTop(layout, x, z, wx, wz, normDist, angle, smoothHoriz);
-                double riverDepth = 4.5 * (1.0 - riverNoise / 0.07) * (1.0 - normDist / 0.55);
-                int riverBed = (int) Math.floor(altitude + baseTop - riverDepth);
-                int riverWater = (int) Math.floor(altitude + baseTop - 1.0);
-                return new WaterColumn(riverBed, riverWater, false);
             }
         }
         return null;
