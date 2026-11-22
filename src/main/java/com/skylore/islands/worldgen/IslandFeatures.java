@@ -81,6 +81,47 @@ public final class IslandFeatures {
     public static final double FEATURE_COLUMN_PAD = 3.0;
     /** Default search radius in cells for {@link #nearest}. */
     public static final int NEAREST_CELLS = 8;
+    /** Candidate positions a generator tries per rolled feature before giving the roll up. */
+    static final int FEATURE_TRIES = 6;
+
+    // Ponds. The island warp stretches distances by 0.3x to 2x over a pond's width, so a pond is drawn in block
+    // space around its centre column: HEADING and EXTRA_B hold that column's x and z, EXTRA_A the base radius.
+    // X and Z are the column's warped position and RADIUS the warped distance that covers all of the pond's
+    // shaping, so the placer's rules see its true extent. Depth and outline phase are hashed from the column.
+    public static final double POND_MIN_RADIUS = 6.0;
+    public static final double POND_MAX_RADIUS = 14.0;
+    /** The outline swings this fraction either side of the base radius. */
+    public static final double POND_WOBBLE = 0.2;
+    public static final double POND_MIN_DEPTH = 2.0;
+    public static final double POND_MAX_DEPTH = 5.0;
+    /** Rim points, at this multiple of the outline, set the level one block under the lowest. */
+    public static final double POND_RIM = 1.15;
+    public static final int POND_RIM_POINTS = 24;
+    /** Dry columns this far past the shore still get a water column, for its floor patch. */
+    public static final double POND_SHORE_RING = 2.0;
+    /** Past the shore the ground stays at least a block over the level for this far, then falls away. */
+    public static final double POND_BANK = 4.0;
+    public static final double POND_BANK_FALL = 1.0;
+    /** Ground higher than the bank is cut back to this slope (blocks up per block out). */
+    public static final double POND_CUT_SLOPE = 2.0;
+    /** All shaping ends this far past the shore, fading back to natural ground over the last POND_FADE blocks. */
+    public static final double POND_REACH = 8.0;
+    public static final double POND_FADE = 3.0;
+    /** Where the fade starts, natural ground may sit this far under the bank floor or over the cut. */
+    private static final double POND_DAM_SLACK = 2.5;
+    private static final double POND_CUT_SLACK = 3.5;
+    /** 3D noise scale near a pond: POND_DAMP inside POND_DAMP_INNER radii, back to 1 at POND_DAMP_OUTER radii. */
+    public static final double POND_DAMP = 0.25;
+    public static final double POND_DAMP_INNER = 1.6;
+    public static final double POND_DAMP_OUTER = 2.2;
+    private static final int POND_MAX_ROLL = 3;
+    /** How much the warp typically widens a pond's warped cover over its block radius (measured, about 1.6). */
+    private static final double POND_TYPICAL_STRETCH = 1.6;
+    private static final int POND_NOISE_SEED = 1201;
+    /** Radius of the circle the outline noise is read around: about three lobes per pond. */
+    private static final double POND_WOBBLE_FREQ = 1.3;
+    /** noise2D seldom leaves +-0.7, so it is stretched to use the whole wobble. */
+    private static final double POND_NOISE_SPAN = 0.7;
 
     private static final long SITE_SALT = 0x5EEDF00DL;
     private static final double[] NO_SITES = new double[0];
@@ -231,8 +272,377 @@ public final class IslandFeatures {
     private static void placeSprings(Placer p, SplittableRandom rng) {
     }
 
-    /** Task 5: 0 to 3 per land island. */
+    /**
+     * 0 to 3 ponds per land island, each roll trying up to {@link #FEATURE_TRIES} positions. A candidate is drawn
+     * in warped space, moved onto its nearest column, and must then pass the shared rules with a radius covering
+     * its whole shaping, and the terrain check in {@link #pondLevel}, which sets its water level.
+     */
     private static void placePonds(Placer p, SplittableRandom rng) {
+        CellularIslandDensityFunction.IslandLayout l = p.layout;
+        int rolls = rng.nextInt(POND_MAX_ROLL + 1);
+        for (int i = 0; i < rolls; i++) {
+            for (int t = 0; t < FEATURE_TRIES; t++) {
+                double r = POND_MIN_RADIUS + rng.nextDouble() * (POND_MAX_RADIUS - POND_MIN_RADIUS);
+                double reach = pondReach(r);
+                double a = rng.nextDouble() * (Math.PI * 2.0);
+                double eff = p.effectiveRadius(Math.cos(a), Math.sin(a));
+                // Draw only where the footprint can fit; the placer still checks it exactly.
+                // The disc's far side meets the island edge where the outline is narrowest nearby, not at this angle.
+                double cover = POND_TYPICAL_STRETCH * (r * (1.0 + POND_WOBBLE) + POND_BANK) + 2.0;
+                double nearMin = eff;
+                for (int k = -4; k <= 4; k++) {
+                    double b = a + k * 0.15;
+                    nearMin = Math.min(nearMin, p.effectiveRadius(Math.cos(b), Math.sin(b)));
+                }
+                double maxNorm = Math.min(WATER_MAX_NORM, (FOOTPRINT_MAX_NORM * nearMin - cover) / eff);
+                if (maxNorm <= WATER_MIN_NORM) {
+                    continue;
+                }
+                double n = WATER_MIN_NORM + rng.nextDouble() * (maxNorm - WATER_MIN_NORM);
+                double x = l.centerX + Math.cos(a) * n * eff;
+                double z = l.centerZ + Math.sin(a) * n * eff;
+                // Cheap rules first, before the unwarp.
+                if (p.check(Type.POND, x, z, reach * 0.5, WATER_MIN_NORM, WATER_MAX_NORM, null) != null) {
+                    continue;
+                }
+                long[] c = IslandLayout.unwarp(x, z);
+                int bx = (int) c[0];
+                int bz = (int) c[1];
+                double wx = bx + IslandLayout.warpOffsetX(bx, bz);
+                double wz = bz + IslandLayout.warpOffsetZ(bx, bz);
+                double radius = warpedCover(bx, bz, wx, wz, r * (1.0 + POND_WOBBLE) + POND_BANK);
+                if (p.check(Type.POND, wx, wz, radius, WATER_MIN_NORM, WATER_MAX_NORM, null) != null) {
+                    continue;
+                }
+                if (pondTooClose(p, bx, bz, reach) || touchesOtherIsland(l, bx, bz, wx, wz, warpedCover(bx, bz, wx, wz, reach), reach)) {
+                    continue;
+                }
+                double level = pondLevel(p, bx, bz, r);
+                if (Double.isNaN(level)) {
+                    continue;
+                }
+                if (p.tryPlace(Type.POND, wx, wz, radius, WATER_MIN_NORM, WATER_MAX_NORM, level, bx, r, bz, null)) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /** True when this pond's shaping would meet an earlier pond's: both reaches, in blocks, must stay apart. */
+    private static boolean pondTooClose(Placer p, int bx, int bz, double reach) {
+        double[] s = p.sites;
+        for (int o = 0; o < p.count * STRIDE; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.POND.ordinal()) {
+                continue;
+            }
+            double need = reach + pondReach(s[o + EXTRA_A]);
+            double dx = bx - s[o + HEADING];
+            double dz = bz - s[o + EXTRA_B];
+            if (dx * dx + dz * dz < need * need) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when another island's body, satellites or islets cover any sampled column of the block disc of radius
+     * reach around (bx, bz). Islands can overlap at different heights and a column holds one water column, so
+     * ponds keep clear. Looks up layouts by cell only, never by column, so it is safe during a build.
+     */
+    private static boolean touchesOtherIsland(CellularIslandDensityFunction.IslandLayout l, int bx, int bz,
+            double wx, double wz, double warpedRadius, double reach) {
+        int cellSize = SkyloreConfig.cellSize();
+        int minAlt = SkyloreConfig.minIslandAltitude();
+        int maxAlt = SkyloreConfig.maxIslandAltitude();
+        int minRad = SkyloreConfig.minIslandRadius();
+        int maxRad = SkyloreConfig.maxIslandRadius();
+        int cellX = Math.floorDiv((int) wx, cellSize);
+        int cellZ = Math.floorDiv((int) wz, cellSize);
+        for (int ox = -1; ox <= 1; ox++) {
+            for (int oz = -1; oz <= 1; oz++) {
+                CellularIslandDensityFunction.IslandLayout other = IslandLayout.layoutForCell(cellX + ox, cellZ + oz,
+                        cellSize, minAlt, maxAlt, minRad, maxRad);
+                if (covers(other, l, bx, bz, wx, wz, warpedRadius, reach)) {
+                    return true;
+                }
+            }
+        }
+        for (CellularIslandDensityFunction.IslandLayout other : IslandLayout.farLayoutsForCell(cellX, cellZ,
+                cellSize, minAlt, maxAlt, minRad, maxRad)) {
+            if (covers(other, l, bx, bz, wx, wz, warpedRadius, reach)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean covers(CellularIslandDensityFunction.IslandLayout other, CellularIslandDensityFunction.IslandLayout self,
+            int bx, int bz, double wx, double wz, double warpedRadius, double reach) {
+        if (other == null || other == self || (other.cellX == self.cellX && other.cellZ == self.cellZ)) {
+            return false;
+        }
+        double far = IslandLayout.layoutSkipRadius(other) + warpedRadius;
+        double dx = wx - other.centerX;
+        double dz = wz - other.centerZ;
+        if (dx * dx + dz * dz >= far * far) {
+            return false;
+        }
+        // Rings every few blocks out to the reach, about 3 blocks apart along each ring.
+        for (double rr = 0.0; rr <= reach + 2.0; rr += 3.0) {
+            int n = Math.max(1, (int) Math.ceil(rr * Math.PI * 2.0 / 3.0));
+            for (int i = 0; i < n; i++) {
+                double a = i * (Math.PI * 2.0 / n);
+                int px = (int) Math.round(bx + Math.cos(a) * rr);
+                int pz = (int) Math.round(bz + Math.sin(a) * rr);
+                if (IslandLayout.columnOnIslandOrExtra(other, px + IslandLayout.warpOffsetX(px, pz), pz + IslandLayout.warpOffsetZ(px, pz))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Block distance from a pond's centre at which all its shaping has ended, whatever the outline does. */
+    static double pondReach(double r) {
+        return r * (1.0 + POND_WOBBLE) + POND_REACH;
+    }
+
+    /** The largest warped distance from (wx, wz) to the block circle of radius reach around (bx, bz), plus slack. */
+    private static double warpedCover(int bx, int bz, double wx, double wz, double reach) {
+        double max = 0.0;
+        for (int i = 0; i < CIRCLE_SAMPLES; i++) {
+            double a = i * (Math.PI * 2.0 / CIRCLE_SAMPLES);
+            int px = (int) Math.round(bx + Math.cos(a) * reach);
+            int pz = (int) Math.round(bz + Math.sin(a) * reach);
+            max = Math.max(max, Math.hypot(px + IslandLayout.warpOffsetX(px, pz) - wx, pz + IslandLayout.warpOffsetZ(px, pz) - wz));
+        }
+        // Rounding to whole columns and the gaps between samples.
+        return max + 2.0;
+    }
+
+    /**
+     * The pond's water level, or NaN when the ground there would need a tall dam or cut. The level is one block
+     * under the lowest of {@link #POND_RIM_POINTS} rim points at {@link #POND_RIM} times the outline. Points are
+     * offsets in blocks from the centre column, so one unwarp (the caller's) serves them all.
+     */
+    private static double pondLevel(Placer p, int bx, int bz, double r) {
+        CellularIslandDensityFunction.IslandLayout l = p.layout;
+        double phase = pondPhase(bx, bz);
+        double depth = pondDepth(bx, bz);
+        double rimMin = Double.MAX_VALUE;
+        for (int i = 0; i < POND_RIM_POINTS; i++) {
+            double a = i * (Math.PI * 2.0 / POND_RIM_POINTS);
+            double cos = Math.cos(a);
+            double sin = Math.sin(a);
+            double d = POND_RIM * pondOutline(r, phase, cos, sin);
+            rimMin = Math.min(rimMin, l.altitude + p.baseTopAt(bx + cos * d, bz + sin * d));
+        }
+        if (rimMin == Double.NEGATIVE_INFINITY) {
+            return Double.NaN;
+        }
+        double level = Math.floor(rimMin) - 1.0;
+        double ld = level - l.altitude;
+        // Where the fade starts, natural ground must sit near the bank limits, so the fade back to it stays gentle
+        // and the bank, not the fade, decides the shape.
+        double fadeFrom = POND_REACH - POND_FADE;
+        double lo = ld + 1.0 - POND_BANK_FALL * (fadeFrom - POND_BANK);
+        double hi = ld + 1.0 + POND_CUT_SLOPE * fadeFrom;
+        for (int i = 0; i < 32; i++) {
+            double a = i * (Math.PI * 2.0 / 32);
+            double cos = Math.cos(a);
+            double sin = Math.sin(a);
+            double d = pondOutline(r, phase, cos, sin) + fadeFrom;
+            double t = p.baseTopAt(bx + cos * d, bz + sin * d);
+            if (t < lo - POND_DAM_SLACK || t > hi + POND_CUT_SLACK) {
+                return Double.NaN;
+            }
+        }
+        // Inside, natural ground may dip a little under the bed but no further: deep holes would undercut the bank.
+        for (int i = 0; i <= 12; i++) {
+            double a = i * (Math.PI * 2.0 / 12);
+            double f = i == 12 ? 0.0 : 0.5;
+            double d = f * pondOutline(r, phase, Math.cos(a), Math.sin(a));
+            if (p.baseTopAt(bx + Math.cos(a) * d, bz + Math.sin(a) * d) < ld - depth * (1.0 - f * f) - 2.0) {
+                return Double.NaN;
+            }
+        }
+        if (p.crossesNoiseRiver(bx, bz, pondReach(r))) {
+            return Double.NaN;
+        }
+        return level;
+    }
+
+    // ---- pond shape ---------------------------------------------------------------------------------------
+
+    /** Centre depth of a pond in [2, 5], hashed from its centre column. */
+    static double pondDepth(double[] s, int o) {
+        return pondDepth((int) s[o + HEADING], (int) s[o + EXTRA_B]);
+    }
+
+    private static double pondDepth(int bx, int bz) {
+        return POND_MIN_DEPTH + columnHash(bx, bz, 0x9E3779B97F4A7C15L) * (POND_MAX_DEPTH - POND_MIN_DEPTH);
+    }
+
+    private static double pondPhase(int bx, int bz) {
+        return columnHash(bx, bz, 0xC2B2AE3D27D4EB4FL) * 256.0;
+    }
+
+    /** A uniform value in [0, 1) from a column and a salt. */
+    private static double columnHash(int x, int z, long salt) {
+        long h = (x * 0x632BE59BD9B4E019L) ^ (z * 0x8CB92BA72F3D8DD7L) ^ salt;
+        h ^= h >>> 33;
+        h *= 0xFF51AFD7ED558CCDL;
+        h ^= h >>> 33;
+        h *= 0xC4CEB9FE1A85EC53L;
+        h ^= h >>> 33;
+        return (h >>> 11) * 0x1.0p-53;
+    }
+
+    /**
+     * Outline radius of a pond toward the unit direction (cos, sin), in blocks: the base radius wobbled by up to
+     * {@link #POND_WOBBLE} with 2D noise read around a circle, so the outline closes on itself.
+     */
+    static double pondOutline(double[] s, int o, double cos, double sin) {
+        return pondOutline(s[o + EXTRA_A], pondPhase((int) s[o + HEADING], (int) s[o + EXTRA_B]), cos, sin);
+    }
+
+    private static double pondOutline(double r, double phase, double cos, double sin) {
+        double n = CellularIslandDensityFunction.FastNoise.noise2D(cos * POND_WOBBLE_FREQ + phase,
+                sin * POND_WOBBLE_FREQ + phase, POND_NOISE_SEED) / POND_NOISE_SPAN;
+        return r * (1.0 + POND_WOBBLE * Math.max(-1.0, Math.min(1.0, n)));
+    }
+
+    /**
+     * The surface thickness at column (x, z) with ponds cut in, for {@link IslandSurface#top}. Inside the outline
+     * the bed sits below the water level by depth * (1 - (d/r)^2), never above the natural ground. Past the shore
+     * the ground is held between a floor one block over the level (falling away after {@link #POND_BANK}) and a
+     * bank that climbs {@link #POND_CUT_SLOPE} blocks per block, then fades back to natural ground by
+     * {@link #POND_REACH}. Ponds work in block space (see the pond constants) and read x and z; the warped point
+     * is there for features that live in warped space.
+     */
+    public static double surfaceAdjust(CellularIslandDensityFunction.IslandLayout l, int x, int z, double wx, double wz,
+            double top) {
+        double[] s = sites(l);
+        if (s.length == 0) {
+            return top;
+        }
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.POND.ordinal()) {
+                continue;
+            }
+            double dx = x - s[o + HEADING];
+            double dz = z - s[o + EXTRA_B];
+            double dSq = dx * dx + dz * dz;
+            double reach = pondReach(s[o + EXTRA_A]);
+            if (dSq >= reach * reach) {
+                continue;
+            }
+            // The placer radius covers the whole reach, so no two ponds shape one column.
+            return shapePond(s, o, l.altitude, dx, dz, Math.sqrt(dSq), top);
+        }
+        return top;
+    }
+
+    private static double shapePond(double[] s, int o, int altitude, double dx, double dz, double d, double top) {
+        double cos = d > 1e-9 ? dx / d : 1.0;
+        double sin = d > 1e-9 ? dz / d : 0.0;
+        double rw = pondOutline(s, o, cos, sin);
+        double ld = s[o + LEVEL] - altitude;
+        double out = d - rw;
+        if (out < 0.0) {
+            double f = d / rw;
+            return Math.min(top, ld - pondDepth(s, o) * (1.0 - f * f));
+        }
+        if (out >= POND_REACH) {
+            return top;
+        }
+        double lo = ld + 1.0 - POND_BANK_FALL * Math.max(0.0, out - POND_BANK);
+        double hi = ld + 1.0 + POND_CUT_SLOPE * out;
+        double shaped = Math.max(lo, Math.min(hi, top));
+        double fadeFrom = POND_REACH - POND_FADE;
+        if (out <= fadeFrom) {
+            return shaped;
+        }
+        double t = (out - fadeFrom) / POND_FADE;
+        t = t * t * (3.0 - 2.0 * t);
+        return shaped + (top - shaped) * t;
+    }
+
+    /**
+     * The pond water column here, or null. Columns inside the outline hold water from their bed up to the level.
+     * Dry columns up to {@link #POND_SHORE_RING} past the shore also get a column, with the bed at most one block
+     * over the level: noise fill lays its floor patch under every water column, which seals the shore wherever
+     * interpolation would leave the bank a block short. Consulted before river and swamp water.
+     */
+    public static CellularIslandDensityFunction.WaterColumn waterColumn(CellularIslandDensityFunction.IslandLayout l,
+            int x, int z, double wx, double wz) {
+        double[] s = sites(l);
+        if (s.length == 0) {
+            return null;
+        }
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.POND.ordinal()) {
+                continue;
+            }
+            double dx = x - s[o + HEADING];
+            double dz = z - s[o + EXTRA_B];
+            double dSq = dx * dx + dz * dz;
+            double reach = s[o + EXTRA_A] * (1.0 + POND_WOBBLE) + POND_SHORE_RING;
+            if (dSq >= reach * reach) {
+                continue;
+            }
+            double d = Math.sqrt(dSq);
+            double rw = pondOutline(s, o, d > 1e-9 ? dx / d : 1.0, d > 1e-9 ? dz / d : 0.0);
+            if (d - rw >= POND_SHORE_RING) {
+                return null;
+            }
+            double ldx = wx - l.centerX;
+            double ldz = wz - l.centerZ;
+            double dist = Math.sqrt(ldx * ldx + ldz * ldz);
+            double angle = Math.atan2(ldz, ldx);
+            double eff = l.baseRadius * IslandVolume.getShapeMod(l.archetype, angle,
+                    ((l.cellHash >> 16) & 0xFF) * 0.025, ((l.cellHash >> 24) & 0xFF) * 0.025);
+            if (dist >= eff) {
+                return null;
+            }
+            double normDist = dist / eff;
+            double top = IslandSurface.top(l, x, z, wx, wz, normDist, angle, Math.cos(normDist * (Math.PI / 2.0)));
+            int level = (int) s[o + LEVEL];
+            int bed = Math.min((int) Math.floor(l.altitude + top), level + 1);
+            return new CellularIslandDensityFunction.WaterColumn(bed, level, false);
+        }
+        return null;
+    }
+
+    /**
+     * Scale for the 3D detail noise at column (x, z), 1 being full noise: {@link #POND_DAMP} within
+     * {@link #POND_DAMP_INNER} pond radii of a pond centre, ramping back to 1 at {@link #POND_DAMP_OUTER} radii.
+     */
+    public static double noiseDamping(CellularIslandDensityFunction.IslandLayout l, int x, int z, double wx, double wz) {
+        double[] s = sites(l);
+        if (s.length == 0) {
+            return 1.0;
+        }
+        double scale = 1.0;
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.POND.ordinal()) {
+                continue;
+            }
+            double r = s[o + EXTRA_A];
+            double outer = POND_DAMP_OUTER * r;
+            double dx = x - s[o + HEADING];
+            double dz = z - s[o + EXTRA_B];
+            double dSq = dx * dx + dz * dz;
+            if (dSq >= outer * outer) {
+                continue;
+            }
+            double inner = POND_DAMP_INNER * r;
+            double d = Math.sqrt(dSq);
+            double here = d <= inner ? POND_DAMP : POND_DAMP + (1.0 - POND_DAMP) * (d - inner) / (outer - inner);
+            scale = Math.min(scale, here);
+        }
+        return scale;
     }
 
     /** Task 9: 0 to 4 per land island. */
@@ -548,6 +958,57 @@ public final class IslandFeatures {
             return layout.baseRadius * IslandVolume.getShapeMod(layout.archetype, Math.atan2(dz, dx), phase1, phase2);
         }
 
+        /**
+         * {@link IslandSurface#baseTop} at the column nearest block point (x, z), or negative infinity off the
+         * island body. Reads only noise, never column caches, so it is safe during a build.
+         */
+        double baseTopAt(double x, double z) {
+            int bx = (int) Math.floor(x + 0.5);
+            int bz = (int) Math.floor(z + 0.5);
+            double wx = bx + IslandLayout.warpOffsetX(bx, bz);
+            double wz = bz + IslandLayout.warpOffsetZ(bx, bz);
+            double dx = wx - layout.centerX;
+            double dz = wz - layout.centerZ;
+            double dist = Math.sqrt(dx * dx + dz * dz);
+            double angle = Math.atan2(dz, dx);
+            double eff = layout.baseRadius * IslandVolume.getShapeMod(layout.archetype, angle, phase1, phase2);
+            if (dist >= eff) {
+                return Double.NEGATIVE_INFINITY;
+            }
+            double n = dist / eff;
+            return IslandSurface.baseTop(layout, bx, bz, wx, wz, n, angle, Math.cos(n * (Math.PI / 2.0)));
+        }
+
+        /**
+         * True when the noise river {@link IslandSurface#top} still carves on river islands comes within reach
+         * blocks of column (x, z), sampled every 3 blocks with a wider threshold than the carve to cover the gaps.
+         */
+        boolean crossesNoiseRiver(int x, int z, double reach) {
+            int a = layout.archetype;
+            if (a == 1 || a == 4 || a == 5 || !IslandVolume.islandHasRiver(layout)) {
+                return false;
+            }
+            for (double ox = -reach; ox <= reach; ox += 3.0) {
+                for (double oz = -reach; oz <= reach; oz += 3.0) {
+                    if (ox * ox + oz * oz > reach * reach) {
+                        continue;
+                    }
+                    int bx = (int) Math.round(x + ox);
+                    int bz = (int) Math.round(z + oz);
+                    double wx = bx + IslandLayout.warpOffsetX(bx, bz);
+                    double wz = bz + IslandLayout.warpOffsetZ(bx, bz);
+                    if (normDist(wx, wz) >= 0.6) {
+                        continue;
+                    }
+                    double n = Math.abs(CellularIslandDensityFunction.FastNoise.noise2D(wx * 0.012 + 500, wz * 0.012 + 500, 701));
+                    if (n < 0.12) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         double normDist(double x, double z) {
             double dx = x - layout.centerX;
             double dz = z - layout.centerZ;
@@ -558,8 +1019,10 @@ public final class IslandFeatures {
         private double maxCircleNorm(double x, double z, double radius) {
             double r = radius + CIRCLE_SLACK;
             double max = 0.0;
-            for (int i = 0; i < CIRCLE_SAMPLES; i++) {
-                double a = i * (Math.PI * 2.0 / CIRCLE_SAMPLES);
+            // At least one sample per 2 blocks of edge, so wide sites cannot slip past a lobe between samples.
+            int samples = Math.max(CIRCLE_SAMPLES, (int) Math.ceil(r * Math.PI));
+            for (int i = 0; i < samples; i++) {
+                double a = i * (Math.PI * 2.0 / samples);
                 max = Math.max(max, normDist(x + Math.cos(a) * r, z + Math.sin(a) * r));
             }
             return max;

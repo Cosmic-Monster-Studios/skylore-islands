@@ -362,16 +362,28 @@ class IslandFeaturesTest {
             assertTrue(Math.abs(hit[0] - col[0]) <= 1 && Math.abs(hit[2] - col[1]) <= 1,
                     "found " + hit[0] + "," + hit[2] + " expected " + col[0] + "," + col[1]);
             assertEquals(IslandVolume.solidTopY(hit[0], hit[2]), hit[1], "nearest reports the surface; the command adds the lift");
-            assertNull(IslandFeatures.nearest(Type.POND, l.centerX, l.centerZ, 3));
+            assertNull(IslandFeatures.nearest(Type.SINKHOLE, l.centerX, l.centerZ, 3));
         });
     }
 
     // ---- rates (each later task enables its own) -------------------------------------------------------
 
-    @Disabled("Task 5 enables this once ponds are generated")
     @Test
     void pondRatesMatch() {
-        assertMeanCount(Type.POND, 1.5); // 0 to 3 per regular island
+        // Controller ruling (Task 5): the spec only says "0-3 per island"; the old 1.5 mean was a guess, and
+        // containment and natural-looking terrain outrank count. On default config the mean must lie in [0.45, 2.1].
+        int eligible = 0;
+        int total = 0;
+        for (IslandLayout l : layouts(RATE_LAYOUTS)) {
+            if (IslandFeatures.eligible(Type.POND, l)) {
+                eligible++;
+                total += count(IslandFeatures.sites(l), Type.POND);
+            }
+        }
+        assertTrue(eligible > 30, "too few eligible islands: " + eligible);
+        double mean = total / (double) eligible;
+        System.out.println("POND mean on default config: " + total + "/" + eligible + " = " + mean);
+        assertTrue(mean >= 0.45 && mean <= 2.1, "POND mean " + total + "/" + eligible + " = " + mean);
     }
 
     @Disabled("Task 6 enables this once rivers are generated")

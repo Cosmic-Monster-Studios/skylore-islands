@@ -7,7 +7,7 @@ import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.FastNo
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.WaterColumn;
 
 /**
- * Basin, river, and swamp water columns.
+ * Basin, pond, river, and swamp water columns.
  */
 public final class IslandWater {
 
@@ -180,6 +180,11 @@ public final class IslandWater {
         double normDist = dist / effectiveRadius;
         double smoothHoriz = Math.cos(normDist * (Math.PI / 2.0));
 
+        // Ponds first: their columns sit inside land the river and swamp checks would otherwise read.
+        WaterColumn pond = IslandFeatures.waterColumn(layout, x, z, wx, wz);
+        if (pond != null) {
+            return pond;
+        }
         if (archetype == 4 && normDist < 0.70) {
             double baseTop = IslandSurface.baseTop(layout, x, z, wx, wz, normDist, angle, smoothHoriz);
             int seabedY = (int) Math.floor(altitude + baseTop);

@@ -71,7 +71,9 @@ class IslandSurfaceTest {
                             IslandVolume.ColumnContrib c = new IslandVolume.ColumnContrib();
                             c.smoothHoriz = g[2];
                             IslandVolume.fillBodyThickness(c, l, wx, wz, x, z, g[3], g[5], g[0]);
-                            double old = oldTopThickness(l, wx, wz, x, z, g[3], g[5], g[0], g[2]);
+                            // Feature shaping (ponds) is applied on top of the old formula, as in IslandSurface.top.
+                            double old = IslandFeatures.surfaceAdjust(l, x, z, wx, wz,
+                                    oldTopThickness(l, wx, wz, x, z, g[3], g[5], g[0], g[2]));
                             assertEquals(old, c.topThickness, 0.0, "arch " + l.archetype + " salt " + salt + " at " + x + "," + z);
                             compared++;
                         }

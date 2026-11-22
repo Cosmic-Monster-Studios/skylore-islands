@@ -104,7 +104,7 @@ public final class IslandSurface {
         return TerrainSteps.apply(top, h, strength);
     }
 
-    /** {@link #baseTop} plus river and swamp-pool carving. */
+    /** {@link #baseTop} plus river and swamp-pool carving, then the feature shaping (ponds). */
     public static double top(CellularIslandDensityFunction.IslandLayout layout, int x, int z, double wx, double wz,
             double normDist, double angle, double smoothHoriz) {
         return top(layout, wx, wz, normDist, angle, smoothHoriz, IslandVolume.surfaceNoise2D(x, z), topSurfaceNoise(x, z), x, z);
@@ -113,6 +113,11 @@ public final class IslandSurface {
     static double top(CellularIslandDensityFunction.IslandLayout layout, double wx, double wz, double normDist,
             double angle, double smoothHoriz, double macroNoise, double topSurfaceNoise, int x, int z) {
         double baseTop = baseTop(layout, normDist, angle, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+        return IslandFeatures.surfaceAdjust(layout, x, z, wx, wz, carved(layout, wx, wz, normDist, baseTop));
+    }
+
+    private static double carved(CellularIslandDensityFunction.IslandLayout layout, double wx, double wz, double normDist,
+            double baseTop) {
         int archetype = layout.archetype;
         if (archetype == 5) {
             if (normDist < 0.60) {

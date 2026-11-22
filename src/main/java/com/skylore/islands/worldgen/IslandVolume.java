@@ -118,6 +118,7 @@ public final class IslandVolume {
                 contrib.normDist = normDist;
                 contrib.smoothHoriz = Math.cos(normDist * (Math.PI / 2.0));
                 fillBodyThickness(contrib, layout, wx, wz, x, z, angle, phase1, normDist);
+                contrib.setNoiseScale(IslandFeatures.noiseDamping(layout, x, z, wx, wz));
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
                 contrib.bowlRim4 = layout.archetype == 4 && normDist >= 0.68 && normDist <= 0.90;
                 contrib.bowlDeep4 = layout.archetype == 4 && normDist < 0.72;
@@ -346,11 +347,11 @@ public final class IslandVolume {
                 boolean skipBody = (c.archColumn && Math.abs(dy) <= 8.0)
                         || (c.shelfGap && dy <= -18.0 && dy >= -36.0);
                 if (!skipBody && dy <= c.topThickness + FADE_BLOCKS && dy >= -c.maxBottom - FADE_BLOCKS) {
-                    double bodyNoise = FastNoise.noise3D(x * 0.04, y * 0.04, z * 0.04, 501) * 0.14;
+                    double bodyNoise = FastNoise.noise3D(x * 0.04, y * 0.04, z * 0.04, 501) * c.bodyNoiseAmp;
                     if (dy > c.topThickness) {
                         bestDensity = Math.max(bestDensity, bodyNoise - (dy - c.topThickness) * (1.0 / FADE_BLOCKS));
                     } else {
-                        double detailNoise = FastNoise.noise3D(x * 0.06, y * 0.06, z * 0.06, 301) * 5.5;
+                        double detailNoise = FastNoise.noise3D(x * 0.06, y * 0.06, z * 0.06, 301) * c.detailNoiseAmp;
                         double bottomThickness = c.bottomBase + detailNoise * c.smoothHoriz;
                         if (dy >= -bottomThickness) {
                             double vertFactor = dy > 0.0
@@ -492,6 +493,10 @@ public final class IslandVolume {
         final ColumnBridge[] bridges = new ColumnBridge[8];
     }
 
+    /** Amplitudes of the body's surface noise and its underside detail noise, before pond damping. */
+    static final double BODY_NOISE = 0.14;
+    static final double DETAIL_NOISE = 5.5;
+
     static final class ColumnContrib {
         int altitude;
         int archetype;
@@ -511,9 +516,20 @@ public final class IslandVolume {
         double maxBottom;
         double shelfAlt;
         double shelfSmooth;
+        /** Scale on the body's 3D noise, 1 for full noise; damped near ponds. Set through {@link #setNoiseScale}. */
+        double noiseScale = 1.0;
+        /** 0.14 and 5.5 times noiseScale, kept ready so a sample pays no extra multiply. */
+        double bodyNoiseAmp = BODY_NOISE;
+        double detailNoiseAmp = DETAIL_NOISE;
         int satCount;
         /** Up to 3 satellites first, then islets fill the remaining slots. */
         final ColumnSat[] sats = new ColumnSat[6];
+
+        void setNoiseScale(double scale) {
+            noiseScale = scale;
+            bodyNoiseAmp = BODY_NOISE * scale;
+            detailNoiseAmp = DETAIL_NOISE * scale;
+        }
     }
 
     static final class ColumnSat {
