@@ -24,7 +24,10 @@ import java.util.SplittableRandom;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** The decoration feature's site selection and the pure parts of the tor (shape, palette). Placement itself is checked in game. */
+/**
+ * The decoration feature's site selection and the pure parts of the tor (shape, palette, and its placement over synthetic
+ * ground through the feature's own plan and column writer). Writing into a real chunk is checked in game.
+ */
 class IslandDecorTest {
 
     private static final int RATE_LAYOUTS = 3000;
@@ -272,7 +275,9 @@ class IslandDecorTest {
 
     /**
      * Task 11b's tors: low, wide clusters of 2 to 5 rounded boulders of different sizes, some with gaps between them,
-     * some stacked off-centre with an overhang; within the reach, one block into the ground, shape from the seed only.
+     * some stacked off-centre with an overhang; within the reach, resting in the ground block, shape from the seed only.
+     * The model alone can't tell a boulder that stands clear from one sunk flush with the ground: see
+     * {@link #placedTorsStandClearOfTheGround} for what shows.
      */
     @Test
     void torShapeFollowsTheBrief() {
@@ -290,9 +295,10 @@ class IslandDecorTest {
             assertEquals(tor.toString(), IslandDecorFeature.Tor.of(seed).toString(), "shape depends on the seed only");
             assertTrue(tor.count >= 2 && tor.count <= 5, "boulders " + tor.count);
             counts.add(tor.count);
-            assertTrue(tor.radius[0] >= 2.3 && tor.radius[0] <= 3.0, "ground boulder radius " + tor.radius[0]);
+            assertTrue(tor.radius[0] >= 2.2 && tor.radius[0] <= 2.9, "ground boulder radius " + tor.radius[0]);
             for (int k = 1; k < tor.count; k++) {
-                assertTrue(tor.radius[k] >= 1.1 && tor.radius[k] <= 2.1, "radius " + tor.radius[k]);
+                double scale = tor.stacked[k] ? 0.75 : 1.0;
+                assertTrue(tor.radius[k] >= 1.5 * scale && tor.radius[k] <= 2.2 * scale, "radius " + tor.radius[k]);
             }
             int top = Integer.MIN_VALUE;
             int bottom = Integer.MAX_VALUE;
@@ -311,7 +317,7 @@ class IslandDecorTest {
                     maxX = Math.max(maxX, dx);
                     assertTrue(Math.hypot(dx, dz) <= IslandFeatures.TOR_REACH, "column " + dx + "," + dz + " outside the reach");
                     top = Math.max(top, t);
-                    overhang |= tor.groundRunTop(dx, dz) == Integer.MIN_VALUE;
+                    overhang |= tor.fillBottom(dx, dz) == Integer.MIN_VALUE;
                     for (int dy = -4; dy <= 14; dy++) {
                         if (tor.contains(dx, dy, dz)) {
                             bottom = Math.min(bottom, dy);
@@ -321,7 +327,7 @@ class IslandDecorTest {
             }
             assertTrue(columns > 10, "a tor covers some columns");
             assertEquals(tor.height, top, "tallest column is the tor's height above the ground block");
-            assertEquals(-1, bottom, "sits one block into the ground");
+            assertTrue(bottom == -1 || bottom == 0, "rests in its ground block, bottom " + bottom);
             tallest = Math.max(tallest, tor.height);
             aspect += (maxX - minX + 1) / (double) (tor.height + 2);
             withOverhang += overhang ? 1 : 0;
@@ -350,8 +356,8 @@ class IslandDecorTest {
 
     /**
      * Tor rock is natural stone that the pack's dirt and moss disks and ores don't target (fix round 1): smooth basalt,
-     * calcite and dripstone, none of them stone, a stone variant, deepslate, a dirt-tag block or cobblestone (which read
-     * as a man-made pile in game). A neighbouring chunk's later decoration writes into a tor's chunk, and Geophilic's
+     * calcite and basalt, none of them stone, a stone variant, deepslate, a dirt-tag block, cobblestone (which read as a
+     * man-made pile in game) or dripstone block (which read as coarse dirt). A neighbouring chunk's later decoration writes into a tor's chunk, and Geophilic's
      * coarse-dirt disks over #moss_replaceable capped a stone tor (see torPalette). Each boulder mixes its blocks (two
      * kinds or more in nearly all boulders of ten blocks or more), boulders differ in their main rock, and all three
      * rocks are common overall.
@@ -359,11 +365,11 @@ class IslandDecorTest {
     @Test
     void torPaletteIsNaturalAndAvoidsDiskTargets() {
         BlockState[] palette = IslandDecorFeature.torPalette(false);
-        assertEquals(Set.of(Blocks.SMOOTH_BASALT, Blocks.CALCITE, Blocks.DRIPSTONE_BLOCK),
+        assertEquals(Set.of(Blocks.SMOOTH_BASALT, Blocks.CALCITE, Blocks.BASALT),
                 Set.of(palette[0].getBlock(), palette[1].getBlock(), palette[2].getBlock()));
         Set<Block> banned = Set.of(Blocks.STONE, Blocks.ANDESITE, Blocks.GRANITE, Blocks.DIORITE, Blocks.TUFF, Blocks.DEEPSLATE,
                 Blocks.DIRT, Blocks.COARSE_DIRT, Blocks.GRASS_BLOCK, Blocks.PODZOL, Blocks.ROOTED_DIRT, Blocks.MOSS_BLOCK,
-                Blocks.COBBLESTONE, Blocks.MOSSY_COBBLESTONE);
+                Blocks.COBBLESTONE, Blocks.MOSSY_COBBLESTONE, Blocks.DRIPSTONE_BLOCK);
         for (BlockState b : palette) {
             assertFalse(banned.contains(b.getBlock()), "tor block a disk or ore targets, or man-made: " + b.getBlock());
         }
@@ -424,6 +430,128 @@ class IslandDecorTest {
     }
 
     /**
+     * What a tor looks like once placed (fix round 2): the feature's own plan and column writer run over synthetic
+     * ground, flat, sloping, and terraced like the badlands and the gorge walls, and only the rock standing above that
+     * ground is judged, as a player sees it. In game the first tors were 1 to 3 block heaps: boulders sat half sunk, a
+     * side boulder often never rose over the ground block, and on terraces the plane through the ring buried the uphill
+     * half. Most tors must show two or more separate rocks, stand 3 or more blocks high, and lose little to the ground.
+     */
+    @Test
+    void placedTorsStandClearOfTheGround() {
+        record Terrain(String name, IslandDecorFeature.Ground ground) { }
+        List<Terrain> terrains = List.of(
+                new Terrain("flat", (x, z) -> 100),
+                new Terrain("slope", (x, z) -> 100 + (int) Math.floor(0.45 * x + 0.2 * z)),
+                // Steps of 2 blocks every 5 along x and of 1 every 4 along z, like badlands terraces.
+                new Terrain("terraces", (x, z) -> 100 + 2 * Math.floorDiv(x, 5) + Math.floorDiv(z + 1, 4)),
+                new Terrain("bumpy", (x, z) -> 100 + (int) Math.round(1.2 * Math.sin(x * 0.7) + Math.cos(z * 0.9 + x * 0.3))));
+        int reach = (int) Math.ceil(IslandFeatures.TOR_REACH);
+        List<String> failures = new ArrayList<>();
+        for (Terrain terrain : terrains) {
+            SplittableRandom rng = new SplittableRandom(11);
+            int n = 300;
+            int twoRocks = 0;
+            int tallEnough = 0;
+            int noRock = 0;
+            int buried = 0;
+            int modelColumns = 0;
+            int tallest = 0;
+            for (int i = 0; i < n; i++) {
+                int seed = rng.nextInt();
+                int bx = rng.nextInt(-40, 40);
+                int bz = rng.nextInt(-40, 40);
+                IslandDecorFeature.Tor tor = IslandDecorFeature.planTor(seed, bx, bz, terrain.ground());
+                assertNotNull(tor, terrain.name() + ": a plane on full ground");
+                // Rock above its column's ground, packed (x, y, z) to its height over that ground.
+                java.util.Map<Long, Integer> visible = new java.util.HashMap<>();
+                for (int dx = -reach; dx <= reach; dx++) {
+                    for (int dz = -reach; dz <= reach; dz++) {
+                        int x = bx + dx;
+                        int z = bz + dz;
+                        int surface = terrain.ground().at(x, z);
+                        int before = visible.size();
+                        IslandDecorFeature.placeTorColumn(tor, x, z, surface, 400, 3, new IslandDecorFeature.TorSink() {
+                            @Override
+                            public boolean rock(int wx, int y, int wz, int paletteIndex) {
+                                assertTrue(y >= surface, "rock below the column's ground");
+                                if (y > surface) {
+                                    visible.put(((long) (wx - bx + 64) << 40) | ((long) (y - 50) << 20) | (wz - bz + 64), y - surface);
+                                }
+                                return true;
+                            }
+
+                            @Override
+                            public void moss(int wx, int y, int wz) {
+                            }
+                        });
+                        if (tor.topOffset(dx, dz) != Integer.MIN_VALUE) {
+                            modelColumns++;
+                            buried += visible.size() > before ? 0 : 1;
+                        }
+                    }
+                }
+                // A rock is a body of 4 or more blocks standing 2 or more over the ground.
+                int rocks = 0;
+                int rise = 0;
+                for (int[] body : bodies(visible)) {
+                    rise = Math.max(rise, body[1]);
+                    rocks += body[0] >= 4 && body[1] >= 2 ? 1 : 0;
+                }
+                twoRocks += rocks >= 2 ? 1 : 0;
+                noRock += rocks == 0 ? 1 : 0;
+                tallEnough += rise >= 3 ? 1 : 0;
+                tallest = Math.max(tallest, rise);
+            }
+            System.out.println("placed tors on " + terrain.name() + ": two or more rocks " + twoRocks + ", 3+ high " + tallEnough
+                    + ", no rock " + noRock + ", tallest " + tallest + ", buried columns " + buried + " of " + modelColumns
+                    + " (of " + n + ")");
+            check(failures, twoRocks >= n * 0.45, terrain.name() + ": separate rocks in only " + twoRocks + " of " + n);
+            check(failures, tallEnough >= n * 0.7, terrain.name() + ": 3 or more blocks high in only " + tallEnough + " of " + n);
+            check(failures, noRock <= n / 50, terrain.name() + ": " + noRock + " tors without a rock 2 high");
+            // Over its own column's ground, which on a slope or a lower step lies under the tor's.
+            int low = terrain.name().equals("flat") ? 8 : 10;
+            check(failures, tallest <= low, terrain.name() + ": tors stay low, tallest " + tallest);
+            check(failures, buried <= modelColumns * 0.1, terrain.name() + ": " + buried + " of " + modelColumns + " columns buried");
+        }
+        assertTrue(failures.isEmpty(), String.join("; ", failures));
+    }
+
+    private static void check(List<String> failures, boolean ok, String message) {
+        if (!ok) {
+            failures.add(message);
+        }
+    }
+
+    /** The 6-connected bodies among packed (x, y, z) voxels, each as {blocks, greatest height over the ground}. */
+    private static List<int[]> bodies(java.util.Map<Long, Integer> voxels) {
+        Set<Long> seen = new HashSet<>();
+        List<int[]> out = new ArrayList<>();
+        long[] steps = {1L << 40, -(1L << 40), 1L << 20, -(1L << 20), 1L, -1L};
+        for (long start : voxels.keySet()) {
+            if (!seen.add(start)) {
+                continue;
+            }
+            int size = 0;
+            int rise = 0;
+            java.util.ArrayDeque<Long> queue = new java.util.ArrayDeque<>();
+            queue.add(start);
+            while (!queue.isEmpty()) {
+                long v = queue.poll();
+                size++;
+                rise = Math.max(rise, voxels.get(v));
+                for (long st : steps) {
+                    long w = v + st;
+                    if (voxels.containsKey(w) && seen.add(w)) {
+                        queue.add(w);
+                    }
+                }
+            }
+            out.add(new int[] {size, rise});
+        }
+        return out;
+    }
+
+    /**
      * The ground plane a tor follows (fix round 1): a flat ring gives a level plane at its height, a sloping ring the
      * slope (so a tor on a hillside isn't buried uphill), a too-steep ring is clamped, one odd ring point (a roof, a
      * hole) moves the centre at most 2 from the median, and too few valid points give no plane.
@@ -466,8 +594,9 @@ class IslandDecorTest {
             blocks.add(s.getBlock());
         }
         assertEquals(Set.of(Blocks.BLACKSTONE, Blocks.BASALT), blocks);
+        // Basalt is in both (the overworld's streaked dark rock); the Nether's own blackstone stays out of the overworld.
         for (BlockState s : IslandDecorFeature.torPalette(false)) {
-            assertFalse(blocks.contains(s.getBlock()), "overworld palette shares " + s.getBlock());
+            assertFalse(s.is(Blocks.BLACKSTONE), "overworld palette holds blackstone");
         }
         CellularIslandDensityFunction.setLayoutSalt(CellularIslandDensityFunction.NETHER_SALT);
         assertEquals(Blocks.LAVA.defaultBlockState(), CellularIslandDensityFunction.basinFluid(), "Nether feature water columns hold lava");

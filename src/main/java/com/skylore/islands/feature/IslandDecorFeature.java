@@ -11,6 +11,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.feature.Feature;
@@ -105,69 +106,162 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         if (minX > maxX || minZ > maxZ) {
             return false;
         }
-        double[] plane = referenceGround(level, bx, bz, reach + 1);
-        if (plane == null) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        Tor tor = planTor(seed, bx, bz, (x, z) -> groundBelow(level, x, z, pos));
+        if (tor == null) {
             return false;
         }
-        Tor tor = Tor.of(seed);
         BlockState[] palette = torPalette(nether);
         BlockState moss = nether ? null : Blocks.MOSS_CARPET.defaultBlockState();
         int maxY = level.getMaxBuildHeight() - 1;
-        boolean placed = false;
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int x = minX; x <= maxX; x++) {
-            for (int z = minZ; z <= maxZ; z++) {
-                int dx = x - bx;
-                int dz = z - bz;
-                int top = tor.topOffset(dx, dz);
-                if (top == Integer.MIN_VALUE || IslandFeatures.isFeatureColumn(x, z)) {
-                    continue;
+        int[] columnGround = new int[1];
+        TorSink sink = new TorSink() {
+            @Override
+            public boolean rock(int x, int y, int z, int paletteIndex) {
+                pos.set(x, y, z);
+                BlockState at = level.getBlockState(pos);
+                // The column's ground block is always replaced; above it only air and plants give way (flowers and
+                // bushes too, which aren't replaceable but would leave holes in a boulder).
+                if (y > columnGround[0] && !at.isAir() && !at.canBeReplaced() && !(at.getBlock() instanceof BushBlock)) {
+                    return false;
                 }
-                // The tor follows the ground's slope: this column's ground on the plane fitted to the ring.
-                int ground = (int) Math.round(plane[0] + plane[1] * dx + plane[2] * dz);
-                int surface = groundBelow(level, x, z, pos);
-                if (surface == Integer.MIN_VALUE || ground - surface > MAX_PILLAR) {
-                    continue;
-                }
-                // A boulder resting on the ground is solid from the column's own ground up to the top of that first run
-                // of rock, so a tor on a slope has no gaps under it. Rock higher up (a boulder stacked off-centre on
-                // another) is placed as it is, so its overhang stays an overhang.
-                int run = tor.groundRunTop(dx, dz);
-                int topY = Math.min(ground + top, maxY);
-                int last = Integer.MIN_VALUE;
-                for (int y = surface; y <= topY; y++) {
-                    int dy = y - ground;
-                    boolean rock = run != Integer.MIN_VALUE && dy <= run || tor.contains(dx, dy, dz);
-                    if (!rock) {
-                        continue;
-                    }
-                    pos.set(x, y, z);
-                    if (y > surface) {
-                        BlockState at = level.getBlockState(pos);
-                        if (!at.isAir() && !at.canBeReplaced()) {
-                            continue;
-                        }
-                    }
-                    level.setBlock(pos, palette[tor.blockIndex(dx, dy, dz, x, y, z, palette.length)], 2);
-                    placed = true;
-                    last = y;
-                }
-                // Mossy accents: a moss carpet on some exposed tops, more on mossier boulders.
-                if (moss != null && last == topY && last < maxY && tor.mossOnTop(dx, top, dz, x, z)
-                        && level.getBlockState(pos.set(x, last + 1, z)).isAir()) {
+                level.setBlock(pos, palette[paletteIndex], 2);
+                return true;
+            }
+
+            @Override
+            public void moss(int x, int y, int z) {
+                if (moss != null && level.getBlockState(pos.set(x, y, z)).isAir()) {
                     level.setBlock(pos, moss, 2);
                 }
+            }
+        };
+        boolean placed = false;
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (tor.topOffset(x - bx, z - bz) == Integer.MIN_VALUE || IslandFeatures.isFeatureColumn(x, z)) {
+                    continue;
+                }
+                int surface = groundBelow(level, x, z, pos);
+                if (surface == Integer.MIN_VALUE) {
+                    continue;
+                }
+                columnGround[0] = surface;
+                placed |= placeTorColumn(tor, x, z, surface, maxY, palette.length, sink);
             }
         }
         return placed;
     }
 
-    /** Ground under leaves, logs, plants and snow at a column: at most this many blocks under the heightmap. */
+    /** The y of the ground block at a world column, or MIN_VALUE where there is none (fluid, void). */
+    @FunctionalInterface
+    public interface Ground {
+        int at(int x, int z);
+    }
+
+    /** Where a placed tor's blocks go: rock answers whether it was written (something solid may stand there). */
+    public interface TorSink {
+        boolean rock(int x, int y, int z, int paletteIndex);
+
+        void moss(int x, int y, int z);
+    }
+
+    /**
+     * The tor of this seed set on the ground around (bx, bz): the plane fitted to the ring just outside its reach, or
+     * null when too few ring columns are ground. Reads only ground, so every chunk's pass plans the same tor.
+     */
+    public static Tor planTor(int seed, int bx, int bz, Ground ground) {
+        int ringRadius = (int) Math.ceil(IslandFeatures.TOR_REACH) + 1;
+        int[] heights = new int[RING_POINTS];
+        boolean[] valid = new boolean[RING_POINTS];
+        for (int i = 0; i < RING_POINTS; i++) {
+            double a = i * (Math.PI * 2.0 / RING_POINTS);
+            int h = ground.at(bx + (int) Math.round(Math.cos(a) * ringRadius), bz + (int) Math.round(Math.sin(a) * ringRadius));
+            if (h != Integer.MIN_VALUE) {
+                heights[i] = h;
+                valid[i] = true;
+            }
+        }
+        double[] plane = fitGround(heights, valid, ringRadius);
+        if (plane == null) {
+            return null;
+        }
+        Tor tor = Tor.of(seed);
+        // Each boulder on the ground rests on the highest ground under it (its centre and four points around it), so a
+        // terrace step or a hump inside the ring doesn't swallow it, and a dip doesn't leave it hanging. The ground is
+        // the terrain before any feature ran (groundBelow), so every pass gets the same lifts.
+        int[] lifts = new int[tor.count];
+        for (int i = 0; i < tor.count; i++) {
+            if (tor.stacked[i]) {
+                continue;
+            }
+            int best = Integer.MIN_VALUE;
+            double r = tor.radius[i] * LIFT_SAMPLE;
+            for (int k = 0; k < 5; k++) {
+                int dx = (int) Math.round(tor.offsetX[i] + (k == 1 ? r : k == 2 ? -r : 0.0));
+                int dz = (int) Math.round(tor.offsetZ[i] + (k == 3 ? r : k == 4 ? -r : 0.0));
+                int h = ground.at(bx + dx, bz + dz);
+                if (h != Integer.MIN_VALUE) {
+                    best = Math.max(best, h - (int) Math.round(plane[0] + plane[1] * dx + plane[2] * dz));
+                }
+            }
+            lifts[i] = best == Integer.MIN_VALUE ? 0 : Math.max(Tor.MIN_LIFT, Math.min(Tor.MAX_LIFT, best));
+        }
+        tor.place(bx, bz, plane, lifts);
+        return tor;
+    }
+
+    /** Where a boulder's ground is sampled around its centre, as a share of its radius. */
+    private static final double LIFT_SAMPLE = 0.6;
+
+    /**
+     * Writes one column of a planned tor whose ground block is at surface: rock from the ground block up, and a moss
+     * carpet on some exposed tops. True when any rock was written.
+     */
+    public static boolean placeTorColumn(Tor tor, int x, int z, int surface, int maxY, int paletteLength, TorSink sink) {
+        int dx = x - tor.bx;
+        int dz = z - tor.bz;
+        int top = tor.topOffset(dx, dz);
+        if (top == Integer.MIN_VALUE) {
+            return false;
+        }
+        int ground = (int) Math.round(tor.plane[0] + tor.plane[1] * dx + tor.plane[2] * dz);
+        // A boulder resting on the ground is solid from the column's own ground up to the top of its run of rock, so
+        // it has no gap under it on a slope or over a lower step. Rock higher up (a boulder stacked off-centre on
+        // another) is placed as it is, so its overhang stays an overhang. Columns whose ground lies too far under the
+        // rock are left alone rather than pillared.
+        int fillBottom = tor.fillBottom(dx, dz);
+        int fillTop = tor.fillTop(dx, fillBottom, dz);
+        if (ground + (fillBottom == Integer.MIN_VALUE ? 0 : fillBottom) - surface > MAX_PILLAR) {
+            return false;
+        }
+        int topY = Math.min(ground + top, maxY);
+        boolean placed = false;
+        int last = Integer.MIN_VALUE;
+        for (int y = surface; y <= topY; y++) {
+            int dy = y - ground;
+            boolean rock = dy <= fillTop || tor.contains(dx, dy, dz);
+            if (rock && sink.rock(x, y, z, tor.blockIndex(dx, dy, dz, x, y, z, paletteLength))) {
+                placed = true;
+                last = y;
+            }
+        }
+        if (last == topY && last < maxY && tor.mossOnTop(dx, top, dz, x, z)) {
+            sink.moss(x, last + 1, z);
+        }
+        return placed;
+    }
+
+    /** How far under the heightmap a column's ground block is looked for. */
     private static final int MAX_GROUND_WALK = 40;
 
     /**
-     * The y of the column's ground block: down from WORLD_SURFACE_WG through air, leaves, logs and replaceable plants
-     * (trees decorated before the tor stand over it), or MIN_VALUE when it is fluid, void, or not found.
+     * The y of the column's ground block, or MIN_VALUE when it is fluid, void, or not found: down from WORLD_SURFACE_WG
+     * through air, leaves, logs and replaceable plants. That heightmap is the terrain as the surface step left it: from
+     * the carvers on, a chunk keeps only the final heightmaps up to date, so nothing a structure or feature (a tree, a
+     * tor) placed is in it. Every pass therefore reads the same ground under a column, whatever was decorated before,
+     * and a tor that replaced the ground block reads as that same y. Trees and structures standing on the ground stay
+     * where they are: a tor's rock above the ground block only takes air and plants.
      */
     private static int groundBelow(WorldGenLevel level, int x, int z, BlockPos.MutableBlockPos pos) {
         int min = level.getMinBuildHeight();
@@ -183,29 +277,6 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             return y;
         }
         return Integer.MIN_VALUE;
-    }
-
-    /**
-     * The ground plane a tor stands on, {y at the centre, slope x, slope z}: fitted to the ground blocks of a ring of
-     * columns just outside its reach, or null when too few of them are ground (an island's edge, void). The ring is
-     * clear of every tor and of the other features, so the plane is the same whichever chunk's pass asks and whatever
-     * was written before.
-     */
-    private static double[] referenceGround(WorldGenLevel level, int bx, int bz, int ringRadius) {
-        int[] heights = new int[RING_POINTS];
-        boolean[] valid = new boolean[RING_POINTS];
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int i = 0; i < RING_POINTS; i++) {
-            double a = i * (Math.PI * 2.0 / RING_POINTS);
-            int x = bx + (int) Math.round(Math.cos(a) * ringRadius);
-            int z = bz + (int) Math.round(Math.sin(a) * ringRadius);
-            int h = groundBelow(level, x, z, pos);
-            if (h != Integer.MIN_VALUE) {
-                heights[i] = h;
-                valid[i] = true;
-            }
-        }
-        return fitGround(heights, valid, ringRadius);
     }
 
     /** Steepest ground slope a tor follows, in blocks per block. */
@@ -264,35 +335,47 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
     }
 
     /**
-     * A tor (Task 11b): a low, wide cluster of 2 to 5 rounded boulders of different sizes. The first and largest sits
-     * on the ground at the centre; the others are spread around it, each either resting on the ground beside it,
-     * mostly with a gap between them, or stacked off-centre on an earlier boulder, and every boulder leans a little
-     * (its horizontal centre drifts with height). Boulders are flattened ellipsoids with a roughened surface, each of
-     * its own rock. Everything derives from the seed. Heights are relative to the ground plane under each column (dy
-     * 0 is the ground block), so a tor's lowest block is dy -1.
+     * A tor (Task 11b): a low cluster of 2 to 5 rounded boulders of different sizes. The first and largest sits on the
+     * ground; the others are strung around one side of it, each either resting on the ground beside it, mostly with a
+     * gap between them, or stacked off-centre on an earlier boulder, and every boulder leans a little (its horizontal
+     * centre drifts with height). The cluster is then centred in the reach. Boulders are rounded ellipsoids with a
+     * roughened surface, each of its own rock, and sit with only their base in the ground, so every one stands clear of
+     * it. Everything derives from the seed. Heights are relative to the ground plane under each column (dy 0 is the
+     * ground block); once planned ({@link #planTor}) each boulder is also lifted or lowered onto the ground under it.
      */
     public static final class Tor {
         public static final int MIN_BOULDERS = 2;
         public static final int MAX_BOULDERS = 5;
         /** The ground boulder's horizontal radius, and the others'. */
-        public static final double BASE_MIN_RADIUS = 2.3;
-        public static final double BASE_MAX_RADIUS = 3.0;
-        public static final double MIN_RADIUS = 1.1;
-        public static final double MAX_RADIUS = 2.1;
-        /** Vertical semi-axis as a share of the horizontal radius: rounded but squat. */
-        private static final double MIN_SQUASH = 0.6;
-        private static final double MAX_SQUASH = 0.85;
+        public static final double BASE_MIN_RADIUS = 2.2;
+        public static final double BASE_MAX_RADIUS = 2.9;
+        public static final double MIN_RADIUS = 1.5;
+        public static final double MAX_RADIUS = 2.2;
+        /** Vertical semi-axis as a share of the horizontal radius: rounded, a little squat. */
+        private static final double MIN_SQUASH = 0.8;
+        private static final double MAX_SQUASH = 1.0;
+        /** How far a resting boulder's base reaches under its ground block's top (the block is 1 high). */
+        private static final double SINK = 0.4;
         /** Chance that a boulder after the first is stacked on an earlier one rather than resting on the ground. */
-        private static final double STACK_CHANCE = 0.3;
-        /** Chance that a boulder resting on the ground stands clear of the first, with a gap of 1 to 2.5 blocks. */
-        private static final double GAP_CHANCE = 0.7;
+        private static final double STACK_CHANCE = 0.25;
+        /** Highest a stacked boulder's top may stand over the ground block, before fuzz. */
+        private static final double MAX_TOP = 7.3;
+        /** A stacked boulder is this much smaller than a resting one would be. */
+        private static final double STACK_SCALE = 0.75;
+        /** Chance that a boulder resting on the ground stands clear of the first, with a gap of 1 to 2.2 blocks. */
+        private static final double GAP_CHANCE = 0.75;
+        /** The boulders after the first spread over this arc of directions around it. */
+        private static final double ARC = Math.toRadians(200.0);
         /** Horizontal drift of a boulder's centre per block of height, either way: the lean. */
-        private static final double MAX_LEAN = 0.35;
+        private static final double MAX_LEAN = 0.2;
         /** How far a block's distance may stray from the ellipsoid's, as a fraction: roughens the surface. */
         private static final double FUZZ = 0.12;
         /** A boulder's footprint stays this far inside TOR_REACH. */
         private static final double REACH_MARGIN = 0.3;
-        /** Highest dy any tor reaches: the scan limit. */
+        /** How far planning may lift a boulder onto higher ground under it, or lower it into a dip. */
+        static final int MAX_LIFT = 3;
+        static final int MIN_LIFT = -2;
+        /** Highest dy any unlifted tor reaches: the scan limit before lifts. */
         static final int MAX_SCAN = 10;
 
         public final int seed;
@@ -310,8 +393,18 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         public final int[] rock;
         public final int[] second;
         public final boolean[] stacked;
-        /** The tallest column's top over the ground block. */
+        /** The boulder a stacked boulder rests on (its own index for a boulder on the ground). */
+        public final int[] restsOn;
+        /** The tallest column's top over the ground block, before lifts. */
         public final int height;
+        /** Where the tor stands, once planned ({@link #planTor}): its centre column and ground plane. */
+        public int bx;
+        public int bz;
+        public double[] plane;
+        /** Each boulder's lift onto the ground under it, once planned; a stacked boulder shares its support's. */
+        public final int[] lift;
+        private int scanTop = MAX_SCAN;
+        private int scanBottom = -1;
 
         private Tor(int seed) {
             this.seed = seed;
@@ -328,14 +421,15 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             rock = new int[count];
             second = new int[count];
             stacked = new boolean[count];
+            restsOn = new int[count];
+            lift = new int[count];
             double spin = r.nextDouble() * (Math.PI * 2.0);
-            double limit = IslandFeatures.TOR_REACH - REACH_MARGIN;
             for (int i = 0; i < count; i++) {
                 double rx = i == 0 ? BASE_MIN_RADIUS + r.nextDouble() * (BASE_MAX_RADIUS - BASE_MIN_RADIUS)
                         : MIN_RADIUS + r.nextDouble() * (MAX_RADIUS - MIN_RADIUS);
-                double ry = rx * (MIN_SQUASH + r.nextDouble() * (MAX_SQUASH - MIN_SQUASH));
-                // Spread around the first boulder rather than piled on one side.
-                double a = spin + (i - 1) * (Math.PI * 2.0 / Math.max(1, count - 1)) + (r.nextDouble() - 0.5) * 1.2;
+                double squash = MIN_SQUASH + r.nextDouble() * (MAX_SQUASH - MIN_SQUASH);
+                // Strung over one side of the first boulder, so the cluster can be centred with room for gaps.
+                double a = spin + (count > 2 ? (i - 1) / (double) (count - 2) - 0.5 : 0.0) * ARC + (r.nextDouble() - 0.5) * 0.5;
                 boolean stack = i > 0 && r.nextDouble() < STACK_CHANCE;
                 double u = r.nextDouble();
                 boolean gap = r.nextDouble() < GAP_CHANCE;
@@ -344,46 +438,42 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 double lean = r.nextDouble() * MAX_LEAN;
                 moss[i] = 0.1 + 0.4 * r.nextDouble();
                 double kind = r.nextDouble();
-                rock[i] = kind < 0.55 ? 0 : kind < 0.8 ? 1 : 2;
+                rock[i] = kind < 0.5 ? 0 : kind < 0.75 ? 1 : 2;
                 second[i] = (rock[i] + 1 + r.nextInt(2)) % 3;
+                if (stack) {
+                    rx *= STACK_SCALE;
+                }
+                double ry = rx * squash;
                 radius[i] = rx;
                 semiY[i] = ry;
                 leanX[i] = Math.cos(la) * lean;
                 leanZ[i] = Math.sin(la) * lean;
-                // Resting on the ground: the block centres at dy -1 lie just inside, those at dy -2 outside (fuzz too).
-                double groundCentre = ry - 1.4;
+                restsOn[i] = i;
+                // Resting on the ground: the base reaches SINK under the ground block's top (dy 0.5).
+                double groundCentre = ry + 0.5 - SINK - 1.0;
                 if (i == 0) {
                     centreY[i] = groundCentre;
                     continue;
                 }
-                double ox;
-                double oz;
-                double cy;
                 if (stack) {
                     // Off-centre on boulder `on`, sunk a little into its top.
                     double off = (0.3 + 0.4 * u) * radius[on];
-                    ox = offsetX[on] + Math.cos(a) * off;
-                    oz = offsetZ[on] + Math.sin(a) * off;
+                    offsetX[i] = offsetX[on] + Math.cos(a) * off;
+                    offsetZ[i] = offsetZ[on] + Math.sin(a) * off;
                     double f = off / radius[on];
-                    cy = centreY[on] + semiY[on] * Math.sqrt(Math.max(0.0, 1.0 - f * f)) + ry * 0.45;
+                    // Sunk deeper where it would top MAX_TOP: tors stay low.
+                    centreY[i] = Math.min(centreY[on] + semiY[on] * Math.sqrt(Math.max(0.0, 1.0 - f * f)) + ry * 0.45, MAX_TOP - ry);
+                    stacked[i] = true;
+                    restsOn[i] = on;
                 } else {
-                    // Beside the first boulder: mostly 1 to 2.5 blocks clear of it, otherwise just touching or overlapping.
-                    double d = radius[0] + rx + (gap ? 1.0 + 1.5 * u : -1.0 + 1.0 * u);
-                    ox = Math.cos(a) * d;
-                    oz = Math.sin(a) * d;
-                    cy = groundCentre;
+                    // Beside the first boulder: mostly 1 to 2.2 blocks clear of it, otherwise just touching or overlapping.
+                    double d = radius[0] + rx + (gap ? 1.0 + 1.2 * u : -1.0 + 1.0 * u);
+                    offsetX[i] = Math.cos(a) * d;
+                    offsetZ[i] = Math.sin(a) * d;
+                    centreY[i] = groundCentre;
                 }
-                double far = Math.hypot(ox, oz) + rx;
-                if (far > limit) {
-                    double k = Math.max(0.0, limit - rx) / Math.max(1e-9, Math.hypot(ox, oz));
-                    ox *= k;
-                    oz *= k;
-                }
-                offsetX[i] = ox;
-                offsetZ[i] = oz;
-                centreY[i] = cy;
-                stacked[i] = stack;
             }
+            centre();
             int h = Integer.MIN_VALUE;
             int reach = (int) Math.ceil(IslandFeatures.TOR_REACH);
             for (int dx = -reach; dx <= reach; dx++) {
@@ -394,15 +484,83 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             height = h;
         }
 
+        /**
+         * Moves the cluster so its footprint's bounding box is centred on the centre column, then pulls in any boulder
+         * still reaching past TOR_REACH (its stacked boulders with it).
+         */
+        private void centre() {
+            double minX = Double.MAX_VALUE;
+            double maxX = -Double.MAX_VALUE;
+            double minZ = Double.MAX_VALUE;
+            double maxZ = -Double.MAX_VALUE;
+            for (int i = 0; i < count; i++) {
+                minX = Math.min(minX, offsetX[i] - radius[i]);
+                maxX = Math.max(maxX, offsetX[i] + radius[i]);
+                minZ = Math.min(minZ, offsetZ[i] - radius[i]);
+                maxZ = Math.max(maxZ, offsetZ[i] + radius[i]);
+            }
+            double cx = (minX + maxX) * 0.5;
+            double cz = (minZ + maxZ) * 0.5;
+            double limit = IslandFeatures.TOR_REACH - REACH_MARGIN;
+            for (int i = 0; i < count; i++) {
+                offsetX[i] -= cx;
+                offsetZ[i] -= cz;
+            }
+            for (int i = 0; i < count; i++) {
+                if (stacked[i]) {
+                    // Keeps its place on its support, which moved before it (supports come first).
+                    continue;
+                }
+                double d = Math.hypot(offsetX[i], offsetZ[i]);
+                if (d + radius[i] > limit) {
+                    double k = Math.max(0.0, limit - radius[i]) / Math.max(1e-9, d);
+                    double mx = offsetX[i] * (k - 1.0);
+                    double mz = offsetZ[i] * (k - 1.0);
+                    for (int j = i; j < count; j++) {
+                        if (j == i || stacked[j] && supportedBy(j, i)) {
+                            offsetX[j] += mx;
+                            offsetZ[j] += mz;
+                        }
+                    }
+                }
+            }
+        }
+
+        /** Whether boulder j rests, directly or through other stacked boulders, on boulder i. */
+        private boolean supportedBy(int j, int i) {
+            while (restsOn[j] != j) {
+                j = restsOn[j];
+                if (j == i) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public static Tor of(int seed) {
             return new Tor(seed);
         }
 
-        /** The boulder holding the block at this offset (dy over the ground block), or -1 when it is air. */
+        void place(int bx, int bz, double[] plane, int[] groundLift) {
+            this.bx = bx;
+            this.bz = bz;
+            this.plane = plane;
+            int lo = 0;
+            int hi = 0;
+            for (int i = 0; i < count; i++) {
+                lift[i] = stacked[i] ? lift[restsOn[i]] : groundLift[i];
+                lo = Math.min(lo, lift[i]);
+                hi = Math.max(hi, lift[i]);
+            }
+            scanTop = MAX_SCAN + hi;
+            scanBottom = -1 + lo;
+        }
+
+        /** The boulder holding the block at this offset (dy over the ground plane), or -1 when it is air. */
         public int boulderAt(int dx, int dy, int dz) {
             double fuzz = 1.0 + FUZZ * (unit(seed, dx, dy, dz) - 0.5);
             for (int i = 0; i < count; i++) {
-                double up = dy - centreY[i];
+                double up = dy - lift[i] - centreY[i];
                 double ex = (dx - offsetX[i] - leanX[i] * up) / radius[i];
                 double ez = (dz - offsetZ[i] - leanZ[i] * up) / radius[i];
                 double ey = up / semiY[i];
@@ -413,14 +571,14 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             return -1;
         }
 
-        /** Whether the block at this offset from the centre column, dy over the ground block, is rock. */
+        /** Whether the block at this offset from the centre column, dy over the ground plane, is rock. */
         public boolean contains(int dx, int dy, int dz) {
             return dx * dx + dz * dz <= IslandFeatures.TOR_REACH * IslandFeatures.TOR_REACH && boulderAt(dx, dy, dz) >= 0;
         }
 
         /** The highest dy that is rock in the column at this offset, or MIN_VALUE when the column holds none. */
         public int topOffset(int dx, int dz) {
-            for (int dy = MAX_SCAN; dy >= -1; dy--) {
+            for (int dy = scanTop; dy >= scanBottom; dy--) {
                 if (contains(dx, dy, dz)) {
                     return dy;
                 }
@@ -429,18 +587,28 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         }
 
         /**
-         * The top of the column's run of rock that starts at the ground (its lowest rock at dy 1 or below), or MIN_VALUE
-         * when the column's lowest rock stands higher (an overhang of a stacked boulder) or there is none.
+         * The lowest dy in the column held by a boulder resting on the ground, or MIN_VALUE when none is (the column
+         * holds only a stacked boulder's overhang, or nothing). The column is solid from its ground up to the top of
+         * the run of rock that starts there ({@link #fillTop}), so a boulder over a dip or a lower step has no gap
+         * under it.
          */
-        public int groundRunTop(int dx, int dz) {
-            int dy = -1;
-            while (dy <= 1 && !contains(dx, dy, dz)) {
-                dy++;
+        public int fillBottom(int dx, int dz) {
+            for (int dy = scanBottom; dy <= scanTop; dy++) {
+                int b = contains(dx, dy, dz) ? boulderAt(dx, dy, dz) : -1;
+                if (b >= 0 && !stacked[b]) {
+                    return dy;
+                }
             }
-            if (dy > 1) {
-                return Integer.MIN_VALUE;
+            return Integer.MIN_VALUE;
+        }
+
+        /** The top of the run of rock starting at bottom, the column's {@link #fillBottom}, or MIN_VALUE when that is. */
+        public int fillTop(int dx, int bottom, int dz) {
+            int dy = bottom;
+            if (dy == Integer.MIN_VALUE) {
+                return dy;
             }
-            while (dy + 1 <= MAX_SCAN && contains(dx, dy + 1, dz)) {
+            while (dy + 1 <= scanTop && contains(dx, dy + 1, dz)) {
                 dy++;
             }
             return dy;
@@ -547,7 +715,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
     private static volatile BlockState[] netherPalette;
 
     /**
-     * Tor rock: overworld smooth basalt (grey), calcite (pale) and dripstone block (tan), index 0, 1, 2, mixed per
+     * Tor rock: overworld smooth basalt (grey), calcite (pale) and basalt (dark, streaked), index 0, 1, 2, mixed per
      * boulder ({@link Tor#blockIndex}), with moss carpet accents on top; Nether blackstone and basalt. Built on first
      * use, so nothing touches the block registry at class load.
      *
@@ -556,10 +724,10 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
      * target {@code #minecraft:base_stone_overworld} (stone, granite, diorite, andesite, tuff, deepslate),
      * {@code #minecraft:moss_replaceable} (that plus dirt) and {@code #minecraft:dirt} (which holds moss blocks): its
      * forest coarse-dirt patches turned a stone tor's top into coarse dirt in the Task 9 shots, and ores target the same
-     * stone. Calcite, smooth basalt and dripstone are in none of those tags (checked against the pack's tag files and
+     * stone. Calcite, smooth basalt and basalt are in none of those tags (checked against the pack's tag files and
      * configured features); the only feature that targets any of them is Biomes O' Plenty's volcano disks (smooth
      * basalt, besides stone and most ground blocks), whose basalt and black sand would suit a tor there anyway.
-     * Cobblestone read as a man-made pile in game.
+     * Cobblestone read as a man-made pile in game, and dripstone block, in this pack's textures, as coarse dirt.
      */
     public static BlockState[] torPalette(boolean nether) {
         if (nether) {
@@ -572,7 +740,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         BlockState[] p = overworldPalette;
         if (p == null) {
             overworldPalette = p = new BlockState[] {Blocks.SMOOTH_BASALT.defaultBlockState(),
-                    Blocks.CALCITE.defaultBlockState(), Blocks.DRIPSTONE_BLOCK.defaultBlockState()};
+                    Blocks.CALCITE.defaultBlockState(), Blocks.BASALT.defaultBlockState()};
         }
         return p;
     }
