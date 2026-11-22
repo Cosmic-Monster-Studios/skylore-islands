@@ -400,6 +400,160 @@ class RiverTest {
         }
     }
 
+    /**
+     * The water's edge follows the river's own water columns, not the 4-block terrain corners: every channel, lip
+     * and pool column is open at its level with nothing over it for 6 blocks. The game puts fluid over stone at the
+     * level (noise fill wins), so stone there would show as a dry or roofed edge only above it; the probe holds both.
+     * Allowed: 1 in 2000 columns, the pond rule.
+     */
+    @Test
+    void outlineSetByWaterColumns() {
+        checkOutline(rivers);
+    }
+
+    @Test
+    void outlineSetByWaterColumnsOnPackConfig() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        checkOutline(riversNearOrigin(RIVERS));
+    }
+
+    private static void checkOutline(List<River> rivers) {
+        int poking = 0;
+        int columns = 0;
+        StringBuilder worst = new StringBuilder();
+        for (River r : rivers) {
+            double[] d = r.data();
+            for (int x = (int) d[IslandFeatures.RD_MIN_X]; x <= d[IslandFeatures.RD_MAX_X]; x++) {
+                for (int z = (int) d[IslandFeatures.RD_MIN_Z]; z <= d[IslandFeatures.RD_MAX_Z]; z++) {
+                    if (!wet(r.part(x, z))) {
+                        continue;
+                    }
+                    int level = featureColumn(r, x, z).waterLevel;
+                    columns++;
+                    boolean open = true;
+                    for (int y = level; y <= level + 6 && open; y++) {
+                        open = game(x, y, z) != STONE;
+                    }
+                    if (!open && poking++ < 12) {
+                        worst.append("\n  ").append(x).append(',').append(z).append(" part ").append(r.part(x, z)).append(" level ").append(level)
+                                .append(" surface ").append(TerrainProbe.surfaceY(x, z)).append(" in ").append(r.where());
+                    }
+                }
+            }
+        }
+        System.out.println("river columns not open at the level: " + poking + " of " + columns);
+        assertTrue(poking * 2000 <= columns, poking + " of " + columns + " columns: terrain pokes through river water" + worst);
+    }
+
+    /**
+     * Banks rise gently from the water (the pond rule): between the shore and the end of the river's shaping, no
+     * column's ground (with the floor patch the game lays on the shore ring) differs from a 4-neighbour's by more
+     * than 2 blocks wherever the river reshaped either of them. Pairs left at natural ground are reported, not
+     * held: natural ledges (TerrainSteps) can be taller.
+     */
+    @Test
+    void banksAreGentle() {
+        checkBanks(rivers);
+    }
+
+    @Test
+    void banksAreGentleOnPackConfig() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        checkBanks(riversNearOrigin(RIVERS));
+    }
+
+    private static void checkBanks(List<River> rivers) {
+        int over = 0;
+        int worstStep = 0;
+        int worstNatural = 0;
+        int pairs = 0;
+        String where = "";
+        for (River r : rivers) {
+            double[] d = r.data();
+            for (int x = (int) d[IslandFeatures.RD_MIN_X]; x <= d[IslandFeatures.RD_MAX_X]; x++) {
+                for (int z = (int) d[IslandFeatures.RD_MIN_Z]; z <= d[IslandFeatures.RD_MAX_Z]; z++) {
+                    if (!inBank(r, x, z)) {
+                        continue;
+                    }
+                    int here = groundY(x, z);
+                    boolean shapedHere = reshaped(r, x, z);
+                    for (int[] side : new int[][] {{1, 0}, {0, 1}}) {
+                        int nx = x + side[0];
+                        int nz = z + side[1];
+                        if (!inBank(r, nx, nz)) {
+                            continue;
+                        }
+                        int step = Math.abs(groundY(nx, nz) - here);
+                        if (!shapedHere && !reshaped(r, nx, nz)) {
+                            worstNatural = Math.max(worstNatural, step);
+                            continue;
+                        }
+                        pairs++;
+                        if (step > 2) {
+                            over++;
+                        }
+                        if (step > worstStep) {
+                            worstStep = step;
+                            where = x + "," + z + " toward " + side[0] + "," + side[1] + ", " + r.where();
+                        }
+                    }
+                }
+            }
+        }
+        System.out.println("steepest shaped river bank step " + worstStep + " (" + over + " over 2) over " + pairs
+                + " pairs at " + where + "; steepest natural step " + worstNatural);
+        assertTrue(pairs > 1000, "too few bank pairs: " + pairs);
+        assertTrue(worstStep <= 2, "bank step of " + worstStep + " at " + where);
+    }
+
+    /** The top stone the game builds: the probe's surface, or the floor patch over it (the shore ring's bank). */
+    private static int groundY(int x, int z) {
+        int y = TerrainProbe.surfaceY(x, z);
+        while (fill(x, y + 1, z) == ChunkGenColumnCache.FILL_FLOOR) {
+            y++;
+        }
+        return y;
+    }
+
+    /** Dry ground of the river's shaping (the shore ring out to its reach), on the river's own island. */
+    private static boolean inBank(River r, int x, int z) {
+        double[] d = r.data();
+        int part = r.part(x, z);
+        if (part != IslandFeatures.RIVER_NONE && part != IslandFeatures.RIVER_SHORE) {
+            return false;
+        }
+        double[] near = IslandFeatures.riverNearest(d, x, z);
+        double pool = Math.hypot(x - d[IslandFeatures.RD_POOL_X], z - d[IslandFeatures.RD_POOL_Z]);
+        if (near[0] >= IslandFeatures.riverReach(d) && pool >= IslandFeatures.riverPoolReach(d)) {
+            return false;
+        }
+        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return l != null && l.cellX == r.layout.cellX && l.cellZ == r.layout.cellZ;
+    }
+
+    /** True when the river moved this column's designed surface by half a block or more. */
+    private static boolean reshaped(River r, int x, int z) {
+        double[] ns = naturalAndShaped(r.layout, x, z);
+        return ns != null && Math.abs(ns[1] - ns[0]) >= 0.5;
+    }
+
+    /** {natural baseTop, shaped top} at the column, or null off the island. */
+    static double[] naturalAndShaped(IslandLayout l, int x, int z) {
+        var w = warp(x, z);
+        double dx = w.wx - l.centerX;
+        double dz = w.wz - l.centerZ;
+        double angle = Math.atan2(dz, dx);
+        double eff = l.baseRadius * IslandVolume.getShapeMod(l.archetype, angle,
+                ((l.cellHash >> 16) & 0xFF) * 0.025, ((l.cellHash >> 24) & 0xFF) * 0.025);
+        double nd = Math.hypot(dx, dz) / eff;
+        if (nd >= 1.0) {
+            return null;
+        }
+        double smooth = Math.cos(nd * (Math.PI / 2.0));
+        return new double[] {IslandSurface.baseTop(l, x, z, w.wx, w.wz, nd, angle, smooth),
+                IslandSurface.top(l, x, z, w.wx, w.wz, nd, angle, smooth)};
+    }
+
     /** Neighbouring columns of one river never differ by more than one cascade (2 blocks). */
     @Test
     void dropsAreSmall() {

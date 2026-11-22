@@ -13,8 +13,8 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Pond and river water lies open to the sky: no stone sits in the 6 blocks over the level of any pond column that
- * holds water, or of any river column where noise fill really places fluid at the level. Run under the default
+ * Pond and river water lies open to the sky: no stone sits in the 6 blocks over the level of any pond or river column
+ * that holds water, read as the game builds it (noise fill wins over interpolated stone). Run under the default
  * config and the pack's (cell 512, altitude 60-260, radius 65-230).
  *
  * <p>The in-game roofed pond at -1295,2293 (pack config) was not a density fault: the probe there is open. Its lid
@@ -98,6 +98,15 @@ class OpenWaterTest {
         return ChunkGenColumnCache.basinFill(x, y, z);
     }
 
+    /**
+     * Stone in the game: the floor patch, or interpolated stone where noise fill places nothing. Fill wins over
+     * stone (NoiseChunkMixin sees null for solid), so fluid, and a river lip's spill, are never ground.
+     */
+    private static boolean ground(int x, int y, int z) {
+        int f = fill(x, y, z);
+        return f == ChunkGenColumnCache.FILL_FLOOR || (f == ChunkGenColumnCache.FILL_NONE && TerrainProbe.solid(x, y, z));
+    }
+
     private static void check() {
         int total = 0;
         for (Site site : sitesNearOrigin()) {
@@ -110,16 +119,11 @@ class OpenWaterTest {
                         continue;
                     }
                     int level = w.waterLevel;
-                    boolean fluid = !TerrainProbe.solid(x, level, z) && fill(x, level, z) == ChunkGenColumnCache.FILL_FLUID;
-                    if (fluid) {
+                    if (fill(x, level, z) == ChunkGenColumnCache.FILL_FLUID) {
                         open++;
-                    } else if (site.type == Type.RIVER) {
-                        // River banks can still lift stone over a channel-edge column at the level (the symptom 5b-2
-                        // fixed for ponds); rivers are held only where fluid is really placed.
-                        continue;
                     }
                     for (int y = level + 1; y <= level + HEADROOM; y++) {
-                        assertFalse(TerrainProbe.solid(x, y, z), "ground at y " + y + " over water at level " + level
+                        assertFalse(ground(x, y, z), "ground at y " + y + " over water at level " + level
                                 + " at " + x + "," + z + ", " + site.where());
                     }
                 }
