@@ -24,10 +24,11 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Structures keep off island features (Task 11b): a structure start whose pieces stand in the island's surface layer
- * over a feature footprint (the footprint index behind {@link IslandFeatures#featureNear}) is rejected, in the
- * Overworld and the Nether, while pieces wholly above or below the surface layer (a fortress bridge, a mineshaft)
- * and pieces on clear ground pass.
+ * Structures keep off island features: a structure start whose pieces stand in the island's surface layer over a
+ * feature footprint (the footprint index behind {@link IslandFeatures#featureNear}) is rejected, in the Overworld and
+ * the Nether, and so is a buried piece that reaches into a sinkhole, gorge, river bed or waterfall ledge. Pieces wholly
+ * above the surface layer (a fortress bridge), buried pieces under a pond, spring or tor or below a deep feature's
+ * floor, and pieces on clear ground pass.
  */
 class StructureFeatureTest {
 
@@ -88,11 +89,10 @@ class StructureFeatureTest {
                         List<StructurePiece> on = List.of(piece(at[0] - 2, ground - 3, at[1] - 2, at[0] + 2, ground + 4, at[1] + 2));
                         assertTrue(StructureIslandPolicy.piecesMeetFeature(on, (x, z) -> ground, -64),
                                 t + " at " + at[0] + "," + at[1] + " not rejected");
-                        // The same piece far above the surface layer (a bridge) or deep under it passes the band test.
+                        // The same piece far above the surface layer (a bridge) passes.
                         List<StructurePiece> high = List.of(piece(at[0] - 2, ground + 20, at[1] - 2, at[0] + 2, ground + 30, at[1] + 2));
-                        List<StructurePiece> deep = List.of(piece(at[0] - 2, ground - 40, at[1] - 2, at[0] + 2, ground - 20, at[1] + 2));
                         assertFalse(StructureIslandPolicy.piecesMeetFeature(high, (x, z) -> ground, -64), "a bridge over " + t);
-                        assertFalse(StructureIslandPolicy.piecesMeetFeature(deep, (x, z) -> ground, -64), "a buried piece under " + t);
+                        checkBuried(l, t, s, o, paths, at);
                         // Uneven ground: the box's centre over the feature's hole (25 down, or void), its corners on the
                         // rim. The piece stands on the rim, so it still counts.
                         int cx0 = at[0];
@@ -126,6 +126,42 @@ class StructureFeatureTest {
         assertTrue(clear >= 20, "clear islands checked: " + clear);
         // Open void (ground at the floor) never counts.
         assertFalse(StructureIslandPolicy.piecesMeetFeature(List.of(piece(0, 90, 0, 4, 99, 4)), (x, z) -> -64, -64));
+    }
+
+    /** Types whose carve or ledge reaches below the surface layer, which buried pieces must keep clear of. */
+    private static final Set<Type> DEEP = EnumSet.of(Type.SINKHOLE, Type.GORGE, Type.RIVER, Type.WATERFALL);
+
+    /**
+     * Buried pieces under the feature's column, the ground 40 blocks over the feature's lowest point (so every piece
+     * here is under the surface layer). A deep feature rejects a box that reaches its lowest point and passes one wholly
+     * below it (past the margin); a pond, spring or tor never rejects a buried piece.
+     */
+    private static void checkBuried(IslandLayout l, Type t, double[] s, int o, double[][] paths, int[] at) {
+        if (!DEEP.contains(t)) {
+            List<StructurePiece> deep = List.of(piece(at[0] - 2, -64, at[1] - 2, at[0] + 2, -50, at[1] + 2));
+            assertFalse(StructureIslandPolicy.piecesMeetFeature(deep, (x, z) -> 100, -64), "a buried piece under " + t);
+            return;
+        }
+        double floor = IslandFeatures.deepFloorY(l, s, o, paths);
+        assertFalse(Double.isNaN(floor), "no floor for " + t);
+        // The floor is at least as deep as the feature's own numbers say.
+        switch (t) {
+            case SINKHOLE -> assertTrue(floor <= s[o + IslandFeatures.LEVEL] - IslandFeatures.SINKHOLE_WATER_DEPTH, "sinkhole floor " + floor);
+            case GORGE -> assertTrue(floor <= l.altitude + IslandFeatures.gorgeData(s, o, paths)[IslandFeatures.GD_FLOOR] + 0.5,
+                    "gorge floor " + floor);
+            case RIVER -> assertTrue(floor < IslandFeatures.riverData(s, o, paths)[IslandFeatures.RD_POOL_LEVEL], "river floor " + floor);
+            default -> assertTrue(floor < paths[(int) s[o + IslandFeatures.EXTRA_B]][
+                    (int) paths[(int) s[o + IslandFeatures.EXTRA_B]][IslandFeatures.RD_FALL] + IslandFeatures.FD_LEDGE_BASE], "ledge floor " + floor);
+        }
+        int f = (int) Math.floor(floor);
+        int ground = f + 40;
+        StructureIslandPolicy.SurfaceSampler g = (x, z) -> ground;
+        List<StructurePiece> reaches = List.of(piece(at[0] - 2, f - 8, at[1] - 2, at[0] + 2, f + 4, at[1] + 2));
+        assertTrue(StructureIslandPolicy.piecesMeetFeature(reaches, g, -64),
+                "a buried piece reaching " + t + "'s floor " + f + " at " + at[0] + "," + at[1] + " not rejected");
+        int under = (int) Math.floor(floor - IslandFeatures.DEEP_FEATURE_MARGIN) - 1;
+        List<StructurePiece> below = List.of(piece(at[0] - 2, under - 12, at[1] - 2, at[0] + 2, under, at[1] + 2));
+        assertFalse(StructureIslandPolicy.piecesMeetFeature(below, g, -64), "a buried piece wholly under " + t + "'s floor");
     }
 
     /** A column on the site's footprint (block space), or null for types without one. */

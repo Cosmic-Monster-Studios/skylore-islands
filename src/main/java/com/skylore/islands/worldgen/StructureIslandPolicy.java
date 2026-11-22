@@ -359,31 +359,42 @@ public final class StructureIslandPolicy {
 
     /** A piece counts as standing in the island's surface layer when its box reaches from this far under the ground... */
     public static final int FEATURE_BAND_BELOW = 8;
-    /** ...to this far over it (a piece wholly higher, like a fortress bridge, or deeper, like a mineshaft, doesn't). */
+    /** ...to this far over it (a piece wholly higher, like a fortress bridge, doesn't). */
     public static final int FEATURE_BAND_ABOVE = 2;
     /** Blocks kept between a piece's box and a feature's footprint. */
     public static final double FEATURE_MARGIN = 2.0;
 
     /**
-     * True when any piece standing in the island's surface layer meets a feature footprint: a pond or river out to its
-     * bank, a waterfall's ledge, a spring chain, a sinkhole's lip, a gorge's cut ({@link IslandFeatures#featureNear},
-     * the footprint index) or a tor's reach ({@link IslandFeatures#torNear}, outside that index). A piece stands in the surface layer when its box reaches from FEATURE_BAND_BELOW under the
-     * lowest ground to FEATURE_BAND_ABOVE over the highest, sampled at its centre and four corners: a centre over a
-     * sinkhole, gorge floor or river valley alone would make a piece on the rim look like it floats above the ground.
-     * Off the island only when every sample is void. One footprint query per piece, and the five ground samples (a
-     * full noise column each in game) only for a piece a feature comes near, at the structure start, never per block.
-     * The layout salt must be bound for the level.
+     * True when any piece meets an island feature. A piece standing in the island's surface layer is rejected on any
+     * feature footprint: a pond or river out to its bank (a waterfall's catch pool too), a spring chain, a sinkhole's
+     * lip, a gorge's cut ({@link IslandFeatures#featureNear}, the footprint index) or a tor's reach
+     * ({@link IslandFeatures#torNear}, outside that index), and on a waterfall's ledge. A piece buried deeper is
+     * rejected only where its box reaches the volume of a feature that cuts that deep: a sinkhole's shaft, a gorge, a
+     * river valley's bed or a waterfall's ledge ({@link IslandFeatures#deepFeatureNear}); a sinkhole cuts 20 to 35
+     * blocks down and a gorge 12 to 25, so a buried chamber beside one would open into its wall. A piece wholly above
+     * the surface layer (a bridge) passes.
+     * <p>
+     * The surface layer reaches from FEATURE_BAND_BELOW under the lowest ground to FEATURE_BAND_ABOVE over the highest,
+     * sampled at the piece's centre and four corners: a centre over a sinkhole, gorge floor or river valley alone would
+     * make a piece on the rim look like it floats above the ground. Off the island only when every sample is void. The
+     * footprint queries run first, and the five ground samples (a full noise column each in game) only for a piece a
+     * feature comes near, at the structure start, never per block. The layout salt must be bound for the level.
      */
     public static boolean piecesMeetFeature(List<StructurePiece> pieces, SurfaceSampler surface, int floorY) {
         for (StructurePiece piece : pieces) {
             BoundingBox box = piece.getBoundingBox();
-            if (!boxMeetsFeature(box.minX(), box.minZ(), box.maxX(), box.maxZ())) {
+            double reach = boxReach(box.minX(), box.minZ(), box.maxX(), box.maxZ());
+            int cx = (box.minX() + box.maxX()) >> 1;
+            int cz = (box.minZ() + box.maxZ()) >> 1;
+            boolean surfaceFeature = IslandFeatures.featureNear(cx, cz, reach) || IslandFeatures.torNear(cx, cz, reach);
+            boolean deepFeature = !surfaceFeature && IslandFeatures.deepFeatureNear(cx, cz, reach, box.minY(), box.maxY());
+            if (!surfaceFeature && !deepFeature) {
                 continue;
             }
             int low = Integer.MAX_VALUE;
             int high = Integer.MIN_VALUE;
-            int[] xs = {(box.minX() + box.maxX()) >> 1, box.minX(), box.maxX(), box.minX(), box.maxX()};
-            int[] zs = {(box.minZ() + box.maxZ()) >> 1, box.minZ(), box.minZ(), box.maxZ(), box.maxZ()};
+            int[] xs = {cx, box.minX(), box.maxX(), box.minX(), box.maxX()};
+            int[] zs = {cz, box.minZ(), box.minZ(), box.maxZ(), box.maxZ()};
             for (int i = 0; i < xs.length; i++) {
                 int g = surface.surfaceAt(xs[i], zs[i]);
                 if (g > floorY) {
@@ -391,7 +402,11 @@ public final class StructureIslandPolicy {
                     high = Math.max(high, g);
                 }
             }
-            if (high != Integer.MIN_VALUE && box.minY() <= high + FEATURE_BAND_ABOVE && box.maxY() >= low - FEATURE_BAND_BELOW) {
+            if (high == Integer.MIN_VALUE || box.minY() > high + FEATURE_BAND_ABOVE) {
+                continue;
+            }
+            if (box.maxY() >= low - FEATURE_BAND_BELOW
+                    || deepFeature || IslandFeatures.deepFeatureNear(cx, cz, reach, box.minY(), box.maxY())) {
                 return true;
             }
         }
@@ -403,10 +418,15 @@ public final class StructureIslandPolicy {
      * from the box's centre column with half its diagonal as reach: a circle around the box, so never less than the box.
      */
     public static boolean boxMeetsFeature(int minX, int minZ, int maxX, int maxZ) {
-        double reach = Math.hypot(maxX - minX + 1, maxZ - minZ + 1) * 0.5 + FEATURE_MARGIN;
+        double reach = boxReach(minX, minZ, maxX, maxZ);
         int cx = (minX + maxX) >> 1;
         int cz = (minZ + maxZ) >> 1;
         return IslandFeatures.featureNear(cx, cz, reach) || IslandFeatures.torNear(cx, cz, reach);
+    }
+
+    /** Half the box's diagonal plus {@link #FEATURE_MARGIN}: the reach of a circle around the box from its centre column. */
+    private static double boxReach(int minX, int minZ, int maxX, int maxZ) {
+        return Math.hypot(maxX - minX + 1, maxZ - minZ + 1) * 0.5 + FEATURE_MARGIN;
     }
 
     /** Sink at most this far when settling a floating structure onto the ground. */
