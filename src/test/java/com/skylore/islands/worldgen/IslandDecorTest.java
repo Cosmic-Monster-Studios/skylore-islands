@@ -486,10 +486,18 @@ class IslandDecorTest {
                         int z = bz + dz;
                         int surface = terrain.ground().at(x, z);
                         int before = visible.size();
+                        // Fill under a boulder takes the rock family (calcite or basalt) of the boulder it holds up.
+                        int fillLow = tor.fillBottom(dx, dz);
+                        int ownerCalcite = fillLow == Integer.MIN_VALUE ? -1 : tor.rock[tor.boulderAt(dx, fillLow, dz)] == 1 ? 1 : 0;
+                        int groundDy = (int) Math.round(tor.plane[0] + tor.plane[1] * dx + tor.plane[2] * dz);
                         IslandDecorFeature.placeTorColumn(tor, x, z, surface, 400, 3, new IslandDecorFeature.TorSink() {
                             @Override
                             public boolean rock(int wx, int y, int wz, int paletteIndex) {
                                 assertTrue(y >= surface, "rock below the column's ground");
+                                if (ownerCalcite >= 0 && y - groundDy < fillLow) {
+                                    assertEquals(ownerCalcite, paletteIndex == 1 ? 1 : 0, terrain.name() + ": fill under a boulder at "
+                                            + (wx - bx) + "," + (wz - bz) + " is the wrong rock family");
+                                }
                                 if (y > surface) {
                                     visible.put(((long) (wx - bx + 64) << 40) | ((long) (y - 50) << 20) | (wz - bz + 64), y - surface);
                                 }

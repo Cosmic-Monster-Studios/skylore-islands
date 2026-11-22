@@ -12,6 +12,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BushBlock;
+import net.minecraft.world.level.block.DoublePlantBlock;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.feature.Feature;
@@ -128,6 +130,17 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                     return false;
                 }
                 level.setBlock(pos, palette[paletteIndex], 2);
+                if (at.getBlock() instanceof DoublePlantBlock && at.hasProperty(DoublePlantBlock.HALF)) {
+                    // Rock took one half of a tall plant: clear the other half (same column, so inside the region
+                    // this pass may write) rather than leave it floating or stranded.
+                    boolean lower = at.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.LOWER;
+                    BlockPos.MutableBlockPos other = new BlockPos.MutableBlockPos(x, lower ? y + 1 : y - 1, z);
+                    BlockState o = level.getBlockState(other);
+                    if (o.is(at.getBlock()) && o.hasProperty(DoublePlantBlock.HALF)
+                            && o.getValue(DoublePlantBlock.HALF) != at.getValue(DoublePlantBlock.HALF)) {
+                        level.setBlock(other, Blocks.AIR.defaultBlockState(), 2);
+                    }
+                }
                 return true;
             }
 
@@ -628,10 +641,15 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
          * Which palette entry the block at offset (dx, dy, dz), world (x, y, z), gets, so each boulder reads as one
          * rock: a calcite boulder is all calcite; a smooth basalt or basalt boulder is 85% its own rock and 15% the
          * other basalt, never calcite (two-rock palettes: main 75%, the other 25%). Hashed from the position and the
-         * seed, nothing shared. Blocks filled under a boulder (no boulder holds them) take the first boulder's mix.
+         * seed, nothing shared. Blocks filled under a boulder (no boulder holds them) take the mix of the boulder that owns the lowest rock of their column.
          */
         public int blockIndex(int dx, int dy, int dz, int x, int y, int z, int paletteLength) {
-            int b = Math.max(0, boulderAt(dx, dy, dz));
+            int b = boulderAt(dx, dy, dz);
+            if (b < 0) {
+                // Fill under a boulder: the rock of the boulder it holds up (the one owning the column's lowest rock).
+                int low = fillBottom(dx, dz);
+                b = Math.max(0, low == Integer.MIN_VALUE ? -1 : boulderAt(dx, low, dz));
+            }
             double u = (hash(seed ^ 0x51ED270B, x, y, z) >>> 11) * 0x1.0p-53;
             if (paletteLength < 3) {
                 int main = rock[b] % 2;
