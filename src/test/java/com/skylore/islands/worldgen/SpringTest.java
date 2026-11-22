@@ -380,7 +380,8 @@ class SpringTest {
         int[] hole = rimBesideWater(s, 0);
         assertNotNull(hole, "no rim column beside pool 0 of " + s.where());
         FluidSim.Problem leak = sim(s, hole).run(wetBlocks(s), 2_000_000);
-        assertNotNull(leak, "the simulator missed water running through a gap in the rim of " + s.where());
+        assertTrue(leak != null && leak.isLeak(), "the simulator missed water running through a gap in the rim of " + s.where()
+                + " (" + leak + ")");
     }
 
     private static FluidSim sim(Spring s, int[] hole) {

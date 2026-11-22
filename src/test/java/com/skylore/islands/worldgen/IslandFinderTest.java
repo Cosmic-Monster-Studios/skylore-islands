@@ -7,7 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.function.Predicate;
 
-/** Prints island locations for the seed; never fails. Writes review-shots/locations.txt. */
+/** Prints island locations for the seed; never fails. Also writes them to build/test-output/locations.txt. */
 class IslandFinderTest {
 
     @Test
@@ -29,7 +29,7 @@ class IslandFinderTest {
                 root = root.getParent();
             }
             if (root != null) {
-                Path dir = root.resolve("review-shots");
+                Path dir = root.resolve("build").resolve("test-output");
                 Files.createDirectories(dir);
                 Files.writeString(dir.resolve("locations.txt"), out.toString());
             }

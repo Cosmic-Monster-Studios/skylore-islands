@@ -108,6 +108,11 @@ final class FluidSim {
 
     /** One problem found by {@link #run}, or null. */
     record Problem(String what, int x, int y, int z) {
+        /** True when water reached a block that was dry, as opposed to a placed cell that isn't settled. */
+        boolean isLeak() {
+            return what.startsWith("water spread");
+        }
+
         @Override
         public String toString() {
             return what + " at " + x + "," + y + "," + z;
@@ -116,7 +121,8 @@ final class FluidSim {
 
     /**
      * Ticks every wet start cell, then every cell a change touches, until nothing changes. Returns the first
-     * placed flowing cell that is not a fixed point, or the first block that gets wet but wasn't, or null.
+     * placed flowing cell that is not a fixed point, or the first block that gets wet but wasn't, or a problem when
+     * cells are still queued after maxTicks (the water hasn't settled, so it proves nothing), or null.
      */
     Problem run(Iterable<int[]> start, int maxTicks) {
         ArrayDeque<int[]> queue = new ArrayDeque<>();
@@ -181,6 +187,10 @@ final class FluidSim {
                 y = (y << 20) >> 20;
                 return new Problem("water spread into a block that was dry (" + e.getValue() + ")", x, y, z);
             }
+        }
+        if (!queue.isEmpty()) {
+            int[] p = queue.peek();
+            return new Problem("not settled after " + maxTicks + " ticks, " + queue.size() + " cells still queued", p[0], p[1], p[2]);
         }
         return null;
     }

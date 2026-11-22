@@ -240,7 +240,8 @@ class WaterfallTest {
                 start.add(new int[] {c[0], pool, c[1]});
             }
         }
-        assertNotNull(sim.run(start, 2_000_000), "the control hole in the ring should leak: " + r.where());
+        FluidSim.Problem leak = sim.run(start, 2_000_000);
+        assertTrue(leak != null && leak.isLeak(), "the control hole in the ring should leak: " + r.where() + " (" + leak + ")");
     }
 
     @Test
