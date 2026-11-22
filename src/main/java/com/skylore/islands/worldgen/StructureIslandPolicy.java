@@ -365,17 +365,29 @@ public final class StructureIslandPolicy {
     public static final double FEATURE_MARGIN = 2.0;
 
     /**
-     * True when any piece standing in the island's surface layer (its box reaches from FEATURE_BAND_BELOW under the
-     * ground at its centre to FEATURE_BAND_ABOVE over it) meets a feature footprint: a pond or river out to its bank, a
-     * waterfall's ledge, a spring chain, a sinkhole's lip or a gorge's cut ({@link IslandFeatures#featureNear}, the
-     * footprint index). One ground sample and one footprint query per piece, at the structure start, never per block.
-     * The layout salt must be bound for the level.
+     * True when any piece standing in the island's surface layer meets a feature footprint: a pond or river out to its
+     * bank, a waterfall's ledge, a spring chain, a sinkhole's lip or a gorge's cut ({@link IslandFeatures#featureNear},
+     * the footprint index). A piece stands in the surface layer when its box reaches from FEATURE_BAND_BELOW under the
+     * lowest ground to FEATURE_BAND_ABOVE over the highest, sampled at its centre and four corners: a centre over a
+     * sinkhole, gorge floor or river valley alone would make a piece on the rim look like it floats above the ground.
+     * Off the island only when every sample is void. Five ground samples and one footprint query per piece, at the
+     * structure start, never per block. The layout salt must be bound for the level.
      */
     public static boolean piecesMeetFeature(List<StructurePiece> pieces, SurfaceSampler surface, int floorY) {
         for (StructurePiece piece : pieces) {
             BoundingBox box = piece.getBoundingBox();
-            int ground = surface.surfaceAt((box.minX() + box.maxX()) >> 1, (box.minZ() + box.maxZ()) >> 1);
-            if (ground <= floorY || box.minY() > ground + FEATURE_BAND_ABOVE || box.maxY() < ground - FEATURE_BAND_BELOW) {
+            int low = Integer.MAX_VALUE;
+            int high = Integer.MIN_VALUE;
+            int[] xs = {(box.minX() + box.maxX()) >> 1, box.minX(), box.maxX(), box.minX(), box.maxX()};
+            int[] zs = {(box.minZ() + box.maxZ()) >> 1, box.minZ(), box.minZ(), box.maxZ(), box.maxZ()};
+            for (int i = 0; i < xs.length; i++) {
+                int g = surface.surfaceAt(xs[i], zs[i]);
+                if (g > floorY) {
+                    low = Math.min(low, g);
+                    high = Math.max(high, g);
+                }
+            }
+            if (high == Integer.MIN_VALUE || box.minY() > high + FEATURE_BAND_ABOVE || box.maxY() < low - FEATURE_BAND_BELOW) {
                 continue;
             }
             if (boxMeetsFeature(box.minX(), box.minZ(), box.maxX(), box.maxZ())) {

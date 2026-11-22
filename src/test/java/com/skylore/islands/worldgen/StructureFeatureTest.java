@@ -87,6 +87,15 @@ class StructureFeatureTest {
                         List<StructurePiece> deep = List.of(piece(at[0] - 2, ground - 40, at[1] - 2, at[0] + 2, ground - 20, at[1] + 2));
                         assertFalse(StructureIslandPolicy.piecesMeetFeature(high, (x, z) -> ground, -64), "a bridge over " + t);
                         assertFalse(StructureIslandPolicy.piecesMeetFeature(deep, (x, z) -> ground, -64), "a buried piece under " + t);
+                        // Uneven ground: the box's centre over the feature's hole (25 down, or void), its corners on the
+                        // rim. The piece stands on the rim, so it still counts.
+                        int cx0 = at[0];
+                        int cz0 = at[1];
+                        StructureIslandPolicy.SurfaceSampler hole = (x, z) -> x == cx0 && z == cz0 ? ground - 25 : ground;
+                        StructureIslandPolicy.SurfaceSampler voidHole = (x, z) -> x == cx0 && z == cz0 ? -64 : ground;
+                        List<StructurePiece> rim = List.of(piece(at[0] - 2, ground, at[1] - 2, at[0] + 2, ground + 6, at[1] + 2));
+                        assertTrue(StructureIslandPolicy.piecesMeetFeature(rim, hole, -64), "a piece on the rim over " + t + "'s hole");
+                        assertTrue(StructureIslandPolicy.piecesMeetFeature(rim, voidHole, -64), "a piece over void at its centre on " + t);
                     }
                     // Clear ground: the island's centre column when no footprint comes near it.
                     long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
