@@ -279,6 +279,9 @@ class IslandFeaturesTest {
                             gorgePath[0], gorgePath[1], gorgePath[2], gorgePath[3]);
                     boolean expected = dSink < r + IslandFeatures.FEATURE_COLUMN_PAD || dGorge < 4 + IslandFeatures.FEATURE_COLUMN_PAD;
                     assertEquals(expected, IslandFeatures.isFeatureColumn(x, z), "column " + x + "," + z);
+                    // A wider reach (a crater of radius 12 plus margin) grows both footprints by the same amount.
+                    boolean near = dSink < r + 14 || dGorge < 4 + 14;
+                    assertEquals(near, IslandFeatures.featureNear(x, z, 14), "reach 14 at column " + x + "," + z);
                     if (expected) {
                         on++;
                     } else {
@@ -296,15 +299,53 @@ class IslandFeaturesTest {
         IslandLayout l = plainLayout();
         int[] col = islandColumn(l, 0.4, clearOfArch(l));
         int[] far = islandColumn(l, 0.4, clearOfArch(l) + Math.PI);
-        assertFalse(CrashSiteBuilder.blockedColumn(col[0], col[1]), "plain dry land is allowed");
+        double crater = SkyloreConfig.crashCraterRadius() + CrashSiteBuilder.FEATURE_MARGIN;
+        assertFalse(CrashSiteBuilder.blockedColumn(col[0], col[1], crater), "plain dry land is allowed");
         com.skylore.islands.worldgen.IslandLayout.WarpedPoint w =
                 com.skylore.islands.worldgen.IslandLayout.warpedPoint(col[0], col[1], SkyloreConfig.cellSize());
         double[] sites = {Type.SPRING.ordinal(), w.wx, w.wz, 5, 0, 0, 0, 0};
         withSites(l, sites, new double[0][], () -> {
             assertTrue(IslandFeatures.isFeatureColumn(col[0], col[1]));
-            assertTrue(CrashSiteBuilder.blockedColumn(col[0], col[1]), "crash site lands on a hot spring");
-            assertFalse(CrashSiteBuilder.blockedColumn(far[0], far[1]), "dry land away from the spring is still allowed");
+            assertTrue(CrashSiteBuilder.blockedColumn(col[0], col[1], crater), "crash site lands on a hot spring");
+            assertFalse(CrashSiteBuilder.blockedColumn(far[0], far[1], crater), "dry land away from the spring is still allowed");
         });
+    }
+
+    /** A crater centred outside a feature's padded edge can still carve into it; the reach must cover the crater. */
+    @Test
+    void crashCraterKeepsClearOfNearbyFeatures() {
+        IslandLayout l = plainLayout();
+        int[] col = islandColumn(l, 0.4, clearOfArch(l));
+        int[] far = islandColumn(l, 0.4, clearOfArch(l) + Math.PI);
+        int craterRadius = SkyloreConfig.crashCraterRadius();
+        double crater = craterRadius + CrashSiteBuilder.FEATURE_MARGIN;
+        com.skylore.islands.worldgen.IslandLayout.WarpedPoint w =
+                com.skylore.islands.worldgen.IslandLayout.warpedPoint(col[0], col[1], SkyloreConfig.cellSize());
+        // Sinkhole edge (radius 6) and gorge edge (half-width 5) both sit inside the crater radius of the centre,
+        // but the centre itself is well clear of their padded footprints.
+        double sinkR = 6;
+        double sinkGap = craterRadius - 4;
+        double gorgeHalf = 5;
+        double gorgeGap = craterRadius - 3;
+        double[] gorgePath = {w.wx - 12, w.wz - gorgeHalf - gorgeGap, w.wx + 12, w.wz - gorgeHalf - gorgeGap};
+        com.skylore.islands.worldgen.IslandLayout.WarpedPoint fw =
+                com.skylore.islands.worldgen.IslandLayout.warpedPoint(far[0], far[1], SkyloreConfig.cellSize());
+        double farGap = Math.min(Math.hypot(fw.wx - w.wx, fw.wz - w.wz) - sinkR - sinkGap - sinkR,
+                com.skylore.islands.worldgen.IslandLayout.distanceToSegment(fw.wx, fw.wz,
+                        gorgePath[0], gorgePath[1], gorgePath[2], gorgePath[3]) - gorgeHalf);
+        assertTrue(farGap > crater, "test setup: far column only " + farGap + " from the features");
+        for (int which = 0; which < 2; which++) {
+            double[] sites = which == 0
+                    ? new double[] {Type.SINKHOLE.ordinal(), w.wx + sinkR + sinkGap, w.wz, sinkR, 0, 0, 0, 0}
+                    : new double[] {Type.GORGE.ordinal(), w.wx, gorgePath[1], gorgeHalf, 0, 0, 0, 0};
+            double[][] paths = which == 0 ? new double[0][] : new double[][] {gorgePath};
+            String what = which == 0 ? "sinkhole" : "gorge";
+            withSites(l, sites, paths, () -> {
+                assertFalse(IslandFeatures.isFeatureColumn(col[0], col[1]), what + ": centre is outside the padded footprint");
+                assertTrue(CrashSiteBuilder.blockedColumn(col[0], col[1], crater), what + " edge lies inside the crater");
+                assertFalse(CrashSiteBuilder.blockedColumn(far[0], far[1], crater), what + ": far side of the island is fine");
+            });
+        }
     }
 
     @Test
@@ -683,12 +724,12 @@ class IslandFeaturesTest {
     private static void withSites(IslandLayout l, double[] sites, double[][] paths, Runnable body) {
         assertSame(l, TerrainProbe.layoutOfCell(l.cellX, l.cellZ), "layout must be the cached instance");
         try {
-            l.featurePaths = paths;
-            l.features = sites;
+            IslandFeatures.publish(l, sites, paths);
             body.run();
         } finally {
             l.features = null;
             l.featurePaths = null;
+            l.featureFootprints = null;
         }
     }
 }

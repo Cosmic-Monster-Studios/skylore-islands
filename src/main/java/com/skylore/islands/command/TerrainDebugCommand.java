@@ -17,6 +17,7 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 /**
  * {@code /skylore_islands debug feature <type>}: teleports the caller 20 blocks above the nearest island feature
@@ -46,7 +47,7 @@ public final class TerrainDebugCommand {
         try {
             type = IslandFeatures.Type.valueOf(name.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            source.sendFailure(Component.literal("Unknown feature type " + name + "."));
+            source.sendFailure(Component.literal("Unknown feature type " + name + ". Valid types: " + typeNames() + "."));
             return 0;
         }
         ServerPlayer player = source.getPlayerOrException();
@@ -55,10 +56,17 @@ public final class TerrainDebugCommand {
             source.sendFailure(Component.literal("This dimension has no Skylore islands."));
             return 0;
         }
-        // The layout salt is thread-local; bind it so the Nether searches its own islands.
-        CellularIslandDensityFunction.bindFromLevel(level);
         int cells = IslandFeatures.NEAREST_CELLS;
-        int[] hit = IslandFeatures.nearest(type, player.getBlockX(), player.getBlockZ(), cells);
+        // The layout salt is thread-local worldgen state: bind it so the Nether searches its own islands, then
+        // restore it so nothing else on this thread is affected.
+        long previous = CellularIslandDensityFunction.layoutSalt();
+        int[] hit;
+        try {
+            CellularIslandDensityFunction.bindFromLevel(level);
+            hit = IslandFeatures.nearest(type, player.getBlockX(), player.getBlockZ(), cells);
+        } finally {
+            CellularIslandDensityFunction.setLayoutSalt(previous);
+        }
         if (hit == null) {
             source.sendFailure(Component.literal("No " + name + " within " + cells + " cells."));
             return 0;
@@ -68,5 +76,10 @@ public final class TerrainDebugCommand {
         source.sendSuccess(() -> Component.literal("Teleported above the nearest " + name + " at "
                 + hit[0] + " " + y + " " + hit[2] + "."), false);
         return 1;
+    }
+
+    private static String typeNames() {
+        return Arrays.stream(IslandFeatures.Type.values()).map(t -> t.name().toLowerCase(Locale.ROOT))
+                .collect(Collectors.joining(", "));
     }
 }

@@ -129,8 +129,7 @@ public final class IslandFeatures {
 
     private static void build(CellularIslandDensityFunction.IslandLayout l) {
         if (l.archetype < 0 || IslandLayout.isBowlArchetype(l.archetype)) {
-            l.featurePaths = NO_PATHS;
-            l.features = NO_SITES;
+            publish(l, NO_SITES, NO_PATHS);
             return;
         }
         SplittableRandom rng = new SplittableRandom(l.cellHash ^ SITE_SALT);
@@ -153,10 +152,67 @@ public final class IslandFeatures {
         placeTors(p, torRng);
         placeWaterfalls(p, waterfallRng);
 
-        double[][] paths = p.paths();
-        double[] sites = p.sites();
+        publish(l, p.sites(), p.paths());
+    }
+
+    /**
+     * Stores sites on the layout with their paths and footprint index. Paths and footprints are written before
+     * the volatile {@code features}, so a reader that sees features also sees the rest.
+     */
+    static void publish(CellularIslandDensityFunction.IslandLayout l, double[] sites, double[][] paths) {
         l.featurePaths = paths.length == 0 ? NO_PATHS : paths;
+        l.featureFootprints = footprints(sites, paths);
         l.features = sites.length == 0 ? NO_SITES : sites;
+    }
+
+    /** Footprint packing: min x, min z, max x, max z (core bounds grown by the radius), radius, site offset. */
+    static final int FOOTPRINT_STRIDE = 6;
+
+    /** True for the types {@link #featureNear} reports: the ones you can't build or land on. */
+    private static boolean isFootprintType(Type t) {
+        return t == Type.SINKHOLE || t == Type.GORGE || t == Type.SPRING;
+    }
+
+    /** The SINKHOLE, GORGE and SPRING sites with their bounding boxes, so column queries skip the rest cheaply. */
+    private static double[] footprints(double[] s, double[][] paths) {
+        int n = 0;
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if (isFootprintType(Type.of(s[o + TYPE]))) {
+                n++;
+            }
+        }
+        if (n == 0) {
+            return NO_SITES;
+        }
+        double[] out = new double[n * FOOTPRINT_STRIDE];
+        int f = 0;
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if (!isFootprintType(Type.of(s[o + TYPE]))) {
+                continue;
+            }
+            double r = s[o + RADIUS];
+            double[] path = pathOf(s, o, paths);
+            double minX = s[o + X];
+            double minZ = s[o + Z];
+            double maxX = minX;
+            double maxZ = minZ;
+            if (path != null) {
+                for (int i = 0; i + 1 < path.length; i += 2) {
+                    minX = Math.min(minX, path[i]);
+                    maxX = Math.max(maxX, path[i]);
+                    minZ = Math.min(minZ, path[i + 1]);
+                    maxZ = Math.max(maxZ, path[i + 1]);
+                }
+            }
+            out[f] = minX - r;
+            out[f + 1] = minZ - r;
+            out[f + 2] = maxX + r;
+            out[f + 3] = maxZ + r;
+            out[f + 4] = r;
+            out[f + 5] = o;
+            f += FOOTPRINT_STRIDE;
+        }
+        return out;
     }
 
     /** Task 8: 1 in 6 of {@code isLargeLand || mega}. */
@@ -191,6 +247,14 @@ public final class IslandFeatures {
 
     /** True on any SINKHOLE, GORGE or SPRING footprint, padded by {@link #FEATURE_COLUMN_PAD}. */
     public static boolean isFeatureColumn(int x, int z) {
+        return featureNear(x, z, FEATURE_COLUMN_PAD);
+    }
+
+    /**
+     * True when a SINKHOLE, GORGE or SPRING footprint comes within reach blocks of the column: for a thing of
+     * radius R centred here, pass R plus any margin. Bounding boxes reject far sites before any path math.
+     */
+    public static boolean featureNear(int x, int z, double reach) {
         CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutContaining(x, z);
         if (l == null) {
             return false;
@@ -199,17 +263,20 @@ public final class IslandFeatures {
         if (s.length == 0) {
             return false;
         }
+        // Read after the volatile features, so the footprints and paths written before it are visible.
+        double[] fp = l.featureFootprints;
+        if (fp == null || fp.length == 0) {
+            return false;
+        }
         IslandLayout.WarpedPoint w = IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
-        double[][] paths = null;
-        for (int o = 0; o < s.length; o += STRIDE) {
-            Type t = Type.of(s[o + TYPE]);
-            if (t != Type.SINKHOLE && t != Type.GORGE && t != Type.SPRING) {
+        double wx = w.wx;
+        double wz = w.wz;
+        double[][] paths = l.featurePaths;
+        for (int f = 0; f < fp.length; f += FOOTPRINT_STRIDE) {
+            if (wx <= fp[f] - reach || wz <= fp[f + 1] - reach || wx >= fp[f + 2] + reach || wz >= fp[f + 3] + reach) {
                 continue;
             }
-            if (t.hasPath() && paths == null) {
-                paths = paths(l);
-            }
-            if (coreDistance(s, o, paths, w.wx, w.wz) < s[o + RADIUS] + FEATURE_COLUMN_PAD) {
+            if (coreDistance(s, (int) fp[f + 5], paths, wx, wz) < fp[f + 4] + reach) {
                 return true;
             }
         }

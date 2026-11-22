@@ -316,6 +316,8 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         public volatile double[] features;
         /** Polylines for path sites. Written before {@link #features}, so read it only after a non-null features. */
         public double[][] featurePaths;
+        /** Bounding boxes of the sites column queries care about. Written before {@link #features}, like the paths. */
+        public double[] featureFootprints;
 
         public IslandLayout(int cellX, int cellZ, int centerX, int centerZ, int altitude, int baseRadius, int archetype, boolean mega, long cellHash) {
             this.cellX = cellX;

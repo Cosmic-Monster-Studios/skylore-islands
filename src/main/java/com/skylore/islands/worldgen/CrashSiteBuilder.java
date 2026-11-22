@@ -53,6 +53,10 @@ public final class CrashSiteBuilder {
     private static final int PODS = 3;
     private static final int POD_MIN_DIST = 22;
     private static final int POD_MAX_DIST = 36;
+    /** Cargo pods dent the ground out to about this radius. */
+    private static final int POD_RADIUS = 4;
+    /** Blocks kept between a crater or pod and a terrain feature. */
+    static final int FEATURE_MARGIN = 2;
     /** Trees out to this many crater radii get knocked flat. */
     private static final double BLAST_RING = 2.2;
 
@@ -69,7 +73,7 @@ public final class CrashSiteBuilder {
             double angle = phase + i * (Math.PI * 2.0 / CANDIDATES);
             int x = layout.centerX + (int) Math.round(Math.cos(angle) * ring);
             int z = layout.centerZ + (int) Math.round(Math.sin(angle) * ring);
-            if (!fitsOnIsland(layout, x, z, radius) || blockedColumn(x, z)) {
+            if (!fitsOnIsland(layout, x, z, radius) || blockedColumn(x, z, radius + FEATURE_MARGIN)) {
                 continue;
             }
             if (!isTreeBiome(level, x, layout.altitude + 8, z)) {
@@ -411,7 +415,7 @@ public final class CrashSiteBuilder {
             int x = cx + (int) Math.round(Math.cos(angle) * dist);
             int z = cz + (int) Math.round(Math.sin(angle) * dist);
             CellularIslandDensityFunction.IslandLayout island = CellularIslandDensityFunction.layoutContaining(x, z);
-            if (island == null || !fitsOnIsland(island, x, z, 4) || blockedColumn(x, z)) {
+            if (island == null || !fitsOnIsland(island, x, z, POD_RADIUS) || blockedColumn(x, z, POD_RADIUS + FEATURE_MARGIN)) {
                 continue;
             }
             int ground = groundY(level, x, z);
@@ -500,9 +504,12 @@ public final class CrashSiteBuilder {
         }
     }
 
-    /** Water, or a sinkhole, gorge or hot spring: a crater or cargo pod centred here would break the feature. */
-    static boolean blockedColumn(int x, int z) {
-        return CellularIslandDensityFunction.waterColumnAt(x, z) != null || IslandFeatures.isFeatureColumn(x, z);
+    /**
+     * Water at the centre, or a sinkhole, gorge or hot spring within reach of it: a crater or cargo pod of that
+     * radius centred here would carve into the feature.
+     */
+    static boolean blockedColumn(int x, int z, double reach) {
+        return CellularIslandDensityFunction.waterColumnAt(x, z) != null || IslandFeatures.featureNear(x, z, reach);
     }
 
     /** The whole footprint must be dry land of this one island; no ocean, crater-lake or swamp islands. */
