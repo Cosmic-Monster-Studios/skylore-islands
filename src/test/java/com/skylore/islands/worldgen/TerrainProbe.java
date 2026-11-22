@@ -15,6 +15,8 @@ public final class TerrainProbe {
     public static final long SEED = 20261121L;
     public static final int MIN_Y = -64;
     public static final int HEIGHT = 384;
+    /** Exclusive top of the world: MIN_Y + HEIGHT. */
+    public static final int MAX_Y = MIN_Y + HEIGHT;
     public static final int CELL_H = 4;
     public static final int CELL_V = 8;
 
@@ -59,9 +61,9 @@ public final class TerrainProbe {
         return density(x, y, z) > 0;
     }
 
-    /** Highest solid y in [-64, 320), or Integer.MIN_VALUE. */
+    /** Highest solid y in [MIN_Y, MAX_Y) = [-64, 320), or Integer.MIN_VALUE. */
     public static int surfaceY(int x, int z) {
-        for (int y = MIN_Y + HEIGHT - 64 - 1; y >= MIN_Y; y--) {
+        for (int y = MAX_Y - 1; y >= MIN_Y; y--) {
             if (solid(x, y, z)) {
                 return y;
             }
