@@ -69,7 +69,7 @@ public final class CrashSiteBuilder {
             double angle = phase + i * (Math.PI * 2.0 / CANDIDATES);
             int x = layout.centerX + (int) Math.round(Math.cos(angle) * ring);
             int z = layout.centerZ + (int) Math.round(Math.sin(angle) * ring);
-            if (!fitsOnIsland(layout, x, z, radius) || CellularIslandDensityFunction.waterColumnAt(x, z) != null) {
+            if (!fitsOnIsland(layout, x, z, radius) || blockedColumn(x, z)) {
                 continue;
             }
             if (!isTreeBiome(level, x, layout.altitude + 8, z)) {
@@ -411,7 +411,7 @@ public final class CrashSiteBuilder {
             int x = cx + (int) Math.round(Math.cos(angle) * dist);
             int z = cz + (int) Math.round(Math.sin(angle) * dist);
             CellularIslandDensityFunction.IslandLayout island = CellularIslandDensityFunction.layoutContaining(x, z);
-            if (island == null || !fitsOnIsland(island, x, z, 4) || CellularIslandDensityFunction.waterColumnAt(x, z) != null) {
+            if (island == null || !fitsOnIsland(island, x, z, 4) || blockedColumn(x, z)) {
                 continue;
             }
             int ground = groundY(level, x, z);
@@ -498,6 +498,11 @@ public final class CrashSiteBuilder {
             int z = cz + (int) Math.round(Math.sin(angle) * dist);
             set(level, pos.set(x, groundY(level, x, z), z), hot);
         }
+    }
+
+    /** Water, or a sinkhole, gorge or hot spring: a crater or cargo pod centred here would break the feature. */
+    static boolean blockedColumn(int x, int z) {
+        return CellularIslandDensityFunction.waterColumnAt(x, z) != null || IslandFeatures.isFeatureColumn(x, z);
     }
 
     /** The whole footprint must be dry land of this one island; no ocean, crater-lake or swamp islands. */

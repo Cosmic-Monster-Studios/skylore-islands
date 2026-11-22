@@ -308,6 +308,14 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         public final double[] islets;
         /** Large-land satellites, packed per {@link com.skylore.islands.worldgen.IslandLayout#SATELLITE_STRIDE}. */
         public final double[] satellites;
+        /**
+         * Feature sites, packed per {@link com.skylore.islands.worldgen.IslandFeatures#STRIDE}; null until
+         * {@link com.skylore.islands.worldgen.IslandFeatures#sites} first builds them. Building is deterministic,
+         * so two threads racing to build store equal arrays.
+         */
+        public volatile double[] features;
+        /** Polylines for path sites. Written before {@link #features}, so read it only after a non-null features. */
+        public double[][] featurePaths;
 
         public IslandLayout(int cellX, int cellZ, int centerX, int centerZ, int altitude, int baseRadius, int archetype, boolean mega, long cellHash) {
             this.cellX = cellX;
