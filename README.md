@@ -22,6 +22,16 @@ Needs a **new world**. Existing terrain wont regenerate.
 - Jigsaw structures in the `#skylore_islands:void_craft` tag float in open sky instead, at about Y 170. Their spawn spot moves the other way, to the emptiest sky in the region, and they only spawn where no island is in reach. Sky Villages' sky village is in the tag out of the box.
 - Trial chambers are buried inside mega islands with a roof of rock over them, about one per mega island.
 - Water stays in bowls / lakes / rivers. It shouldnt sheet off the rim into the sky.
+- Island slopes are stepped into soft terraces instead of tall walls.
+- Small ponds and tarns sit in hollows with a level water line and gently fanned banks.
+- Rivers run through shallow valleys, and the water drops down in small cascades.
+- Hot springs are stepped pools with calcite rims.
+- Some rivers end at the rim in a waterfall that lands on a rock ledge with a catch pool.
+- Sinkholes open in the ground: a funnel lip, ledged walls and a pond at the bottom.
+- Rock tors are clusters of boulders of natural rock standing on the island.
+- Large islands can have gorges cut through them, with stepped walls.
+- Structures, crash craters and cargo pods stay off all of these features. They only show up in new chunks, existing terrain is unchanged.
+- Ops can run `/skylore_islands debug feature <type>` (permission level 2) to teleport 20 blocks above the nearest feature of that type. Types are `pond`, `river`, `spring`, `waterfall`, `sinkhole`, `tor` and `gorge`. Only works in the Overworld and the Nether.
 - Each player crash lands on there own forested island on first join: a scorched impact crater, a wrecked ship and a Black Box with a bare starter kit (loot table `skylore_islands:chests/black_box`). The island is picked at random, 3000 to 10000 blocks from the world spawn point, and everyone on the server is told when someone comes down (not where). With the arrival cutscene on, each player watches their own ship go down first, on servers too.
 - Falling into the void gets you an updraft back toward land (slow falling).
 - A title cutscene packs can fire with `/skylore_islands title <player-or-uuid>`: the camera pulls back from the player, the title card comes up and it snaps back on the music's last hit. Offline players get it at their next login. Off by default, see [docs/title-cutscene.md](docs/title-cutscene.md).
