@@ -34,7 +34,9 @@ import java.util.SplittableRandom;
  * <li><b>Be a pure function of the site and the block position</b> (hashes of the position and the site's seed,
  *     never the shared world random), so the halves in two chunks line up.</li>
  * <li><b>Read only what the passes can't change.</b> A neighbouring chunk's pass may already have written its half,
- *     so a site's reference height comes from ground outside its own footprint, never from its own columns.</li>
+ *     so heights come from the ground under the frozen WORLD_SURFACE_WG heightmap ({@link #groundBelow}), never from
+ *     anything above it. A pass that replaces a ground block in place leaves that ground's height as it was, and a
+ *     column whose ground block is gone (carved) counts as no ground at all.</li>
  * </ul>
  *
  * <p>To add a kind: give its generator in {@code IslandFeatures} a site type stored in block space (HEADING = x,
@@ -256,8 +258,8 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
     private static final int MAX_GROUND_WALK = 40;
 
     /**
-     * The y of the column's ground block, or MIN_VALUE when it is fluid, void, or not found: down from WORLD_SURFACE_WG
-     * through air, leaves, logs and replaceable plants. That heightmap is the terrain as the surface step left it: from
+     * The y of the column's ground block, or MIN_VALUE when it is fluid, carved open, void, or not found: down from
+     * WORLD_SURFACE_WG through leaves, logs and replaceable plants. That heightmap is the terrain as the surface step left it: from
      * the carvers on, a chunk keeps only the final heightmaps up to date, so nothing a structure or feature (a tree, a
      * tor) placed is in it. Every pass therefore reads the same ground under a column, whatever was decorated before,
      * and a tor that replaced the ground block reads as that same y. Trees and structures standing on the ground stay
@@ -268,7 +270,9 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         int y = level.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z) - 1;
         for (int k = 0; k < MAX_GROUND_WALK && y > min; k++, y--) {
             BlockState at = level.getBlockState(pos.set(x, y, z));
-            if (!at.getFluidState().isEmpty()) {
+            // The heightmap's top block was solid when the surface step left it: air there means a carver opened the
+            // column, and the floor below may hold another pass's rock, so it is no ground for planning or writing.
+            if (!at.getFluidState().isEmpty() || k == 0 && at.isAir()) {
                 return Integer.MIN_VALUE;
             }
             if (at.isAir() || at.is(BlockTags.LEAVES) || at.is(BlockTags.LOGS) || at.canBeReplaced()) {

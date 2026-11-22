@@ -460,7 +460,13 @@ class IslandDecorTest {
                 int seed = rng.nextInt();
                 int bx = rng.nextInt(-40, 40);
                 int bz = rng.nextInt(-40, 40);
-                IslandDecorFeature.Tor tor = IslandDecorFeature.planTor(seed, bx, bz, terrain.ground());
+                // Planning reads the ring and the ground under each boulder, all within the ring's radius: the read
+                // range sitesTouchingChunk's padding allows for.
+                int ring = reach + 1;
+                IslandDecorFeature.Tor tor = IslandDecorFeature.planTor(seed, bx, bz, (x, z) -> {
+                    assertTrue(Math.abs(x - bx) <= ring && Math.abs(z - bz) <= ring, "ground read at " + (x - bx) + "," + (z - bz));
+                    return terrain.ground().at(x, z);
+                });
                 assertNotNull(tor, terrain.name() + ": a plane on full ground");
                 // Rock above its column's ground, packed (x, y, z) to its height over that ground.
                 java.util.Map<Long, Integer> visible = new java.util.HashMap<>();
@@ -522,11 +528,22 @@ class IslandDecorTest {
         }
     }
 
-    /** The 6-connected bodies among packed (x, y, z) voxels, each as {blocks, greatest height over the ground}. */
+    /** The 26-connected bodies among packed (x, y, z) voxels, each as {blocks, greatest height over the ground}. */
     private static List<int[]> bodies(java.util.Map<Long, Integer> voxels) {
         Set<Long> seen = new HashSet<>();
         List<int[]> out = new ArrayList<>();
-        long[] steps = {1L << 40, -(1L << 40), 1L << 20, -(1L << 20), 1L, -1L};
+        // 26-connected: rocks touching only at an edge or a corner still read as one.
+        long[] steps = new long[26];
+        int k = 0;
+        for (int sx = -1; sx <= 1; sx++) {
+            for (int sy = -1; sy <= 1; sy++) {
+                for (int sz = -1; sz <= 1; sz++) {
+                    if (sx != 0 || sy != 0 || sz != 0) {
+                        steps[k++] = ((long) sx << 40) + ((long) sy << 20) + sz;
+                    }
+                }
+            }
+        }
         for (long start : voxels.keySet()) {
             if (!seen.add(start)) {
                 continue;
