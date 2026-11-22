@@ -123,6 +123,9 @@ class StructureFeatureTest {
             }
         }
         assertTrue(seen.containsAll(wanted), "feature types found: " + seen);
+        if (wanted.contains(Type.RIVER) && CellularIslandDensityFunction.layoutSalt() == CellularIslandDensityFunction.OVERWORLD_SALT) {
+            assertTrue(riverSourcesChecked > 0, "no river source stood clear of its lowest bed");
+        }
         assertTrue(clear >= 20, "clear islands checked: " + clear);
         // Open void (ground at the floor) never counts.
         assertFalse(StructureIslandPolicy.piecesMeetFeature(List.of(piece(0, 90, 0, 4, 99, 4)), (x, z) -> -64, -64));
@@ -153,6 +156,14 @@ class StructureFeatureTest {
             default -> assertTrue(floor < paths[(int) s[o + IslandFeatures.EXTRA_B]][
                     (int) paths[(int) s[o + IslandFeatures.EXTRA_B]][IslandFeatures.RD_FALL] + IslandFeatures.FD_LEDGE_BASE], "ledge floor " + floor);
         }
+        if (t == Type.RIVER) {
+            // A river is measured at the box's own stretch: its bed there, not its lowest bed downstream.
+            double[] d = IslandFeatures.riverData(s, o, paths);
+            double local = IslandFeatures.riverFloorNear(d, at[0], at[1], PIECE_REACH);
+            assertTrue(local >= floor, "local river bed " + local + " under the lowest " + floor);
+            checkRiverSource(d, floor);
+            floor = local;
+        }
         int f = (int) Math.floor(floor);
         int ground = f + 40;
         StructureIslandPolicy.SurfaceSampler g = (x, z) -> ground;
@@ -162,6 +173,30 @@ class StructureFeatureTest {
         int under = (int) Math.floor(floor - IslandFeatures.DEEP_FEATURE_MARGIN) - 1;
         List<StructurePiece> below = List.of(piece(at[0] - 2, under - 12, at[1] - 2, at[0] + 2, under, at[1] + 2));
         assertFalse(StructureIslandPolicy.piecesMeetFeature(below, g, -64), "a buried piece wholly under " + t + "'s floor");
+    }
+
+    /** The reach piecesMeetFeature gives the 5 by 5 pieces here: half the diagonal plus the margin. */
+    private static final double PIECE_REACH = Math.hypot(5, 5) * 0.5 + StructureIslandPolicy.FEATURE_MARGIN;
+    private static int riverSourcesChecked;
+
+    /**
+     * A buried piece at a river's source, under the bed there but above the river's lowest bed downstream, passes:
+     * only the bed along the piece's own stretch counts. Checked where the source stands at least 4 blocks over the
+     * lowest bed and no other deep feature is near.
+     */
+    private static void checkRiverSource(double[] d, double lowest) {
+        int sx = (int) Math.round(d[IslandFeatures.RD_HEADER]);
+        int sz = (int) Math.round(d[IslandFeatures.RD_HEADER + 1]);
+        double local = IslandFeatures.riverFloorNear(d, sx, sz, PIECE_REACH);
+        int top = (int) Math.floor(local - IslandFeatures.DEEP_FEATURE_MARGIN) - 1;
+        int bottom = (int) Math.ceil(lowest) + 1;
+        if (top - bottom < 2 || IslandFeatures.deepFeatureNear(sx, sz, PIECE_REACH, -64, bottom - 1)) {
+            return;
+        }
+        List<StructurePiece> under = List.of(piece(sx - 2, bottom, sz - 2, sx + 2, top, sz + 2));
+        assertFalse(StructureIslandPolicy.piecesMeetFeature(under, (x, z) -> top + 40, -64),
+                "a buried piece under the source's bed at " + sx + "," + sz + " (bed " + local + ", lowest " + lowest + ")");
+        riverSourcesChecked++;
     }
 
     /** A column on the site's footprint (block space), or null for types without one. */

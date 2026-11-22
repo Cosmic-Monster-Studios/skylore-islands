@@ -5536,11 +5536,12 @@ public final class IslandFeatures {
     /**
      * True when a box spanning y minY to maxY, within reach blocks of column (x, z), meets the volume of a feature that
      * reaches below the surface layer: a sinkhole's shaft down to its carve floor, a gorge's cut down to its floor
-     * line at the lowest point of the stretch it cuts, a river's valley down to its lowest bed (the pool or catch pool
-     * included), or a waterfall's ledge from its underside up to the mouth. Horizontally the footprints of
-     * {@link #featureNear} (a ledge: its disc grown by {@link #LEDGE_ISLAND_GROW}); vertically from the feature's lowest
-     * y ({@link #deepFloorY}) less {@link #DEEP_FEATURE_MARGIN} upward. Ponds, springs and tors stay within a few blocks
-     * of the ground, so the surface-layer check covers them. No ground samples; the layout salt must be bound.
+     * line at the lowest point of the stretch it cuts, a river's valley down to its bed along the stretch within reach
+     * ({@link #riverFloorNear}, the pool or catch pool included when near), or a waterfall's ledge from its underside
+     * up to the mouth. Horizontally the footprints of {@link #featureNear} (a ledge: its disc grown by
+     * {@link #LEDGE_ISLAND_GROW}); vertically from that lowest y less {@link #DEEP_FEATURE_MARGIN} upward. Ponds,
+     * springs and tors stay within a few blocks of the ground, so the surface-layer check covers them. No ground
+     * samples; the layout salt must be bound.
      */
     public static boolean deepFeatureNear(int x, int z, double reach, int minY, int maxY) {
         CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutContaining(x, z);
@@ -5559,15 +5560,22 @@ public final class IslandFeatures {
             if (t != Type.SINKHOLE && t != Type.GORGE && t != Type.RIVER) {
                 continue;
             }
-            if (x <= fp[f] - reach || z <= fp[f + 1] - reach || x >= fp[f + 2] + reach || z >= fp[f + 3] + reach
-                    || maxY < deepFloorY(l, s, o, paths) - DEEP_FEATURE_MARGIN) {
+            if (x <= fp[f] - reach || z <= fp[f + 1] - reach || x >= fp[f + 2] + reach || z >= fp[f + 3] + reach) {
                 continue;
             }
-            boolean near = switch (t) {
-                case SINKHOLE -> Math.hypot(x - s[o + HEADING], z - s[o + EXTRA_B]) < fp[f + 4] + reach;
-                case GORGE -> gorgeActiveDistance(gorgeData(s, o, paths), x, z) < fp[f + 4] + reach;
-                default -> riverBankNear(riverData(s, o, paths), x, z, reach);
-            };
+            if (t == Type.RIVER) {
+                double[] d = riverData(s, o, paths);
+                if (maxY >= riverFloorNear(d, x, z, reach) - DEEP_FEATURE_MARGIN && riverBankNear(d, x, z, reach)) {
+                    return true;
+                }
+                continue;
+            }
+            if (maxY < deepFloorY(l, s, o, paths) - DEEP_FEATURE_MARGIN) {
+                continue;
+            }
+            boolean near = t == Type.SINKHOLE
+                    ? Math.hypot(x - s[o + HEADING], z - s[o + EXTRA_B]) < fp[f + 4] + reach
+                    : gorgeActiveDistance(gorgeData(s, o, paths), x, z) < fp[f + 4] + reach;
             if (near) {
                 return true;
             }
@@ -5588,7 +5596,8 @@ public final class IslandFeatures {
     /**
      * The lowest y a site's carve or water reaches, for the deep types of {@link #deepFeatureNear}: a sinkhole's carve
      * floor, a gorge's floor line at its lowest over the stretch it cuts (less its jitter), a river's lowest bed (its
-     * last level's channel or its pool), a waterfall's ledge underside. NaN for every other type.
+     * last level's channel or its pool; {@link #deepFeatureNear} uses the local {@link #riverFloorNear} instead), a
+     * waterfall's ledge underside. NaN for every other type.
      */
     static double deepFloorY(CellularIslandDensityFunction.IslandLayout l, double[] s, int o, double[][] paths) {
         switch (Type.of(s[o + TYPE])) {
@@ -5612,6 +5621,21 @@ public final class IslandFeatures {
             default:
                 return Double.NaN;
         }
+    }
+
+    /**
+     * The lowest bed a river reaches within reach blocks of column (x, z): the channel's bed at the lowest level over
+     * the stretch within reach (levels only step down along the path), and the pool's bed when the pool is within reach.
+     * Rivers step down a long way, so a buried piece under the upper reach is measured against the bed there.
+     */
+    static double riverFloorNear(double[] d, int x, int z, double reach) {
+        double[] nn = riverNearest(d, x, z);
+        double floor = riverLevelAt(d, nn[1] + reach) - d[RD_DEPTH] - 1.0;
+        double poolReach = d[RD_POOL_R] * (1.0 + POND_WOBBLE) + RIVER_BANK + reach;
+        if (Math.hypot(x - d[RD_POOL_X], z - d[RD_POOL_Z]) < poolReach) {
+            floor = Math.min(floor, d[RD_POOL_LEVEL] - d[RD_POOL_DEPTH] - 1.0);
+        }
+        return floor;
     }
 
     /** A ledge's underside at its deepest: LEDGE_BOTTOM times the cliff side's LEDGE_BOTTOM_IN under its base. */
