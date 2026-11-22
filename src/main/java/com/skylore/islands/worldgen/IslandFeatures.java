@@ -559,6 +559,19 @@ public final class IslandFeatures {
      * gorge narrows and widens along its length. The body's 3D noise roughens the wall face on top of that.
      */
     public static final double GORGE_WALL_JITTER = 2.0;
+    /**
+     * The walls wander along the path (Task 11b: from above, step lines parallel to the path for its whole length read
+     * as ruled contours): the half-width moves by up to GORGE_HALF_WANDER blocks and the step grid's phase by up to
+     * GORGE_PHASE_WANDER blocks of wall height (one step), each a low-frequency function of the arclength
+     * ({@link #gorgeWander}: two sines, wavelengths GORGE_WANDER_LONG and GORGE_WANDER_SHORT, phases hashed from the
+     * path's first vertex). Per column it costs a few sines, and only inside a gorge's reach.
+     */
+    public static final double GORGE_HALF_WANDER = 2.0;
+    public static final double GORGE_PHASE_WANDER = GORGE_WALL_STEP;
+    static final double GORGE_WANDER_LONG = 47.0;
+    static final double GORGE_WANDER_SHORT = 19.0;
+    /** The floor never narrows under this half-width. */
+    static final double GORGE_MIN_WANDER_HALF = 3.0;
     /** A column's floor moves by up to this many blocks with its top surface noise (period about 28 blocks): low humps and dips. */
     public static final double GORGE_FLOOR_JITTER = 1.5;
     /** The floor falls this much per block along the path toward the lower end. */
@@ -1225,7 +1238,7 @@ public final class IslandFeatures {
         double slope = outerB / countB < outerA / countA ? -grade : grade;
 
         // The stretch the floor cuts (centre line over the lowest floor, plus a block), padded by the reach.
-        double maxReach = half + GORGE_WALL_REACH + GORGE_WALL_JITTER;
+        double maxReach = half + GORGE_HALF_WANDER + GORGE_WALL_REACH + GORGE_WALL_JITTER;
         int first = -1;
         int last = -1;
         for (int i = 0; i < samples; i++) {
@@ -1377,7 +1390,7 @@ public final class IslandFeatures {
     private static double[] gorgeCrossSectionsFit(Placer p, double[] verts, double half, double floorAtMid,
             double slope, double midS, double from, double to) {
         int n = Math.max(2, (int) Math.ceil((to - from) / GORGE_LATERAL_STEP) + 1);
-        double maxReach = half + GORGE_WALL_REACH;
+        double maxReach = half + GORGE_HALF_WANDER + GORGE_WALL_REACH;
         double widest = half;
         double firstCut = Double.NaN;
         double lastCut = Double.NaN;
@@ -1388,6 +1401,8 @@ public final class IslandFeatures {
             double s = from + (to - from) * i / (n - 1);
             double[] pt = pointAt(verts, s);
             double floor = floorAtMid + slope * (s - midS) - GORGE_FLOOR_JITTER;
+            double halfHere = gorgeHalfAt(verts[0], verts[1], half, s);
+            double phase = gorgePhaseAt(verts[0], verts[1], s);
             boolean end = i == 0 || i == n - 1;
             cutLo[i] = Double.NaN;
             cutHi[i] = Double.NaN;
@@ -1398,8 +1413,8 @@ public final class IslandFeatures {
                 for (double d = side < 0 ? 0.0 : GORGE_ACROSS_STEP; d <= maxReach + 1e-9 && clear < 2; d += GORGE_ACROSS_STEP) {
                     double o = side * d;
                     double g = p.baseTopAt(pt[0] - pt[3] * o, pt[1] + pt[2] * o);
-                    if (g == Double.NEGATIVE_INFINITY || g <= floor + gorgeWall(d - GORGE_WALL_JITTER, half)) {
-                        if (d > half) {
+                    if (g == Double.NEGATIVE_INFINITY || g <= floor + gorgeWall(d - GORGE_WALL_JITTER, halfHere, phase)) {
+                        if (d > halfHere) {
                             clear++;
                         }
                         continue;
@@ -1444,12 +1459,33 @@ public final class IslandFeatures {
         return new double[] {widest + GORGE_ACROSS_STEP + GORGE_WALL_JITTER + 1.0, firstCut, lastCut};
     }
 
-    /** Height of a gorge wall over the floor at block distance d from the path (0 on the floor). */
-    static double gorgeWall(double d, double half) {
+    /**
+     * Height of a gorge wall over the floor at block distance d from the path (0 on the floor), its step grid shifted
+     * by phase blocks of height: still 0 at the floor's edge and rising with d.
+     */
+    static double gorgeWall(double d, double half, double phase) {
         if (d <= half) {
             return 0.0;
         }
-        return TerrainSteps.apply((d - half) * GORGE_WALL_SLOPE, GORGE_WALL_STEP, GORGE_WALL_STRENGTH);
+        return TerrainSteps.apply((d - half) * GORGE_WALL_SLOPE + phase, GORGE_WALL_STEP, GORGE_WALL_STRENGTH)
+                - TerrainSteps.apply(phase, GORGE_WALL_STEP, GORGE_WALL_STRENGTH);
+    }
+
+    /** A low-frequency wander in [-1, 1] along a gorge's path at arclength s, from its first vertex (x0, z0) and a salt. */
+    static double gorgeWander(double x0, double z0, double s, long salt) {
+        double a = columnHash((int) x0, (int) z0, salt) * (Math.PI * 2.0);
+        double b = columnHash((int) x0, (int) z0, salt ^ 0x5DEECE66DL) * (Math.PI * 2.0);
+        return 0.7 * Math.sin(s * (Math.PI * 2.0 / GORGE_WANDER_LONG) + a) + 0.3 * Math.sin(s * (Math.PI * 2.0 / GORGE_WANDER_SHORT) + b);
+    }
+
+    /** The floor's half-width at arclength s: the gorge's own, wandering by up to {@link #GORGE_HALF_WANDER}. */
+    static double gorgeHalfAt(double x0, double z0, double half, double s) {
+        return Math.max(GORGE_MIN_WANDER_HALF, half + GORGE_HALF_WANDER * gorgeWander(x0, z0, s, 0x2545F4914F6CDD1DL));
+    }
+
+    /** The wall's step phase at arclength s, up to {@link #GORGE_PHASE_WANDER} blocks of height either way. */
+    static double gorgePhaseAt(double x0, double z0, double s) {
+        return GORGE_PHASE_WANDER * gorgeWander(x0, z0, s, 0x9E3779B97F4A7C15L);
     }
 
     /** The floor's per-column offset from its line, from the column's top surface noise (amplitude 6.5). */
@@ -1499,7 +1535,7 @@ public final class IslandFeatures {
             d[GD_HEADER + 3 * i + 2] = length;
         }
         d[GD_HALF] = half;
-        d[GD_REACH] = half + GORGE_WALL_REACH + GORGE_WALL_JITTER;
+        d[GD_REACH] = half + GORGE_HALF_WANDER + GORGE_WALL_REACH + GORGE_WALL_JITTER;
         d[GD_FLOOR] = floorDy;
         d[GD_VERTS] = n;
         d[GD_LENGTH] = length;
@@ -1605,7 +1641,9 @@ public final class IslandFeatures {
         }
         double floor = d[GD_FLOOR] + d[GD_SLOPE] * (bestS - d[GD_MID_S]) + gorgeFloorJitter(topNoise);
         double dist = Math.sqrt(best) + gorgeWallJitter(macroNoise);
-        return Math.min(top, floor + gorgeWall(dist, d[GD_HALF]));
+        double x0 = d[GD_HEADER];
+        double z0 = d[GD_HEADER + 1];
+        return Math.min(top, floor + gorgeWall(dist, gorgeHalfAt(x0, z0, d[GD_HALF], bestS), gorgePhaseAt(x0, z0, bestS)));
     }
 
     /** {@link #deepRamp} for one gorge: 1 out to its reach plus the corners, easing off past them. */

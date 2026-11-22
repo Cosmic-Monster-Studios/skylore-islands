@@ -430,10 +430,13 @@ class GorgeTest {
                             * Math.max(-1, Math.min(1, IslandSurface.topSurfaceNoise(x, z) / 6.5));
                     double dist = near[0] + IslandFeatures.GORGE_WALL_JITTER
                             * Math.max(-1, Math.min(1, IslandVolume.surfaceNoise2D(x, z) / 20.0));
-                    double wall = dist <= half ? 0.0 : TerrainSteps.apply((dist - half) * 2.5, 4.0, 0.9);
+                    // The half-width and the step grid's phase wander along the path (Task 11b).
+                    double h = IslandFeatures.gorgeHalfAt(d[IslandFeatures.GD_HEADER], d[IslandFeatures.GD_HEADER + 1], half, near[1]);
+                    double ph = IslandFeatures.gorgePhaseAt(d[IslandFeatures.GD_HEADER], d[IslandFeatures.GD_HEADER + 1], near[1]);
+                    double wall = dist <= h ? 0.0 : TerrainSteps.apply((dist - h) * 2.5 + ph, 4.0, 0.9) - TerrainSteps.apply(ph, 4.0, 0.9);
                     assertEquals(Math.min(ns[0], floor + wall), ns[1], 1e-9, "at " + x + "," + z + ": " + g.where());
                     if (ns[1] < ns[0]) {
-                        if (dist <= half) {
+                        if (dist <= h) {
                             floors++;
                         } else {
                             walls++;
@@ -443,6 +446,78 @@ class GorgeTest {
             }
         }
         assertTrue(walls > 2000 && floors > 2000, "walls " + walls + " floors " + floors);
+    }
+
+    /**
+     * From above, the wall's foot is not a line ruled parallel to the path (Task 11b): along the stretch the floor cuts,
+     * the floor's half-width as the shaped surface shows it (where the wall first stands a block over the column's own
+     * floor, on each side) varies with a standard deviation of at least 0.8 blocks, averaged over the gorges, and the
+     * designed half-width wanders by about +-2 blocks and the step phase by about a step.
+     */
+    @Test
+    void wallsWanderAlongThePath() {
+        double sumStd = 0.0;
+        int measured = 0;
+        double halfSpan = 0.0;
+        double phaseSpan = 0.0;
+        for (Gorge g : gorges) {
+            double[] d = g.data();
+            double x0 = d[IslandFeatures.GD_HEADER];
+            double z0 = d[IslandFeatures.GD_HEADER + 1];
+            double hMin = Double.MAX_VALUE;
+            double hMax = -Double.MAX_VALUE;
+            double pMin = Double.MAX_VALUE;
+            double pMax = -Double.MAX_VALUE;
+            List<Double> widths = new ArrayList<>();
+            for (double s = d[IslandFeatures.GD_ACTIVE_FROM]; s <= d[IslandFeatures.GD_ACTIVE_TO]; s += 2.0) {
+                double h = IslandFeatures.gorgeHalfAt(x0, z0, g.half(), s);
+                double ph = IslandFeatures.gorgePhaseAt(x0, z0, s);
+                hMin = Math.min(hMin, h);
+                hMax = Math.max(hMax, h);
+                pMin = Math.min(pMin, ph);
+                pMax = Math.max(pMax, ph);
+                double[] pt = g.at(s);
+                for (int side = -1; side <= 1; side += 2) {
+                    double foot = Double.NaN;
+                    for (double o = 0.0; o <= g.half() + 8.0; o += 0.5) {
+                        int x = (int) Math.round(pt[0] - pt[3] * o * side);
+                        int z = (int) Math.round(pt[1] + pt[2] * o * side);
+                        double[] ns = RiverTest.naturalAndShaped(g.layout, x, z);
+                        if (ns == null || !onOwnIsland(g, x, z) || otherShaping(g, x, z)) {
+                            break;
+                        }
+                        double floor = g.floorLine(s) + IslandFeatures.GORGE_FLOOR_JITTER
+                                * Math.max(-1, Math.min(1, IslandSurface.topSurfaceNoise(x, z) / 6.5));
+                        if (ns[1] >= ns[0]) {
+                            break; // uncut: the floor doesn't reach here
+                        }
+                        if (ns[1] > floor + 1.0) {
+                            foot = o;
+                            break;
+                        }
+                    }
+                    if (!Double.isNaN(foot)) {
+                        widths.add(foot);
+                    }
+                }
+            }
+            halfSpan = Math.max(halfSpan, hMax - hMin);
+            phaseSpan = Math.max(phaseSpan, pMax - pMin);
+            if (widths.size() < 20) {
+                continue;
+            }
+            double mean = widths.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
+            double var = widths.stream().mapToDouble(w -> (w - mean) * (w - mean)).sum() / widths.size();
+            sumStd += Math.sqrt(var);
+            measured++;
+        }
+        double meanStd = sumStd / measured;
+        System.out.println("gorge floor half-width std (mean over " + measured + " gorges): " + meanStd
+                + "; widest designed half-width span " + halfSpan + ", phase span " + phaseSpan);
+        assertTrue(measured >= 6, "too few gorges measured: " + measured);
+        assertTrue(meanStd >= 0.8, "the wall foot runs too parallel to the path: std " + meanStd);
+        assertTrue(halfSpan >= 3.0 && halfSpan <= 2.0 * IslandFeatures.GORGE_HALF_WANDER + 1e-9, "half-width span " + halfSpan);
+        assertTrue(phaseSpan >= 4.0 && phaseSpan <= 2.0 * IslandFeatures.GORGE_PHASE_WANDER + 1e-9, "phase span " + phaseSpan);
     }
 
     /**
