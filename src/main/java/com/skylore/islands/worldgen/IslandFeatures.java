@@ -86,8 +86,10 @@ public final class IslandFeatures {
 
     // Ponds. The island warp stretches distances by 0.3x to 2x over a pond's width, so a pond is drawn in block
     // space around its centre column: HEADING and EXTRA_B hold that column's x and z, EXTRA_A the base radius.
-    // X and Z are the column's warped position and RADIUS the warped distance that covers all of the pond's
-    // shaping, so the placer's rules see its true extent. Depth and outline phase are hashed from the column.
+    // X and Z are the column's warped position. RADIUS is the warped distance covering the pond out to the end
+    // of its bank floor (r * 1.2 + POND_BANK in blocks): everything containment relies on, so the placer's rules
+    // keep other sites off it. The fade beyond the bank (out to POND_REACH) is not covered; pondTooClose keeps
+    // ponds' whole reaches apart. Depth and outline phase are hashed from the column.
     public static final double POND_MIN_RADIUS = 6.0;
     public static final double POND_MAX_RADIUS = 14.0;
     /** The outline swings this fraction either side of the base radius. */
@@ -206,15 +208,22 @@ public final class IslandFeatures {
         l.features = sites.length == 0 ? NO_SITES : sites;
     }
 
-    /** Footprint packing: min x, min z, max x, max z (core bounds grown by the radius), radius, site offset. */
+    /**
+     * Footprint packing: min x, min z, max x, max z (core bounds grown by the radius), radius, site offset. Warped
+     * coordinates, except for POND entries, which are in blocks like the pond itself: centre column, and the
+     * outline at its widest plus the bank as radius.
+     */
     static final int FOOTPRINT_STRIDE = 6;
 
-    /** True for the types {@link #featureNear} reports: the ones you can't build or land on. */
+    /**
+     * True for the types {@link #featureNear} reports: the ones you can't build, land or dig on. A pond counts
+     * out to its bank, because cutting into the bank lets the water out.
+     */
     private static boolean isFootprintType(Type t) {
-        return t == Type.SINKHOLE || t == Type.GORGE || t == Type.SPRING;
+        return t == Type.SINKHOLE || t == Type.GORGE || t == Type.SPRING || t == Type.POND;
     }
 
-    /** The SINKHOLE, GORGE and SPRING sites with their bounding boxes, so column queries skip the rest cheaply. */
+    /** The footprint-type sites with their bounding boxes, so column queries skip the rest cheaply. */
     private static double[] footprints(double[] s, double[][] paths) {
         int n = 0;
         for (int o = 0; o < s.length; o += STRIDE) {
@@ -229,6 +238,17 @@ public final class IslandFeatures {
         int f = 0;
         for (int o = 0; o < s.length; o += STRIDE) {
             if (!isFootprintType(Type.of(s[o + TYPE]))) {
+                continue;
+            }
+            if (Type.of(s[o + TYPE]) == Type.POND) {
+                double r = pondBankRadius(s[o + EXTRA_A]);
+                out[f] = s[o + HEADING] - r;
+                out[f + 1] = s[o + EXTRA_B] - r;
+                out[f + 2] = s[o + HEADING] + r;
+                out[f + 3] = s[o + EXTRA_B] + r;
+                out[f + 4] = r;
+                out[f + 5] = o;
+                f += FOOTPRINT_STRIDE;
                 continue;
             }
             double r = s[o + RADIUS];
@@ -310,7 +330,7 @@ public final class IslandFeatures {
                 int bz = (int) c[1];
                 double wx = bx + IslandLayout.warpOffsetX(bx, bz);
                 double wz = bz + IslandLayout.warpOffsetZ(bx, bz);
-                double radius = warpedCover(bx, bz, wx, wz, r * (1.0 + POND_WOBBLE) + POND_BANK);
+                double radius = warpedCover(bx, bz, wx, wz, pondBankRadius(r));
                 if (p.check(Type.POND, wx, wz, radius, WATER_MIN_NORM, WATER_MAX_NORM, null) != null) {
                     continue;
                 }
@@ -401,6 +421,11 @@ public final class IslandFeatures {
             }
         }
         return false;
+    }
+
+    /** Block distance from a pond's centre to the end of its bank floor, whatever the outline does. */
+    static double pondBankRadius(double r) {
+        return r * (1.0 + POND_WOBBLE) + POND_BANK;
     }
 
     /** Block distance from a pond's centre at which all its shaping has ended, whatever the outline does. */
@@ -538,7 +563,7 @@ public final class IslandFeatures {
             if (dSq >= reach * reach) {
                 continue;
             }
-            // The placer radius covers the whole reach, so no two ponds shape one column.
+            // pondTooClose keeps whole reaches of different ponds apart, so no two ponds shape one column.
             return shapePond(s, o, l.altitude, dx, dz, Math.sqrt(dSq), top);
         }
         return top;
@@ -655,14 +680,15 @@ public final class IslandFeatures {
 
     // ---- column queries -----------------------------------------------------------------------------------
 
-    /** True on any SINKHOLE, GORGE or SPRING footprint, padded by {@link #FEATURE_COLUMN_PAD}. */
+    /** True on any SINKHOLE, GORGE, SPRING or POND footprint, padded by {@link #FEATURE_COLUMN_PAD}. */
     public static boolean isFeatureColumn(int x, int z) {
         return featureNear(x, z, FEATURE_COLUMN_PAD);
     }
 
     /**
-     * True when a SINKHOLE, GORGE or SPRING footprint comes within reach blocks of the column: for a thing of
-     * radius R centred here, pass R plus any margin. Bounding boxes reject far sites before any path math.
+     * True when a SINKHOLE, GORGE, SPRING or POND footprint comes within reach blocks of the column: for a thing
+     * of radius R centred here, pass R plus any margin. Bounding boxes reject far sites before any path math.
+     * Ponds are measured in blocks, out to their bank.
      */
     public static boolean featureNear(int x, int z, double reach) {
         CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutContaining(x, z);
@@ -683,6 +709,14 @@ public final class IslandFeatures {
         double wz = w.wz;
         double[][] paths = l.featurePaths;
         for (int f = 0; f < fp.length; f += FOOTPRINT_STRIDE) {
+            int o = (int) fp[f + 5];
+            if (Type.of(s[o + TYPE]) == Type.POND) {
+                if (x > fp[f] - reach && z > fp[f + 1] - reach && x < fp[f + 2] + reach && z < fp[f + 3] + reach
+                        && Math.hypot(x - s[o + HEADING], z - s[o + EXTRA_B]) < fp[f + 4] + reach) {
+                    return true;
+                }
+                continue;
+            }
             if (wx <= fp[f] - reach || wz <= fp[f + 1] - reach || wx >= fp[f + 2] + reach || wz >= fp[f + 3] + reach) {
                 continue;
             }

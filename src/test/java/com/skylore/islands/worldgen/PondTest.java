@@ -107,8 +107,9 @@ class PondTest {
                     assertEquals(level, w.waterLevel, "one level per pond: " + p.where());
                     assertEquals(w.waterLevel, IslandWater.waterColumnAt(x, z).waterLevel,
                             "the game reads the pond's water at " + x + "," + z + ", " + p.where());
-                    // The brief's rule, on the probe alone: a water column's dry neighbours are stone at the level.
-                    // Shore-ring columns hold no water (bed above the level); their floor patch seals the shore.
+                    // The brief's probe-only rule, for columns that can hold water. By construction their neighbours
+                    // are bowl or shore-ring columns, so this clause should never find a dry neighbour to test; it
+                    // guards that construction. The real pin is the fluid loop below: probe stone plus floor patch.
                     for (int[] d : w.seabedY >= level ? new int[0][] : SIDES) {
                         int nx = x + d[0];
                         int nz = z + d[1];
@@ -159,6 +160,55 @@ class PondTest {
         }
     }
 
+    /**
+     * A crash crater centred on dry ground just past a pond's shore would carve through the bank, so crash sites
+     * treat the pond out to its bank as blocked. Measured on real ponds, at the first column past the shore ring.
+     */
+    @Test
+    void crashCraterKeepsClearOfPonds() {
+        double crater = SkyloreConfig.crashCraterRadius() + CrashSiteBuilder.FEATURE_MARGIN;
+        int checked = 0;
+        for (Pond p : ponds) {
+            double[] s = p.sites();
+            for (int i = 0; i < 8; i++) {
+                double a = i * (Math.PI / 4);
+                double cos = Math.cos(a);
+                double sin = Math.sin(a);
+                double rw = IslandFeatures.pondOutline(s, p.offset, cos, sin);
+                for (double d = rw; d < rw + 10; d += 0.5) {
+                    int x = (int) Math.round(p.bx + cos * d);
+                    int z = (int) Math.round(p.bz + sin * d);
+                    if (pondColumn(p, x, z) != null || IslandWater.waterColumnAt(x, z) != null) {
+                        continue;
+                    }
+                    // First dry column past the shore ring: no water at the centre, so only the footprint can block it.
+                    assertTrue(CrashSiteBuilder.blockedColumn(x, z, crater),
+                            "crater at " + x + "," + z + " would cut the bank of " + p.where());
+                    assertTrue(IslandFeatures.featureNear(x, z, crater), p.where());
+                    checked++;
+                    break;
+                }
+            }
+            // Well past the bank plus a crater radius, the pond no longer blocks (unless another feature is near).
+            int fx = p.bx + (int) Math.ceil(IslandFeatures.pondBankRadius(s[p.offset + IslandFeatures.EXTRA_A]) + crater + 2);
+            if (com.skylore.islands.worldgen.IslandLayout.layoutContaining(fx, p.bz) == p.layout && !otherPondNear(p, fx, p.bz, crater)) {
+                assertFalse(IslandFeatures.featureNear(fx, p.bz, crater), "far column blocked: " + p.where());
+            }
+        }
+        assertTrue(checked > PONDS * 6, "too few shore columns checked: " + checked);
+    }
+
+    private static boolean otherPondNear(Pond p, int x, int z, double reach) {
+        double[] s = p.sites();
+        for (int o = 0; o < s.length; o += IslandFeatures.STRIDE) {
+            if (o != p.offset && Math.hypot(x - s[o + IslandFeatures.HEADING], z - s[o + IslandFeatures.EXTRA_B])
+                    < IslandFeatures.pondBankRadius(s[o + IslandFeatures.EXTRA_A]) + reach) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** No perfectly round ponds: the outline swings by a clear margin around every pond. */
     @Test
     void outlinesAreNotRound() {
@@ -188,7 +238,7 @@ class PondTest {
             assertTrue(r >= 6 && r <= 14, "radius " + r + ": " + p.where());
             assertTrue(depth >= 2 && depth <= 5, "depth " + depth + ": " + p.where());
             // The placer radius is warped; it must cover every column containment relies on, out to the bank.
-            double reach = r * (1.0 + IslandFeatures.POND_WOBBLE) + IslandFeatures.POND_BANK;
+            double reach = IslandFeatures.pondBankRadius(r);
             for (int i = 0; i < 96; i++) {
                 double a = i * (Math.PI * 2.0 / 96);
                 for (double f = 0.25; f <= 1.0; f += 0.25) {

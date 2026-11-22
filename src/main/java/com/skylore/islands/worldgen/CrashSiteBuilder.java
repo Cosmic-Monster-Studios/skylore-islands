@@ -505,7 +505,7 @@ public final class CrashSiteBuilder {
     }
 
     /**
-     * Water at the centre, or a sinkhole, gorge or hot spring within reach of it: a crater or cargo pod of that
+     * Water at the centre, or a sinkhole, gorge, hot spring or pond (out to its bank) within reach of it: a crater or cargo pod of that
      * radius centred here would carve into the feature.
      */
     static boolean blockedColumn(int x, int z, double reach) {

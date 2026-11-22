@@ -259,10 +259,18 @@ class IslandFeaturesTest {
         double wz = w.wz;
         double r = 6;
         double[] gorgePath = {wx + 40, wz - 20, wx + 40, wz + 20};
+        // Ponds are drawn in blocks: centre column in HEADING / EXTRA_B, radius in EXTRA_A, footprint out to the bank.
+        int pbx = col[0] - 40;
+        int pbz = col[1];
+        double pondR = 8;
+        com.skylore.islands.worldgen.IslandLayout.WarpedPoint pw =
+                com.skylore.islands.worldgen.IslandLayout.warpedPoint(pbx, pbz, SkyloreConfig.cellSize());
+        double pondPx = pw.wx;
+        double pondPz = pw.wz;
         double[] sites = {
                 Type.SINKHOLE.ordinal(), wx, wz, r, 0, 0, 0, 0,
                 Type.GORGE.ordinal(), wx + 40, wz, 4, 0, 0, 0, 0,
-                Type.POND.ordinal(), wx - 40, wz, 8, 0, 0, 0, 0,
+                Type.POND.ordinal(), pondPx, pondPz, 20, 0, pbx, pondR, pbz,
         };
         withSites(l, sites, new double[][] {gorgePath}, () -> {
             int on = 0;
@@ -277,10 +285,13 @@ class IslandFeaturesTest {
                     double dSink = Math.hypot(p.wx - wx, p.wz - wz);
                     double dGorge = com.skylore.islands.worldgen.IslandLayout.distanceToSegment(p.wx, p.wz,
                             gorgePath[0], gorgePath[1], gorgePath[2], gorgePath[3]);
-                    boolean expected = dSink < r + IslandFeatures.FEATURE_COLUMN_PAD || dGorge < 4 + IslandFeatures.FEATURE_COLUMN_PAD;
+                    double dPond = Math.hypot(x - pbx, z - pbz);
+                    double bank = IslandFeatures.pondBankRadius(pondR);
+                    boolean expected = dSink < r + IslandFeatures.FEATURE_COLUMN_PAD || dGorge < 4 + IslandFeatures.FEATURE_COLUMN_PAD
+                            || dPond < bank + IslandFeatures.FEATURE_COLUMN_PAD;
                     assertEquals(expected, IslandFeatures.isFeatureColumn(x, z), "column " + x + "," + z);
                     // A wider reach (a crater of radius 12 plus margin) grows both footprints by the same amount.
-                    boolean near = dSink < r + 14 || dGorge < 4 + 14;
+                    boolean near = dSink < r + 14 || dGorge < 4 + 14 || dPond < bank + 14;
                     assertEquals(near, IslandFeatures.featureNear(x, z, 14), "reach 14 at column " + x + "," + z);
                     if (expected) {
                         on++;
