@@ -366,8 +366,8 @@ public final class StructureIslandPolicy {
 
     /**
      * True when any piece standing in the island's surface layer meets a feature footprint: a pond or river out to its
-     * bank, a waterfall's ledge, a spring chain, a sinkhole's lip or a gorge's cut ({@link IslandFeatures#featureNear},
-     * the footprint index). A piece stands in the surface layer when its box reaches from FEATURE_BAND_BELOW under the
+     * bank, a waterfall's ledge, a spring chain, a sinkhole's lip, a gorge's cut ({@link IslandFeatures#featureNear},
+     * the footprint index) or a tor's reach ({@link IslandFeatures#torNear}, outside that index). A piece stands in the surface layer when its box reaches from FEATURE_BAND_BELOW under the
      * lowest ground to FEATURE_BAND_ABOVE over the highest, sampled at its centre and four corners: a centre over a
      * sinkhole, gorge floor or river valley alone would make a piece on the rim look like it floats above the ground.
      * Off the island only when every sample is void. Five ground samples and one footprint query per piece, at the
@@ -403,7 +403,9 @@ public final class StructureIslandPolicy {
      */
     public static boolean boxMeetsFeature(int minX, int minZ, int maxX, int maxZ) {
         double reach = Math.hypot(maxX - minX + 1, maxZ - minZ + 1) * 0.5 + FEATURE_MARGIN;
-        return IslandFeatures.featureNear((minX + maxX) >> 1, (minZ + maxZ) >> 1, reach);
+        int cx = (minX + maxX) >> 1;
+        int cz = (minZ + maxZ) >> 1;
+        return IslandFeatures.featureNear(cx, cz, reach) || IslandFeatures.torNear(cx, cz, reach);
     }
 
     /** Sink at most this far when settling a floating structure onto the ground. */

@@ -42,6 +42,12 @@ class StructureFeatureTest {
     }
 
     @Test
+    void piecesOverTorsAreRejected() {
+        // Tors stay out of the footprint index; the structure check asks for them separately.
+        checkFeatures(EnumSet.of(Type.TOR));
+    }
+
+    @Test
     void netherPiecesOnFeaturesAreRejected() {
         CellularIslandDensityFunction.setLayoutSalt(CellularIslandDensityFunction.NETHER_SALT);
         checkFeatures(EnumSet.of(Type.POND, Type.RIVER, Type.SPRING));
@@ -102,7 +108,7 @@ class StructureFeatureTest {
                     int x = (int) c[0];
                     int z = (int) c[1];
                     if (com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z) == l
-                            && !IslandFeatures.featureNear(x, z, 12.0)) {
+                            && !IslandFeatures.featureNear(x, z, 12.0) && !IslandFeatures.torNear(x, z, 12.0)) {
                         List<StructurePiece> ok = List.of(piece(x - 3, 97, z - 3, x + 3, 104, z + 3));
                         assertFalse(StructureIslandPolicy.piecesMeetFeature(ok, (px, pz) -> 100, -64), "clear ground at " + x + "," + z);
                         clear++;
@@ -119,7 +125,7 @@ class StructureFeatureTest {
     /** A column on the site's footprint (block space), or null for types without one. */
     private static int[] featureColumn(Type t, double[] s, int o, double[][] paths) {
         switch (t) {
-            case POND, SINKHOLE:
+            case POND, SINKHOLE, TOR:
                 return new int[] {(int) s[o + IslandFeatures.HEADING], (int) s[o + IslandFeatures.EXTRA_B]};
             case RIVER: {
                 double[] d = IslandFeatures.riverData(s, o, paths);

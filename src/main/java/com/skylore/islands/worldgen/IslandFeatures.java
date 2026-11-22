@@ -5363,6 +5363,27 @@ public final class IslandFeatures {
     }
 
     /**
+     * True when a TOR's boulder reach ({@link #TOR_REACH} around its centre column) comes within reach blocks of the
+     * column. Tors are not in the footprint index behind {@link #featureNear}, which the crash site, the decoration and
+     * every other feature read and which tors deliberately stay out of (they place blocks only in decoration), so
+     * the structure check asks this as well. One pass over the island's few sites, at a structure start, never per block.
+     */
+    public static boolean torNear(int x, int z, double reach) {
+        CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutContaining(x, z);
+        if (l == null) {
+            return false;
+        }
+        double[] s = sites(l);
+        double need = TOR_REACH + reach;
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if ((int) s[o + TYPE] == Type.TOR.ordinal() && Math.hypot(x - s[o + HEADING], z - s[o + EXTRA_B]) < need) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * True when a SINKHOLE, GORGE, SPRING, POND or RIVER footprint comes within reach blocks of the column: for a
      * thing of radius R centred here, pass R plus any margin. Bounding boxes reject far sites before any path math.
      * Ponds, sinkholes, rivers and gorges are measured in blocks, out to their banks (a river's pool too), lip, or a
