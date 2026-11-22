@@ -317,7 +317,7 @@ public final class IslandFeatures {
     /**
      * Share of rivers whose path can reach the rim that end in a waterfall rather than their pool (the spec: "most
      * edge-reaching rivers"). All of them: under the river rules (2-block steps at least 6 apart, a valley cut of at
-     * most 12, 25 blocks or longer) a dome's last stretch to the rim is so steep that only about 1 river in 15 to 20
+     * most 12, 25 blocks or longer) a dome's last stretch to the rim is so steep that only about 1 river in 11 to 17
      * can get there (see the Task 11 report), so terminal pools stay by far the common ending anyway.
      */
     public static final double WATERFALL_CHANCE = 1.0;
@@ -375,10 +375,14 @@ public final class IslandFeatures {
      * cell, which interpolation erases, so the ring's patch meets rock that is really there.
      */
     static final double FALL_LEDGE_MARGIN = 4.0;
-    /** No other island body, satellite, islet or bridge within this many blocks of the ledge. */
-    static final double LEDGE_OTHER_GAP = 20.0;
     /** Ledge columns counted as island columns: the disc grown by this much, so ring columns' neighbours are island too. */
     static final double LEDGE_ISLAND_GROW = 1.0;
+    /**
+     * No other island body, satellite, islet or bridge within this many blocks of the ledge: farther than another
+     * island's ledge columns reach from its mouth, a body column (centre LEDGE_MAX_OUT out plus radius and growth), with
+     * a block to spare and this ledge's own growth, so two ledges never meet.
+     */
+    static final double LEDGE_OTHER_GAP = LEDGE_MAX_OUT + LEDGE_MAX_R + 2.0 * LEDGE_ISLAND_GROW + 1.0;
     /**
      * A ledge lies within about LEDGE_MAX_OUT + LEDGE_MAX_R blocks of a mouth on the body; the warp at most doubles
      * that, so column checks skip layouts farther than this past their widest shape.
@@ -3567,6 +3571,14 @@ public final class IslandFeatures {
             return false;
         }
         int n = verts.length / 3;
+        // Past the face (along > 0) only the lip, the pool and its basin exist: the rest of the path, with its channel
+        // and bank, must lie wholly behind it. The chute runs along the axis, so its start is FALL_CHUTE_MIN back.
+        for (int k = 0; k + 1 < n; k++) {
+            int va = ((int) verts[3 * k] - mx) * ax + ((int) verts[3 * k + 1] - mz) * az;
+            if (va > -(half + RIVER_BANK_RING)) {
+                return false;
+            }
+        }
         double length = verts[3 * n - 1];
         int cx = mx + ax * FALL_POOL_OUT;
         int cz = mz + az * FALL_POOL_OUT;

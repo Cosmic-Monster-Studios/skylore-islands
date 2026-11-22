@@ -267,6 +267,21 @@ class WaterfallTest {
         checkGrounded(pack);
     }
 
+    /**
+     * The river's own valley keeps the pond rule (RiverTest.checkBanks: shaped bank pairs at most 2 apart) over its
+     * whole length, trimmed head, elbow and taper included. The cliff rows behind the face and everything past it are
+     * the catch pool's (catchPoolBanksAreGentle).
+     */
+    @Test
+    void valleyBanksAreGentle() {
+        RiverTest.checkBanks(falls);
+    }
+
+    @Test
+    void valleyBanksAreGentleOnPackConfig() {
+        RiverTest.checkBanks(packFalls());
+    }
+
     /** The floor patch under every water and ring column meets the island or the ledge: nothing floats. */
     private static void checkGrounded(List<River> rivers) {
         for (River r : rivers) {
