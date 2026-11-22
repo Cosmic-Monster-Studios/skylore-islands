@@ -258,6 +258,77 @@ public final class IslandFeatures {
     /** The pool's bank stays inside this normDist, clear of the rim. */
     private static final double RIVER_POOL_MAX_NORM = 0.92;
 
+    // Sinkholes. Drawn in block space like ponds: HEADING and EXTRA_B hold the centre column, EXTRA_A the base radius,
+    // LEVEL the water level of the pond at the bottom (its bed is SINKHOLE_WATER_DEPTH under it). X and Z are the
+    // centre column's warped position and RADIUS the warped cover of the lip (sinkholeReach). The wall's outline and
+    // phase are hashed from the column.
+    //
+    // The shaft is a density carve, not a surface: within the carve range of a shaft column (from the floor up past
+    // the surface) IslandVolume takes min(body, carveSoft), with carveSoft = max((d - r(theta)) / SINKHOLE_WALL_SOFT,
+    // (floorDy - dy) / SINKHOLE_FLOOR_SOFT). Terrain is interpolated from corners 4 blocks apart and 8 high, so both
+    // terms are linear ramps rather than steps: a corner on either side of the wall or floor gives the interpolation
+    // a straight line to cross, and the crossing lands within about a block of the designed wall and floor.
+    /**
+     * Smallest base radius, inside the brief's 5 to 9. Corners 4 blocks apart flatten the wall's lobes by up to about
+     * 2 blocks whatever the radius, so small shafts lose more of their shape: over 60 sinkholes per config
+     * (SinkholeTest.shaftIsRound), r 5 to 9 put the open radius up to 2.1 off the designed wall (a third of a 6-block
+     * lobe), r 7 to 9 at most 1.93 with a mean of -0.03. Neither reads square (diagonal / axis radii 0.99 to 1.01).
+     */
+    public static final double SINKHOLE_MIN_RADIUS = 7.0;
+    public static final double SINKHOLE_MAX_RADIUS = 9.0;
+    /** The wall swings this fraction either side of the base radius. */
+    public static final double SINKHOLE_WOBBLE = 0.25;
+    /** The funnel lip: over this many blocks past the wall the ground is lowered, by SINKHOLE_LIP_DROP at the wall. */
+    public static final double SINKHOLE_LIP = 4.0;
+    public static final double SINKHOLE_LIP_DROP = 3.0;
+    /** Depth from the lowest natural ground on the wall down to the floor. */
+    public static final double SINKHOLE_MIN_DEPTH = 20.0;
+    public static final double SINKHOLE_MAX_DEPTH = 35.0;
+    /** Sites whose depth the underside cap would cut under this are skipped. */
+    public static final double SINKHOLE_LEAST_DEPTH = 15.0;
+    /** The floor stays at least this far over the island's underside, at every column of the shaft. */
+    public static final double SINKHOLE_UNDERSIDE = 15.0;
+    public static final int SINKHOLE_WATER_DEPTH = 3;
+    /** Blocks over which the wall and the floor carve ramp from open to the body's density (see above). */
+    public static final double SINKHOLE_WALL_SOFT = 3.0;
+    public static final double SINKHOLE_FLOOR_SOFT = 4.0;
+    /**
+     * The carve's floor lies this far under the pond's bed, and the bed's floor patch (4 deep) builds the bed on it.
+     * The floor ramp rises 1/4 per block and corners are 8 apart vertically, so a carve floor at the bed would round
+     * up into a fillet a few blocks high along the wall, standing over the edge of the water.
+     */
+    public static final double SINKHOLE_FLOOR_SINK = 2.0;
+    /**
+     * Pond columns stop this far inside the wall, so interpolation at the wall never puts stone over edge water; dry
+     * columns from there to SINKHOLE_RING_OUT past the wall get the floor patch at level + 1, building the pond's
+     * edge column by column wherever the interpolated wall stands.
+     */
+    public static final double SINKHOLE_WET_INSET = 2.0;
+    public static final double SINKHOLE_RING_OUT = 3.0;
+    /**
+     * 1 in this many eligible islands rolls a sinkhole (then tries up to FEATURE_TRIES positions). About a quarter
+     * of the rolls find no room (mostly hanging-shelf islands, whose shelf zone covers the thick middle, and the arch
+     * band), so a 1-in-4 roll gives the spec's 1 in 5 islands (measured 0.189 default, 0.188 pack).
+     */
+    public static final int SINKHOLE_ODDS = 4;
+    /** Natural ground around the wall may vary this much at most: a shaft much deeper on one side looks odd. */
+    public static final double SINKHOLE_MAX_RIM_SPREAD = 10.0;
+    private static final int SINKHOLE_RIM_POINTS = 24;
+    private static final int SINKHOLE_NOISE_SEED = 1301;
+
+    /**
+     * A column's sinkhole carve, filled by {@link #carve}. {@code carveTopDy} is negative infinity on every other
+     * column, so the density sample pays one compare there.
+     */
+    public static class CarveOut {
+        /** Highest dy (above the altitude) the carve applies to. */
+        public double carveTopDy = Double.NEGATIVE_INFINITY;
+        /** The floor's dy: open above it, the carve rising 1 / SINKHOLE_FLOOR_SOFT per block under it. */
+        public double carveBottomDy;
+        /** (d - r(theta)) / SINKHOLE_WALL_SOFT: negative in the shaft, positive in the wall. */
+        public double carveHoriz;
+    }
+
     /** {@link #riverPart} results. */
     public static final int RIVER_NONE = 0;
     public static final int RIVER_CHANNEL = 1;
@@ -381,15 +452,16 @@ public final class IslandFeatures {
 
     /**
      * Footprint packing: min x, min z, max x, max z (core bounds grown by the radius), radius, site offset. Warped
-     * coordinates, except for POND and RIVER entries, which are in blocks like the features themselves: a pond's
-     * centre column with the outline at its widest plus the bank as radius; a river's block bounds, with the
+     * coordinates, except for POND, SINKHOLE and RIVER entries, which are in blocks like the features themselves: a
+     * pond's centre column with the outline at its widest plus the bank as radius; a sinkhole's centre column with
+     * its widest wall plus the lip ({@link #sinkholeReach}); a river's block bounds, with the
      * channel half-width plus the bank as radius (its pool is checked from the river data).
      */
     static final int FOOTPRINT_STRIDE = 6;
 
     /**
      * True for the types {@link #featureNear} reports: the ones you can't build, land or dig on. Ponds and rivers
-     * count out to their banks, because cutting into a bank lets the water out.
+     * count out to their banks, because cutting into a bank lets the water out, and sinkholes out to the end of the lip.
      */
     private static boolean isFootprintType(Type t) {
         return t == Type.SINKHOLE || t == Type.GORGE || t == Type.SPRING || t == Type.POND || t == Type.RIVER;
@@ -412,8 +484,8 @@ public final class IslandFeatures {
             if (!isFootprintType(Type.of(s[o + TYPE]))) {
                 continue;
             }
-            if (Type.of(s[o + TYPE]) == Type.POND) {
-                double r = pondBankRadius(s[o + EXTRA_A]);
+            if (Type.of(s[o + TYPE]) == Type.POND || Type.of(s[o + TYPE]) == Type.SINKHOLE) {
+                double r = Type.of(s[o + TYPE]) == Type.POND ? pondBankRadius(s[o + EXTRA_A]) : sinkholeReach(s[o + EXTRA_A]);
                 out[f] = s[o + HEADING] - r;
                 out[f + 1] = s[o + EXTRA_B] - r;
                 out[f + 2] = s[o + HEADING] + r;
@@ -463,8 +535,266 @@ public final class IslandFeatures {
     private static void placeGorges(Placer p, SplittableRandom rng) {
     }
 
-    /** Task 7: 1 in 5 of {@code isLargeLand}. */
+    /**
+     * 1 in {@link #SINKHOLE_ODDS} eligible islands ({@code isLargeLand}) rolls a sinkhole and tries up to
+     * {@link #FEATURE_TRIES} positions for it. A candidate is drawn in warped space, moved onto its nearest column, and
+     * must pass the shared rules with a radius covering its lip, keep its lip clear of rivers and of every other
+     * contribution, and fit: ground around the wall within {@link #SINKHOLE_MAX_RIM_SPREAD}, and a floor at least
+     * {@link #SINKHOLE_LEAST_DEPTH} down that stays {@link #SINKHOLE_UNDERSIDE} over the underside everywhere under it.
+     */
     private static void placeSinkholes(Placer p, SplittableRandom rng) {
+        if (!eligible(Type.SINKHOLE, p.layout) || rng.nextInt(SINKHOLE_ODDS) != 0) {
+            return;
+        }
+        for (int t = 0; t < FEATURE_TRIES; t++) {
+            if (trySinkhole(p, rng)) {
+                return;
+            }
+        }
+    }
+
+    private static boolean trySinkhole(Placer p, SplittableRandom rng) {
+        CellularIslandDensityFunction.IslandLayout l = p.layout;
+        // Every draw up front, so a try always takes the same numbers whatever rejects it.
+        double r = SINKHOLE_MIN_RADIUS + rng.nextDouble() * (SINKHOLE_MAX_RADIUS - SINKHOLE_MIN_RADIUS);
+        double a = rng.nextDouble() * (Math.PI * 2.0);
+        double u = rng.nextDouble();
+        double depth = SINKHOLE_MIN_DEPTH + rng.nextDouble() * (SINKHOLE_MAX_DEPTH - SINKHOLE_MIN_DEPTH);
+        double reach = sinkholeReach(r);
+        double eff = p.effectiveRadius(Math.cos(a), Math.sin(a));
+        // Draw only where the footprint can fit (as ponds do); the placer still checks it exactly.
+        double cover = POND_TYPICAL_STRETCH * reach + 2.0;
+        double nearMin = eff;
+        for (int k = -4; k <= 4; k++) {
+            double b = a + k * 0.15;
+            nearMin = Math.min(nearMin, p.effectiveRadius(Math.cos(b), Math.sin(b)));
+        }
+        double maxNorm = Math.min(WATER_MAX_NORM, (FOOTPRINT_MAX_NORM * nearMin - cover) / eff);
+        if (maxNorm <= WATER_MIN_NORM) {
+            return false;
+        }
+        double n = WATER_MIN_NORM + u * (maxNorm - WATER_MIN_NORM);
+        double x = l.centerX + Math.cos(a) * n * eff;
+        double z = l.centerZ + Math.sin(a) * n * eff;
+        if (p.check(Type.SINKHOLE, x, z, reach * 0.5, WATER_MIN_NORM, WATER_MAX_NORM, null) != null) {
+            return false;
+        }
+        long[] c = IslandLayout.unwarp(x, z);
+        int bx = (int) c[0];
+        int bz = (int) c[1];
+        double wx = bx + IslandLayout.warpOffsetX(bx, bz);
+        double wz = bz + IslandLayout.warpOffsetZ(bx, bz);
+        double radius = warpedCover(bx, bz, wx, wz, reach);
+        if (p.check(Type.SINKHOLE, wx, wz, radius, WATER_MIN_NORM, WATER_MAX_NORM, null) != null) {
+            return false;
+        }
+        if (riverTooClose(p, bx, bz, reach) || sinkholeTouchesOtherIsland(l, bx, bz, wx, wz, radius, reach)) {
+            return false;
+        }
+        double floorDy = sinkholeFloor(p, bx, bz, r, depth);
+        if (Double.isNaN(floorDy)) {
+            return false;
+        }
+        int seabed = l.altitude + (int) floorDy;
+        int level = seabed + SINKHOLE_WATER_DEPTH;
+        if (!IslandWater.couldHaveWaterAtY(seabed - CellularIslandDensityFunction.WaterColumn.FLOOR_PATCH_DEPTH)
+                || !IslandWater.couldHaveWaterAtY(level + 1)) {
+            return false;
+        }
+        return p.tryPlace(Type.SINKHOLE, wx, wz, radius, WATER_MIN_NORM, WATER_MAX_NORM, level, bx, r, bz, null);
+    }
+
+    /**
+     * The floor's dy (a whole number) for a sinkhole at (bx, bz), or NaN when it doesn't fit. The floor lies depth
+     * under the lowest natural ground on the wall, raised so it stays {@link #SINKHOLE_UNDERSIDE} over the underside
+     * anywhere within a terrain cell of the carve (underside without spires, less the most the detail noise lifts it).
+     */
+    static double sinkholeFloor(Placer p, int bx, int bz, double r, double depth) {
+        double phase = sinkholePhase(bx, bz);
+        double rimMin = Double.MAX_VALUE;
+        double rimMax = -Double.MAX_VALUE;
+        for (int i = 0; i < SINKHOLE_RIM_POINTS; i++) {
+            double a = i * (Math.PI * 2.0 / SINKHOLE_RIM_POINTS);
+            double cos = Math.cos(a);
+            double sin = Math.sin(a);
+            double d = sinkholeOutline(r, phase, cos, sin);
+            double t = p.baseTopAt(bx + cos * d, bz + sin * d);
+            if (t == Double.NEGATIVE_INFINITY) {
+                return Double.NaN;
+            }
+            rimMin = Math.min(rimMin, t);
+            rimMax = Math.max(rimMax, t);
+        }
+        if (rimMax - rimMin > SINKHOLE_MAX_RIM_SPREAD) {
+            return Double.NaN;
+        }
+        double under = Double.MAX_VALUE;
+        double span = r * (1.0 + SINKHOLE_WOBBLE) + SINKHOLE_WALL_SOFT + 4.0;
+        for (double ox = -span; ox <= span; ox += 2.0) {
+            for (double oz = -span; oz <= span; oz += 2.0) {
+                if (ox * ox + oz * oz > span * span) {
+                    continue;
+                }
+                double b = p.undersideAt(bx + ox, bz + oz);
+                if (b == Double.NEGATIVE_INFINITY) {
+                    return Double.NaN;
+                }
+                under = Math.min(under, b);
+            }
+        }
+        double floor = Math.max(Math.floor(rimMin - depth), Math.ceil(-(under - SINKHOLE_UNDERSIDE)));
+        if (rimMin - floor < SINKHOLE_LEAST_DEPTH) {
+            return Double.NaN;
+        }
+        return floor;
+    }
+
+    /** Block distance from a sinkhole's centre to the end of its lip, whatever the wall does. */
+    static double sinkholeReach(double r) {
+        return r * (1.0 + SINKHOLE_WOBBLE) + SINKHOLE_LIP;
+    }
+
+    private static double sinkholePhase(int bx, int bz) {
+        return columnHash(bx, bz, 0xD6E8FEB86659FD93L) * 256.0;
+    }
+
+    /** The wall's radius toward the unit direction (cos, sin), in blocks: the base radius wobbled by up to {@link #SINKHOLE_WOBBLE}. */
+    static double sinkholeOutline(double[] s, int o, double cos, double sin) {
+        return sinkholeOutline(s[o + EXTRA_A], sinkholePhase((int) s[o + HEADING], (int) s[o + EXTRA_B]), cos, sin);
+    }
+
+    private static double sinkholeOutline(double r, double phase, double cos, double sin) {
+        double n = CellularIslandDensityFunction.FastNoise.noise2D(cos * POND_WOBBLE_FREQ + phase,
+                sin * POND_WOBBLE_FREQ + phase, SINKHOLE_NOISE_SEED) / POND_NOISE_SPAN;
+        return r * (1.0 + SINKHOLE_WOBBLE * Math.max(-1.0, Math.min(1.0, n)));
+    }
+
+    /** The floor's dy of a sinkhole site. */
+    static double sinkholeFloorDy(double[] s, int o, int altitude) {
+        return s[o + LEVEL] - SINKHOLE_WATER_DEPTH - altitude;
+    }
+
+    /**
+     * Fills the carve range for column (x, z) if it lies in a sinkhole's shaft or the soft band of its wall, and
+     * returns whether it does. top is the column's shaped surface (dy), with the lip already cut in. Block space,
+     * like ponds: the warped point is not needed.
+     */
+    public static boolean carve(CellularIslandDensityFunction.IslandLayout l, int x, int z, double top, CarveOut out) {
+        double[] s = sites(l);
+        if (s.length == 0) {
+            return false;
+        }
+        for (int o = 0; o < s.length; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.SINKHOLE.ordinal()) {
+                continue;
+            }
+            double dx = x - s[o + HEADING];
+            double dz = z - s[o + EXTRA_B];
+            double reach = s[o + EXTRA_A] * (1.0 + SINKHOLE_WOBBLE) + SINKHOLE_WALL_SOFT;
+            double dSq = dx * dx + dz * dz;
+            if (dSq >= reach * reach) {
+                continue;
+            }
+            double d = Math.sqrt(dSq);
+            double horiz = (d - sinkholeOutline(s, o, d > 1e-9 ? dx / d : 1.0, d > 1e-9 ? dz / d : 0.0)) / SINKHOLE_WALL_SOFT;
+            if (horiz >= 1.0) {
+                continue;
+            }
+            out.carveHoriz = horiz;
+            out.carveBottomDy = sinkholeFloorDy(s, o, l.altitude) - SINKHOLE_FLOOR_SINK;
+            out.carveTopDy = top + IslandVolume.FADE_BLOCKS;
+            return true;
+        }
+        return false;
+    }
+
+    /** The lip: ground lowered by {@link #SINKHOLE_LIP_DROP} at the wall (and inside it), easing to none over {@link #SINKHOLE_LIP}. NaN past the lip. */
+    private static double sinkholeTop(double[] s, int o, int x, int z, double top) {
+        double dx = x - s[o + HEADING];
+        double dz = z - s[o + EXTRA_B];
+        double dSq = dx * dx + dz * dz;
+        double reach = sinkholeReach(s[o + EXTRA_A]);
+        if (dSq >= reach * reach) {
+            return Double.NaN;
+        }
+        double d = Math.sqrt(dSq);
+        double out = d - sinkholeOutline(s, o, d > 1e-9 ? dx / d : 1.0, d > 1e-9 ? dz / d : 0.0);
+        if (out >= SINKHOLE_LIP) {
+            return Double.NaN;
+        }
+        return top - SINKHOLE_LIP_DROP * (out <= 0.0 ? 1.0 : 1.0 - out / SINKHOLE_LIP);
+    }
+
+    /**
+     * The pond at the bottom of a sinkhole: columns more than {@link #SINKHOLE_WET_INSET} inside the wall hold
+     * {@link #SINKHOLE_WATER_DEPTH} of water over the floor (whose patch fills any interpolation gap under it), and
+     * dry columns out to {@link #SINKHOLE_RING_OUT} past the wall get the floor patch up to level + 1, which seals the
+     * water's sides column by column. Null elsewhere.
+     */
+    private static CellularIslandDensityFunction.WaterColumn sinkholeWater(double[] s, int o, int x, int z) {
+        double dx = x - s[o + HEADING];
+        double dz = z - s[o + EXTRA_B];
+        double outer = s[o + EXTRA_A] * (1.0 + SINKHOLE_WOBBLE) + SINKHOLE_RING_OUT;
+        double dSq = dx * dx + dz * dz;
+        if (dSq >= outer * outer) {
+            return null;
+        }
+        double d = Math.sqrt(dSq);
+        double rw = sinkholeOutline(s, o, d > 1e-9 ? dx / d : 1.0, d > 1e-9 ? dz / d : 0.0);
+        int level = (int) s[o + LEVEL];
+        if (d < rw - SINKHOLE_WET_INSET) {
+            return new CellularIslandDensityFunction.WaterColumn(level - SINKHOLE_WATER_DEPTH, level, false);
+        }
+        if (d < rw + SINKHOLE_RING_OUT) {
+            // Down to the pond columns' own patch: the interpolated floor meets the wall within a block of the bed.
+            return new CellularIslandDensityFunction.WaterColumn(level + 1, level, false,
+                    level - SINKHOLE_WATER_DEPTH - CellularIslandDensityFunction.WaterColumn.FLOOR_PATCH_DEPTH,
+                    CellularIslandDensityFunction.WaterColumn.NO_SPILL);
+        }
+        return null;
+    }
+
+    /** True when this pond's shaping would meet an earlier sinkhole's lip, in blocks. */
+    private static boolean sinkholeTooClose(Placer p, int bx, int bz, double reach) {
+        double[] s = p.sites;
+        for (int o = 0; o < p.count * STRIDE; o += STRIDE) {
+            if ((int) s[o + TYPE] != Type.SINKHOLE.ordinal()) {
+                continue;
+            }
+            double need = reach + sinkholeReach(s[o + EXTRA_A]);
+            double dx = bx - s[o + HEADING];
+            double dz = bz - s[o + EXTRA_B];
+            if (dx * dx + dz * dz < need * need) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when any sampled column of the block disc of radius reach + 2 around (bx, bz) lies on another island's
+     * body, satellites or islets, on this island's own satellites or islets, or on a land bridge: the density merge
+     * could put that ground in the shaft or over its pond. Cell lookups only, safe during a build.
+     */
+    private static boolean sinkholeTouchesOtherIsland(CellularIslandDensityFunction.IslandLayout l, int bx, int bz,
+            double wx, double wz, double warpedRadius, double reach) {
+        double grow = warpedRadius + 4.0;
+        ArrayList<CellularIslandDensityFunction.IslandLayout> others = new ArrayList<>();
+        ArrayList<CellularIslandDensityFunction.IslandLayout[]> bridges = new ArrayList<>();
+        neighbours(l, wx - grow, wz - grow, wx + grow, wz + grow, others, bridges);
+        if (others.isEmpty() && bridges.isEmpty() && l.islets.length == 0 && !IslandLayout.hasSatellites(l)) {
+            return false;
+        }
+        for (double rr = 0.0; rr <= reach + 2.0; rr += 2.0) {
+            int m = Math.max(1, (int) Math.ceil(rr * Math.PI * 2.0 / 2.0));
+            for (int i = 0; i < m; i++) {
+                double b = i * (Math.PI * 2.0 / m);
+                if (blocked(l, others, bridges, bx + Math.cos(b) * rr, bz + Math.sin(b) * rr)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Task 10: 1 in 6 land islands. */
@@ -513,7 +843,8 @@ public final class IslandFeatures {
                 if (p.check(Type.POND, wx, wz, radius, WATER_MIN_NORM, WATER_MAX_NORM, null) != null) {
                     continue;
                 }
-                if (pondTooClose(p, bx, bz, reach) || riverTooClose(p, bx, bz, reach) || touchesOtherIsland(l, bx, bz, wx, wz, warpedCover(bx, bz, wx, wz, reach), reach)) {
+                if (pondTooClose(p, bx, bz, reach) || riverTooClose(p, bx, bz, reach) || sinkholeTooClose(p, bx, bz, reach)
+                        || touchesOtherIsland(l, bx, bz, wx, wz, warpedCover(bx, bz, wx, wz, reach), reach)) {
                     continue;
                 }
                 double level = pondLevel(p, bx, bz, r);
@@ -796,6 +1127,14 @@ public final class IslandFeatures {
                 }
                 continue;
             }
+            if (type == Type.SINKHOLE.ordinal()) {
+                // Ponds and rivers keep their reaches clear of the lip (sinkholeTooClose, riverTooClose).
+                double shaped = sinkholeTop(s, o, x, z, top);
+                if (!Double.isNaN(shaped)) {
+                    return shaped;
+                }
+                continue;
+            }
             if (type != Type.POND.ordinal()) {
                 continue;
             }
@@ -877,6 +1216,13 @@ public final class IslandFeatures {
                     if (w != null) {
                         return w;
                     }
+                }
+                continue;
+            }
+            if (type == Type.SINKHOLE.ordinal()) {
+                CellularIslandDensityFunction.WaterColumn w = sinkholeWater(s, o, x, z);
+                if (w != null) {
+                    return w;
                 }
                 continue;
             }
@@ -975,10 +1321,10 @@ public final class IslandFeatures {
                 }
                 continue;
             }
-            if (type != Type.POND.ordinal()) {
+            if (type != Type.POND.ordinal() && type != Type.SINKHOLE.ordinal()) {
                 continue;
             }
-            double full = pondReach(s[o + EXTRA_A]) + POND_RAMP_CORNERS;
+            double full = (type == Type.POND.ordinal() ? pondReach(s[o + EXTRA_A]) : sinkholeReach(s[o + EXTRA_A])) + POND_RAMP_CORNERS;
             double outer = full + POND_RAMP_FALLOFF;
             double dx = x - s[o + HEADING];
             double dz = z - s[o + EXTRA_B];
@@ -1853,11 +2199,6 @@ public final class IslandFeatures {
      */
     private static boolean riverTouchesOtherIsland(CellularIslandDensityFunction.IslandLayout l, double[] d,
             double[] core, double radius) {
-        int cellSize = SkyloreConfig.cellSize();
-        int minAlt = SkyloreConfig.minIslandAltitude();
-        int maxAlt = SkyloreConfig.maxIslandAltitude();
-        int minRad = SkyloreConfig.minIslandRadius();
-        int maxRad = SkyloreConfig.maxIslandRadius();
         // Warped box of the whole reach: the core grown by the radius and the valley at double stretch.
         double grow = radius + 2.0 * (RIVER_VALLEY + RIVER_POOL_REACH);
         double minX = Double.MAX_VALUE;
@@ -1874,41 +2215,9 @@ public final class IslandFeatures {
         minZ -= grow;
         maxX += grow;
         maxZ += grow;
-        ArrayList<CellularIslandDensityFunction.IslandLayout> all = new ArrayList<>();
-        for (int ox = -1; ox <= 1; ox++) {
-            for (int oz = -1; oz <= 1; oz++) {
-                CellularIslandDensityFunction.IslandLayout other = IslandLayout.layoutForCell(l.cellX + ox, l.cellZ + oz,
-                        cellSize, minAlt, maxAlt, minRad, maxRad);
-                addByCell(all, other);
-            }
-        }
-        for (CellularIslandDensityFunction.IslandLayout other : IslandLayout.farLayoutsForCell(l.cellX, l.cellZ,
-                cellSize, minAlt, maxAlt, minRad, maxRad)) {
-            addByCell(all, other);
-        }
         ArrayList<CellularIslandDensityFunction.IslandLayout> others = new ArrayList<>();
-        for (CellularIslandDensityFunction.IslandLayout other : all) {
-            if (other == l || (other.cellX == l.cellX && other.cellZ == l.cellZ)) {
-                continue;
-            }
-            double far = IslandLayout.layoutSkipRadius(other);
-            double cx = Math.max(minX, Math.min(maxX, other.centerX));
-            double cz = Math.max(minZ, Math.min(maxZ, other.centerZ));
-            if (Math.hypot(cx - other.centerX, cz - other.centerZ) < far) {
-                others.add(other);
-            }
-        }
         ArrayList<CellularIslandDensityFunction.IslandLayout[]> bridges = new ArrayList<>();
-        // The island itself by cell: a cached lookup may hand back another instance of the same layout.
-        all.removeIf(o -> o.cellX == l.cellX && o.cellZ == l.cellZ);
-        all.add(l);
-        for (int i = 0; i < all.size(); i++) {
-            for (int j = i + 1; j < all.size(); j++) {
-                if (IslandLayout.isLandBridge(all.get(i), all.get(j))) {
-                    bridges.add(new CellularIslandDensityFunction.IslandLayout[] {all.get(i), all.get(j)});
-                }
-            }
-        }
+        neighbours(l, minX, minZ, maxX, maxZ, others, bridges);
         boolean ownIslets = l.islets.length > 0;
         if (others.isEmpty() && bridges.isEmpty() && !ownIslets) {
             return false;
@@ -1940,6 +2249,53 @@ public final class IslandFeatures {
             }
         }
         return false;
+    }
+
+    /**
+     * Fills others with the islands (by cell, never l itself) whose skip radius reaches the warped box, and bridges
+     * with every land bridge among l and its neighbours. Cell lookups only, safe during a build.
+     */
+    private static void neighbours(CellularIslandDensityFunction.IslandLayout l, double minX, double minZ, double maxX,
+            double maxZ, ArrayList<CellularIslandDensityFunction.IslandLayout> others,
+            ArrayList<CellularIslandDensityFunction.IslandLayout[]> bridges) {
+        int cellSize = SkyloreConfig.cellSize();
+        int minAlt = SkyloreConfig.minIslandAltitude();
+        int maxAlt = SkyloreConfig.maxIslandAltitude();
+        int minRad = SkyloreConfig.minIslandRadius();
+        int maxRad = SkyloreConfig.maxIslandRadius();
+        ArrayList<CellularIslandDensityFunction.IslandLayout> all = new ArrayList<>();
+        for (int ox = -1; ox <= 1; ox++) {
+            for (int oz = -1; oz <= 1; oz++) {
+                CellularIslandDensityFunction.IslandLayout other = IslandLayout.layoutForCell(l.cellX + ox, l.cellZ + oz,
+                        cellSize, minAlt, maxAlt, minRad, maxRad);
+                addByCell(all, other);
+            }
+        }
+        for (CellularIslandDensityFunction.IslandLayout other : IslandLayout.farLayoutsForCell(l.cellX, l.cellZ,
+                cellSize, minAlt, maxAlt, minRad, maxRad)) {
+            addByCell(all, other);
+        }
+        for (CellularIslandDensityFunction.IslandLayout other : all) {
+            if (other == l || (other.cellX == l.cellX && other.cellZ == l.cellZ)) {
+                continue;
+            }
+            double far = IslandLayout.layoutSkipRadius(other);
+            double cx = Math.max(minX, Math.min(maxX, other.centerX));
+            double cz = Math.max(minZ, Math.min(maxZ, other.centerZ));
+            if (Math.hypot(cx - other.centerX, cz - other.centerZ) < far) {
+                others.add(other);
+            }
+        }
+        // The island itself by cell: a cached lookup may hand back another instance of the same layout.
+        all.removeIf(o -> o.cellX == l.cellX && o.cellZ == l.cellZ);
+        all.add(l);
+        for (int i = 0; i < all.size(); i++) {
+            for (int j = i + 1; j < all.size(); j++) {
+                if (IslandLayout.isLandBridge(all.get(i), all.get(j))) {
+                    bridges.add(new CellularIslandDensityFunction.IslandLayout[] {all.get(i), all.get(j)});
+                }
+            }
+        }
     }
 
     /** Adds a layout unless one for the same cell is already there (lookups may return different instances). */
@@ -2010,7 +2366,7 @@ public final class IslandFeatures {
     /**
      * True when a SINKHOLE, GORGE, SPRING, POND or RIVER footprint comes within reach blocks of the column: for a
      * thing of radius R centred here, pass R plus any margin. Bounding boxes reject far sites before any path math.
-     * Ponds and rivers are measured in blocks, out to their banks (a river's pool too).
+     * Ponds, sinkholes and rivers are measured in blocks, out to their banks (a river's pool too) or lip.
      */
     public static boolean featureNear(int x, int z, double reach) {
         CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutContaining(x, z);
@@ -2032,7 +2388,7 @@ public final class IslandFeatures {
         double[][] paths = l.featurePaths;
         for (int f = 0; f < fp.length; f += FOOTPRINT_STRIDE) {
             int o = (int) fp[f + 5];
-            if (Type.of(s[o + TYPE]) == Type.POND) {
+            if (Type.of(s[o + TYPE]) == Type.POND || Type.of(s[o + TYPE]) == Type.SINKHOLE) {
                 if (x > fp[f] - reach && z > fp[f + 1] - reach && x < fp[f + 2] + reach && z < fp[f + 3] + reach
                         && Math.hypot(x - s[o + HEADING], z - s[o + EXTRA_B]) < fp[f + 4] + reach) {
                     return true;
@@ -2349,6 +2705,27 @@ public final class IslandFeatures {
             }
             double n = dist / eff;
             return IslandSurface.baseTop(layout, bx, bz, wx, wz, n, angle, Math.cos(n * (Math.PI / 2.0)));
+        }
+
+        /**
+         * The underside's depth under the altitude at the column nearest block point (x, z): {@link IslandVolume#bottomBase}
+         * without spires, less the most the detail noise can lift it. Negative infinity off the island body. Noise
+         * only, safe during a build.
+         */
+        double undersideAt(double x, double z) {
+            int bx = (int) Math.floor(x + 0.5);
+            int bz = (int) Math.floor(z + 0.5);
+            double wx = bx + IslandLayout.warpOffsetX(bx, bz);
+            double wz = bz + IslandLayout.warpOffsetZ(bx, bz);
+            double dx = wx - layout.centerX;
+            double dz = wz - layout.centerZ;
+            double dist = Math.sqrt(dx * dx + dz * dz);
+            double eff = layout.baseRadius * IslandVolume.getShapeMod(layout.archetype, Math.atan2(dz, dx), phase1, phase2);
+            if (dist >= eff) {
+                return Double.NEGATIVE_INFINITY;
+            }
+            double smooth = Math.cos(dist / eff * (Math.PI / 2.0));
+            return IslandVolume.bottomBase(layout, smooth, IslandVolume.surfaceNoise2D(bx, bz)) - IslandVolume.DETAIL_NOISE * smooth;
         }
 
         double normDist(double x, double z) {

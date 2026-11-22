@@ -229,7 +229,7 @@ class PondTest {
         assertTrue(checked > PONDS * 6, "too few shore columns checked: " + checked);
     }
 
-    /** True when another pond's bank or a river's channel bank or pool bank on the same island is within reach. */
+    /** True when another pond's bank, a river's channel bank or pool bank, or a sinkhole's lip on the same island is within reach. */
     private static boolean otherFeatureNear(Pond p, int x, int z, double reach) {
         double[] s = p.sites();
         for (int o = 0; o < s.length; o += IslandFeatures.STRIDE) {
@@ -239,6 +239,10 @@ class PondTest {
             int type = (int) s[o + IslandFeatures.TYPE];
             if (type == Type.POND.ordinal() && Math.hypot(x - s[o + IslandFeatures.HEADING], z - s[o + IslandFeatures.EXTRA_B])
                     < IslandFeatures.pondBankRadius(s[o + IslandFeatures.EXTRA_A]) + reach) {
+                return true;
+            }
+            if (type == Type.SINKHOLE.ordinal() && Math.hypot(x - s[o + IslandFeatures.HEADING], z - s[o + IslandFeatures.EXTRA_B])
+                    < IslandFeatures.sinkholeReach(s[o + IslandFeatures.EXTRA_A]) + reach) {
                 return true;
             }
             if (type == Type.RIVER.ordinal()) {

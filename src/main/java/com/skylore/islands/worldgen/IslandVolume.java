@@ -120,6 +120,7 @@ public final class IslandVolume {
                 fillBodyThickness(contrib, layout, wx, wz, x, z, angle, phase1, normDist);
                 contrib.setNoiseScale(IslandFeatures.noiseDamping(layout, x, z, wx, wz));
                 contrib.deepRamp = Math.max(rimDeepRamp(normDist), IslandFeatures.deepRamp(layout, x, z));
+                IslandFeatures.carve(layout, x, z, contrib.topThickness, contrib);
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
                 contrib.bowlRim4 = layout.archetype == 4 && normDist >= 0.68 && normDist <= 0.90;
                 contrib.bowlDeep4 = layout.archetype == 4 && normDist < 0.72;
@@ -165,20 +166,25 @@ public final class IslandVolume {
 
     public static void fillBodyThickness(ColumnContrib contrib, CellularIslandDensityFunction.IslandLayout layout, double wx, double wz,
             int x, int z, double angle, double phase1, double normDist) {
-        boolean isMega = layout.mega;
-        int archetype = layout.archetype;
-        long cellHash = layout.cellHash;
         double smoothHoriz = contrib.smoothHoriz;
-        double islandDepth = isMega ? 160.0 : (archetype == 4 ? 110.0 : 95.0 + ((cellHash >> 7) & 31));
         double macroNoise = surfaceNoise2D(x, z);
 
         contrib.topThickness = IslandSurface.top(layout, wx, wz, normDist, angle, smoothHoriz, macroNoise,
                 IslandSurface.topSurfaceNoise(x, z), x, z);
-        contrib.bottomBase = islandDepth * Math.pow(smoothHoriz, 1.35) + macroNoise * smoothHoriz;
+        contrib.bottomBase = bottomBase(layout, smoothHoriz, macroNoise);
         if (IslandLayout.isLargeLand(layout)) {
             contrib.bottomBase += spireDepth(x, z, smoothHoriz, contrib.bottomBase);
         }
         contrib.maxBottom = contrib.bottomBase + 5.5 * smoothHoriz;
+    }
+
+    /**
+     * Underside depth below the altitude before spires and the per-sample detail noise (which moves it by up to
+     * {@link #DETAIL_NOISE} times smoothHoriz either way). Feature planning reads it to keep clear of the underside.
+     */
+    static double bottomBase(CellularIslandDensityFunction.IslandLayout layout, double smoothHoriz, double macroNoise) {
+        double islandDepth = layout.mega ? 160.0 : (layout.archetype == 4 ? 110.0 : 95.0 + ((layout.cellHash >> 7) & 31));
+        return islandDepth * Math.pow(smoothHoriz, 1.35) + macroNoise * smoothHoriz;
     }
 
     public static void fillSatellites(ColumnContrib contrib, CellularIslandDensityFunction.IslandLayout layout, double wx, double wz) {
@@ -374,8 +380,9 @@ public final class IslandVolume {
                         || (c.shelfGap && dy <= -18.0 && dy >= -36.0);
                 if (!skipBody && dy <= c.topThickness + FADE_BLOCKS && dy >= -c.maxBottom - FADE_BLOCKS) {
                     double bodyNoise = FastNoise.noise3D(x * 0.04, y * 0.04, z * 0.04, 501) * c.bodyNoiseAmp;
+                    double body;
                     if (dy > c.topThickness) {
-                        bestDensity = Math.max(bestDensity, bodyNoise - (dy - c.topThickness) * (1.0 / FADE_BLOCKS));
+                        body = bodyNoise - (dy - c.topThickness) * (1.0 / FADE_BLOCKS);
                     } else {
                         double detailNoise = FastNoise.noise3D(x * 0.06, y * 0.06, z * 0.06, 301) * c.detailNoiseAmp;
                         double bottomThickness = c.bottomBase + detailNoise * c.smoothHoriz;
@@ -383,12 +390,17 @@ public final class IslandVolume {
                             double vertFactor = dy > 0.0
                                     ? 1.0 - (dy / Math.max(1.0, c.topThickness))
                                     : 1.0 - (-dy / Math.max(1.0, bottomThickness));
-                            bestDensity = Math.max(bestDensity, bodyRamp(c.smoothHoriz * vertFactor + bodyNoise, bodyNoise,
-                                    c.topThickness - dy, dy + bottomThickness, c.deepRamp));
+                            body = bodyRamp(c.smoothHoriz * vertFactor + bodyNoise, bodyNoise,
+                                    c.topThickness - dy, dy + bottomThickness, c.deepRamp);
                         } else {
-                            bestDensity = Math.max(bestDensity, bodyNoise - (-dy - bottomThickness) * (1.0 / FADE_BLOCKS));
+                            body = bodyNoise - (-dy - bottomThickness) * (1.0 / FADE_BLOCKS);
                         }
                     }
+                    // A sinkhole shaft: one compare for every other column (carveTopDy is -infinity there).
+                    if (dy <= c.carveTopDy && dy >= c.carveBottomDy - CARVE_FLOOR_REACH) {
+                        body = Math.min(body, Math.max(c.carveHoriz, (c.carveBottomDy - dy) * (1.0 / IslandFeatures.SINKHOLE_FLOOR_SOFT)));
+                    }
+                    bestDensity = Math.max(bestDensity, body);
                 }
                 if (c.bowlRim4 && dy >= -32 && dy <= 4) {
                     bestDensity = Math.max(bestDensity, 0.28);
@@ -523,11 +535,18 @@ public final class IslandVolume {
         final ColumnBridge[] bridges = new ColumnBridge[8];
     }
 
+    /**
+     * Under a sinkhole's floor the carve rises 1/{@link IslandFeatures#SINKHOLE_FLOOR_SOFT} per block; past this
+     * many blocks it stands over any body density (at most about 1.14), so the min is skipped there.
+     */
+    private static final double CARVE_FLOOR_REACH = 5.0;
+
     /** Amplitudes of the body's surface noise and its underside detail noise, before pond damping. */
     static final double BODY_NOISE = 0.14;
     static final double DETAIL_NOISE = 5.5;
 
-    static final class ColumnContrib {
+    /** Carries the sinkhole carve range ({@link IslandFeatures.CarveOut}) on top of the body's profile. */
+    static final class ColumnContrib extends IslandFeatures.CarveOut {
         int altitude;
         int archetype;
         int minY;

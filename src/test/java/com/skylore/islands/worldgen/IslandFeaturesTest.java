@@ -258,7 +258,10 @@ class IslandFeaturesTest {
                 com.skylore.islands.worldgen.IslandLayout.warpedPoint(col[0], col[1], SkyloreConfig.cellSize());
         double wx = w.wx;
         double wz = w.wz;
+        // Sinkholes are drawn in blocks like ponds: centre column in HEADING / EXTRA_B, radius in EXTRA_A, footprint
+        // out to the end of the lip.
         double r = 6;
+        double sinkReach = IslandFeatures.sinkholeReach(r);
         double[] gorgePath = {wx + 40, wz - 20, wx + 40, wz + 20};
         // Ponds are drawn in blocks: centre column in HEADING / EXTRA_B, radius in EXTRA_A, footprint out to the bank.
         int pbx = col[0] - 40;
@@ -269,7 +272,7 @@ class IslandFeaturesTest {
         double pondPx = pw.wx;
         double pondPz = pw.wz;
         double[] sites = {
-                Type.SINKHOLE.ordinal(), wx, wz, r, 0, 0, 0, 0,
+                Type.SINKHOLE.ordinal(), wx, wz, 20, 0, col[0], r, col[1],
                 Type.GORGE.ordinal(), wx + 40, wz, 4, 0, 0, 0, 0,
                 Type.POND.ordinal(), pondPx, pondPz, 20, 0, pbx, pondR, pbz,
         };
@@ -283,16 +286,16 @@ class IslandFeaturesTest {
                     }
                     com.skylore.islands.worldgen.IslandLayout.WarpedPoint p =
                             com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
-                    double dSink = Math.hypot(p.wx - wx, p.wz - wz);
+                    double dSink = Math.hypot(x - col[0], z - col[1]);
                     double dGorge = com.skylore.islands.worldgen.IslandLayout.distanceToSegment(p.wx, p.wz,
                             gorgePath[0], gorgePath[1], gorgePath[2], gorgePath[3]);
                     double dPond = Math.hypot(x - pbx, z - pbz);
                     double bank = IslandFeatures.pondBankRadius(pondR);
-                    boolean expected = dSink < r + IslandFeatures.FEATURE_COLUMN_PAD || dGorge < 4 + IslandFeatures.FEATURE_COLUMN_PAD
+                    boolean expected = dSink < sinkReach + IslandFeatures.FEATURE_COLUMN_PAD || dGorge < 4 + IslandFeatures.FEATURE_COLUMN_PAD
                             || dPond < bank + IslandFeatures.FEATURE_COLUMN_PAD;
                     assertEquals(expected, IslandFeatures.isFeatureColumn(x, z), "column " + x + "," + z);
                     // A wider reach (a crater of radius 12 plus margin) grows both footprints by the same amount.
-                    boolean near = dSink < r + 14 || dGorge < 4 + 14 || dPond < bank + 14;
+                    boolean near = dSink < sinkReach + 14 || dGorge < 4 + 14 || dPond < bank + 14;
                     assertEquals(near, IslandFeatures.featureNear(x, z, 14), "reach 14 at column " + x + "," + z);
                     if (expected) {
                         on++;
@@ -333,22 +336,27 @@ class IslandFeaturesTest {
         double crater = craterRadius + CrashSiteBuilder.FEATURE_MARGIN;
         com.skylore.islands.worldgen.IslandLayout.WarpedPoint w =
                 com.skylore.islands.worldgen.IslandLayout.warpedPoint(col[0], col[1], SkyloreConfig.cellSize());
-        // Sinkhole edge (radius 6) and gorge edge (half-width 5) both sit inside the crater radius of the centre,
-        // but the centre itself is well clear of their padded footprints.
+        // Sinkhole edge (the end of the lip of a radius-6 sinkhole, in blocks) and gorge edge (half-width 5) both
+        // sit inside the crater radius of the centre, but the centre itself is well clear of their padded footprints.
         double sinkR = 6;
+        double sinkReach = IslandFeatures.sinkholeReach(sinkR);
         double sinkGap = craterRadius - 4;
+        int sinkX = col[0] + (int) Math.round(sinkReach + sinkGap);
+        int sinkZ = col[1];
+        com.skylore.islands.worldgen.IslandLayout.WarpedPoint sw =
+                com.skylore.islands.worldgen.IslandLayout.warpedPoint(sinkX, sinkZ, SkyloreConfig.cellSize());
         double gorgeHalf = 5;
         double gorgeGap = craterRadius - 3;
         double[] gorgePath = {w.wx - 12, w.wz - gorgeHalf - gorgeGap, w.wx + 12, w.wz - gorgeHalf - gorgeGap};
         com.skylore.islands.worldgen.IslandLayout.WarpedPoint fw =
                 com.skylore.islands.worldgen.IslandLayout.warpedPoint(far[0], far[1], SkyloreConfig.cellSize());
-        double farGap = Math.min(Math.hypot(fw.wx - w.wx, fw.wz - w.wz) - sinkR - sinkGap - sinkR,
+        double farGap = Math.min(Math.hypot(far[0] - sinkX, far[1] - sinkZ) - sinkReach,
                 com.skylore.islands.worldgen.IslandLayout.distanceToSegment(fw.wx, fw.wz,
                         gorgePath[0], gorgePath[1], gorgePath[2], gorgePath[3]) - gorgeHalf);
         assertTrue(farGap > crater, "test setup: far column only " + farGap + " from the features");
         for (int which = 0; which < 2; which++) {
             double[] sites = which == 0
-                    ? new double[] {Type.SINKHOLE.ordinal(), w.wx + sinkR + sinkGap, w.wz, sinkR, 0, 0, 0, 0}
+                    ? new double[] {Type.SINKHOLE.ordinal(), sw.wx, sw.wz, 20, 0, sinkX, sinkR, sinkZ}
                     : new double[] {Type.GORGE.ordinal(), w.wx, gorgePath[1], gorgeHalf, 0, 0, 0, 0};
             double[][] paths = which == 0 ? new double[0][] : new double[][] {gorgePath};
             String what = which == 0 ? "sinkhole" : "gorge";
@@ -374,7 +382,7 @@ class IslandFeaturesTest {
             assertTrue(Math.abs(hit[0] - col[0]) <= 1 && Math.abs(hit[2] - col[1]) <= 1,
                     "found " + hit[0] + "," + hit[2] + " expected " + col[0] + "," + col[1]);
             assertEquals(IslandVolume.solidTopY(hit[0], hit[2]), hit[1], "nearest reports the surface; the command adds the lift");
-            assertNull(IslandFeatures.nearest(Type.SINKHOLE, l.centerX, l.centerZ, 3));
+            assertNull(IslandFeatures.nearest(Type.GORGE, l.centerX, l.centerZ, 3));
         });
     }
 
@@ -451,10 +459,15 @@ class IslandFeaturesTest {
         return mean;
     }
 
-    @Disabled("Task 7 enables this once sinkholes are generated")
     @Test
     void sinkholeRatesMatch() {
         assertShareWithSite(Type.SINKHOLE, 1.0 / 5.0); // 1 in 5 of isLargeLand
+    }
+
+    @Test
+    void sinkholeRatesMatchOnPackConfig() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        assertShareWithSite(Type.SINKHOLE, 1.0 / 5.0);
     }
 
     @Disabled("Task 8 enables this once gorges are generated")
@@ -490,6 +503,7 @@ class IslandFeaturesTest {
         }
         assertTrue(eligible > 30, "too few eligible islands for " + t + ": " + eligible);
         double rate = with / (double) eligible;
+        System.out.println(t + " share on " + (SkyloreConfig.cellSize() == 512 ? "pack" : "default") + " config: " + with + "/" + eligible + " = " + rate);
         assertEquals(target, rate, target * 0.4, t + " share " + with + "/" + eligible);
     }
 
@@ -739,7 +753,7 @@ class IslandFeaturesTest {
     private static IslandLayout plainLayout() {
         IslandLayout l = TerrainProbe.findLayout(x -> isLand(x) && !x.mega && x.baseRadius >= 70
                 && !IslandVolume.hasThroughArch(x) && !IslandVolume.hasHangingShelf(x) && !IslandVolume.islandHasRiver(x)
-                && !IslandFeatures.hasSite(x, Type.POND), 40);
+                && !IslandFeatures.hasSite(x, Type.POND) && !IslandFeatures.hasSite(x, Type.SINKHOLE), 40);
         assertNotNull(l, "no plain land island");
         return l;
     }
