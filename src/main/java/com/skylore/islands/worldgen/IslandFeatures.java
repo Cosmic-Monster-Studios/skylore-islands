@@ -670,7 +670,8 @@ public final class IslandFeatures {
      * {@link #FEATURE_TRIES} paths for it (see the gorge notes and {@link #tryGorge}).
      */
     private static void placeGorges(Placer p, SplittableRandom rng) {
-        if (!eligible(Type.GORGE, p.layout) || rng.nextInt(GORGE_ODDS) != 0 || p.arch) {
+        if (!eligible(Type.GORGE, p.layout) || rng.nextInt(GORGE_ODDS) != 0 || p.arch || p.shelf) {
+            // Hanging-shelf islands are skipped: the shelf zone covers normDist under 0.5, which every gorge crosses.
             // Through-arch islands are skipped: a cut through the middle, its walls covered in the placer's warped
             // radius, always meets the arch band's padding (measured with gorges crossing at right angles to the arch:
             // 1 of 85 arch islands default, 5 of 187 pack, after six full tries each).
@@ -844,14 +845,16 @@ public final class IslandFeatures {
         if (!daylights(ground, at, floorAtMid, slope, midS, true) || !daylights(ground, at, floorAtMid, slope, midS, false)) {
             return false;
         }
-        double[] fit = gorgeCrossSectionsFit(p, verts, half, floorAtMid, slope, midS,
-                Math.max(0.0, at[first] - maxReach - 4.0), Math.min(length, at[last] + maxReach + 4.0));
+        double scanFrom = Math.max(0.0, at[first] - maxReach - 4.0);
+        double scanTo = Math.min(length, at[last] + maxReach + 4.0);
+        double[] fit = gorgeCrossSectionsFit(p, verts, half, floorAtMid, slope, midS, scanFrom, scanTo);
         if (fit == null) {
             return false;
         }
         double reach = fit[0];
-        double activeFrom = Math.max(0.0, fit[1] - reach);
-        double activeTo = Math.min(length, fit[2] + reach);
+        // Never past what the fit and underside checks sampled.
+        double activeFrom = Math.max(scanFrom, fit[1] - reach);
+        double activeTo = Math.min(scanTo, fit[2] + reach);
 
         double[] data = new double[GD_HEADER + 3 * points];
         System.arraycopy(verts, 0, data, GD_HEADER, verts.length);
@@ -1139,25 +1142,6 @@ public final class IslandFeatures {
         return Arrays.copyOf(out, k);
     }
 
-    /** Block distance from column (x, z) to the gorge's whole block path. */
-    private static double gorgeDistance(double[] d, int x, int z) {
-        int n = (int) d[GD_VERTS];
-        double best = Double.MAX_VALUE;
-        for (int i = 0; i + 1 < n; i++) {
-            int v = GD_HEADER + 3 * i;
-            double ax = d[v];
-            double az = d[v + 1];
-            double vx = d[v + 3] - ax;
-            double vz = d[v + 4] - az;
-            double lenSq = vx * vx + vz * vz;
-            double t = lenSq > 0 ? Math.max(0.0, Math.min(1.0, ((x - ax) * vx + (z - az) * vz) / lenSq)) : 0.0;
-            double ex = x - (ax + vx * t);
-            double ez = z - (az + vz * t);
-            best = Math.min(best, ex * ex + ez * ez);
-        }
-        return Math.sqrt(best);
-    }
-
     /** Block distance from column (x, z) to the stretch of the gorge's path it cuts in. */
     static double gorgeActiveDistance(double[] d, double x, double z) {
         int n = (int) d[GD_VERTS];
@@ -1231,8 +1215,8 @@ public final class IslandFeatures {
         if (x < d[GD_MIN_X] - margin || x > d[GD_MAX_X] + margin || z < d[GD_MIN_Z] - margin || z > d[GD_MAX_Z] + margin) {
             return 0.0;
         }
-        // The whole path: past the stretch it cuts the floor stands over the ground, and a full ramp deep under it changes nothing.
-        double over = gorgeDistance(d, x, z) - d[GD_REACH] - POND_RAMP_CORNERS;
+        // The stretch it cuts, as its bounds and shaping measure it, so the ramp eases off smoothly past both ends too.
+        double over = gorgeActiveDistance(d, x, z) - d[GD_REACH] - POND_RAMP_CORNERS;
         if (over <= 0.0) {
             return 1.0;
         }
@@ -1590,6 +1574,7 @@ public final class IslandFeatures {
 
     /** Task 10: 1 in 6 land islands. */
     private static void placeSprings(Placer p, SplittableRandom rng) {
+        // TODO(Task 10): keep each spring's whole reach clear of gorges in blocks (gorgeTooClose), as ponds do.
     }
 
     /**
@@ -3166,6 +3151,7 @@ public final class IslandFeatures {
 
     /** Task 9: 0 to 4 per land island. */
     private static void placeTors(Placer p, SplittableRandom rng) {
+        // TODO(Task 9): keep each tor's whole reach clear of gorges in blocks (gorgeTooClose), as ponds do.
     }
 
     /** Task 11: derived from the RIVER sites that reach the rim. */

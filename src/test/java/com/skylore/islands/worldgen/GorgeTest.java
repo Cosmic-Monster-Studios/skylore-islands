@@ -178,6 +178,39 @@ class GorgeTest {
         checkBrief(one);
     }
 
+    /**
+     * Past the end of the stretch a gorge cuts, the path runs on inside its bounds box; the gorge must leave those
+     * columns alone (other features may sit there, measuring their clearance to the cut stretch). A synthetic gorge
+     * with a level floor at dy 0 whose cut stops halfway: with a top of 200, a centre-line column 3 blocks past the
+     * end keeps 200, and one 3 blocks inside it is cut.
+     */
+    @Test
+    void nothingIsShapedPastTheCutsEnd() {
+        IslandLayout l = TerrainProbe.findLayout(x -> !com.skylore.islands.worldgen.IslandLayout.isBowlArchetype(x.archetype)
+                && x.baseRadius >= 70, 40);
+        assertNotNull(l);
+        assertSame(l, TerrainProbe.layoutOfCell(l.cellX, l.cellZ), "layout must be the cached instance");
+        int x0 = l.centerX - 60;
+        int z0 = l.centerZ;
+        double[] d = IslandFeatures.gorgeDataFor(new double[] {x0, z0, x0 + 120, z0}, 5.0, 0.0);
+        d[IslandFeatures.GD_ACTIVE_TO] = 60.0;
+        var w = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x0 + 30, z0, SkyloreConfig.cellSize());
+        double[] sites = {Type.GORGE.ordinal(), w.wx, w.wz, 5.0, 0, 5.0, 0, 1};
+        try {
+            IslandFeatures.publish(l, sites, new double[][] {{w.wx, w.wz}, d});
+            var past = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x0 + 63, z0, SkyloreConfig.cellSize());
+            assertEquals(200.0, IslandFeatures.surfaceAdjust(l, x0 + 63, z0, past.wx, past.wz, 200.0), 0.0,
+                    "shaped 3 blocks past the end of the cut");
+            var inside = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x0 + 57, z0, SkyloreConfig.cellSize());
+            assertTrue(IslandFeatures.surfaceAdjust(l, x0 + 57, z0, inside.wx, inside.wz, 200.0) < 200.0,
+                    "not cut 3 blocks inside the end");
+        } finally {
+            l.features = null;
+            l.featurePaths = null;
+            l.featureFootprints = null;
+        }
+    }
+
     /** By cell, not identity: a cache eviction can hand back a fresh copy of the same layout. */
     private static boolean onOwnIsland(Gorge g, int x, int z) {
         IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
