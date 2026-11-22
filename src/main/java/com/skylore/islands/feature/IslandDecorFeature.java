@@ -393,7 +393,11 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         public final double[] leanZ;
         /** Each boulder's chance of a moss carpet on an exposed top. */
         public final double[] moss;
-        /** Each boulder's main rock and its second rock (palette indices): boulders differ from one another. */
+        /**
+         * Each boulder's main rock and its second rock (palette indices): boulders differ from one another. The second
+         * rock is the other basalt for a basalt or smooth-basalt boulder, and the boulder's own rock for a calcite one
+         * (which is pure): calcite never speckles through dark basalt, nor basalt through calcite.
+         */
         public final int[] rock;
         public final int[] second;
         public final boolean[] stacked;
@@ -443,7 +447,9 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 moss[i] = 0.1 + 0.4 * r.nextDouble();
                 double kind = r.nextDouble();
                 rock[i] = kind < 0.5 ? 0 : kind < 0.75 ? 1 : 2;
-                second[i] = (rock[i] + 1 + r.nextInt(2)) % 3;
+                // Still drawn (and dropped) so the draws after it, and with them every tor's shape, stay as they were.
+                r.nextInt(2);
+                second[i] = rock[i] == 1 ? 1 : 2 - rock[i];
                 if (stack) {
                     rx *= STACK_SCALE;
                 }
@@ -619,9 +625,10 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         }
 
         /**
-         * Which palette entry the block at offset (dx, dy, dz), world (x, y, z), gets: its boulder's main rock 70%, its
-         * second rock 20%, the third 10% (two-rock palettes: main 75%), hashed from the position and the seed, nothing
-         * shared. Blocks filled under a boulder (no boulder holds them) take the first boulder's mix.
+         * Which palette entry the block at offset (dx, dy, dz), world (x, y, z), gets, so each boulder reads as one
+         * rock: a calcite boulder is all calcite; a smooth basalt or basalt boulder is 85% its own rock and 15% the
+         * other basalt, never calcite (two-rock palettes: main 75%, the other 25%). Hashed from the position and the
+         * seed, nothing shared. Blocks filled under a boulder (no boulder holds them) take the first boulder's mix.
          */
         public int blockIndex(int dx, int dy, int dz, int x, int y, int z, int paletteLength) {
             int b = Math.max(0, boulderAt(dx, dy, dz));
@@ -630,7 +637,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 int main = rock[b] % 2;
                 return u < 0.75 ? main : 1 - main;
             }
-            return u < 0.7 ? rock[b] : u < 0.9 ? second[b] : 3 - rock[b] - second[b];
+            return u < 0.85 ? rock[b] : second[b];
         }
 
         /** Whether the exposed top of the column at offset (dx, dz), its top rock at dy top, gets a moss carpet. */
@@ -719,8 +726,8 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
     private static volatile BlockState[] netherPalette;
 
     /**
-     * Tor rock: overworld smooth basalt (grey), calcite (pale) and basalt (dark, streaked), index 0, 1, 2, mixed per
-     * boulder ({@link Tor#blockIndex}), with moss carpet accents on top; Nether blackstone and basalt. Built on first
+     * Tor rock: overworld smooth basalt (grey), calcite (pale) and basalt (dark, streaked), index 0, 1, 2, one rock
+     * per boulder ({@link Tor#blockIndex}: calcite pure, the two basalts speckled with each other), with moss carpet accents on top; Nether blackstone and basalt. Built on first
      * use, so nothing touches the block registry at class load.
      *
      * <p>Natural-looking rock that nothing in the pack's decoration targets. A neighbouring chunk's decoration can run

@@ -376,6 +376,7 @@ class IslandDecorTest {
         SplittableRandom rng = new SplittableRandom(3);
         int[] totals = new int[palette.length];
         int boulders = 0;
+        int basaltBoulders = 0;
         int mixed = 0;
         Set<Integer> mains = new HashSet<>();
         int toursWithTwoRocks = 0;
@@ -402,7 +403,13 @@ class IslandDecorTest {
                     }
                 }
             }
-            for (int[] c : perBoulder) {
+            for (int bi = 0; bi < perBoulder.length; bi++) {
+                int[] c = perBoulder[bi];
+                // One rock per boulder: calcite is never speckled with basalt, nor basalt with calcite.
+                assertFalse(c[1] > 0 && (c[0] > 0 || c[2] > 0), "boulder " + bi + " of a tor mixes calcite with basalt: "
+                        + java.util.Arrays.toString(c));
+                assertTrue(tor.rock[bi] == 1 ? c[0] + c[2] == 0 : c[1] == 0, "boulder " + bi + " of main rock " + tor.rock[bi]
+                        + " holds " + java.util.Arrays.toString(c));
                 int size = 0;
                 int kinds = 0;
                 for (int v : c) {
@@ -411,7 +418,10 @@ class IslandDecorTest {
                 }
                 if (size >= 10) {
                     boulders++;
-                    mixed += kinds >= 2 ? 1 : 0;
+                    if (tor.rock[bi] != 1) {
+                        basaltBoulders++;
+                        mixed += kinds >= 2 ? 1 : 0;
+                    }
                 }
             }
         }
@@ -421,7 +431,7 @@ class IslandDecorTest {
         }
         System.out.println("tor blocks: " + java.util.Arrays.toString(totals) + "; mixed boulders " + mixed + " of " + boulders
                 + "; tors with boulders of two main rocks " + toursWithTwoRocks + " of 200");
-        assertTrue(mixed >= 0.9 * boulders, "boulders mix their blocks: " + mixed + " of " + boulders);
+        assertTrue(mixed >= 0.8 * basaltBoulders, "basalt boulders speckle with the other basalt: " + mixed + " of " + basaltBoulders);
         assertEquals(Set.of(0, 1, 2), mains, "every rock is some boulder's main rock");
         assertTrue(toursWithTwoRocks >= 60, "boulders of a tor differ: " + toursWithTwoRocks);
         for (int v : totals) {
