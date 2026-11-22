@@ -270,24 +270,36 @@ class IslandDecorTest {
 
     // ---- tor shape and blocks --------------------------------------------------------------------------
 
+    /**
+     * Task 11b's tors: low, wide clusters of 2 to 5 rounded boulders of different sizes, some with gaps between them,
+     * some stacked off-centre with an overhang; within the reach, one block into the ground, shape from the seed only.
+     */
     @Test
     void torShapeFollowsTheBrief() {
         SplittableRandom rng = new SplittableRandom(7);
         Set<Integer> counts = new HashSet<>();
         int reach = (int) Math.ceil(IslandFeatures.TOR_REACH) + 3;
-        for (int i = 0; i < 400; i++) {
+        int n = 400;
+        int withGap = 0;
+        int withOverhang = 0;
+        double aspect = 0.0;
+        int tallest = 0;
+        for (int i = 0; i < n; i++) {
             int seed = rng.nextInt();
             IslandDecorFeature.Tor tor = IslandDecorFeature.Tor.of(seed);
             assertEquals(tor.toString(), IslandDecorFeature.Tor.of(seed).toString(), "shape depends on the seed only");
-            assertTrue(tor.count >= 2 && tor.count <= 4, "ellipsoids " + tor.count);
+            assertTrue(tor.count >= 2 && tor.count <= 5, "boulders " + tor.count);
             counts.add(tor.count);
-            for (int k = 0; k < tor.count; k++) {
-                assertTrue(tor.radius[k] >= 2.0 && tor.radius[k] <= 3.5, "radius " + tor.radius[k]);
+            assertTrue(tor.radius[0] >= 2.2 && tor.radius[0] <= 3.2, "ground boulder radius " + tor.radius[0]);
+            for (int k = 1; k < tor.count; k++) {
+                assertTrue(tor.radius[k] >= 1.0 && tor.radius[k] <= 2.4, "radius " + tor.radius[k]);
             }
-            assertTrue(tor.height >= 3 && tor.height <= 8, "height " + tor.height);
             int top = Integer.MIN_VALUE;
             int bottom = Integer.MAX_VALUE;
+            int minX = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE;
             int columns = 0;
+            boolean overhang = false;
             for (int dx = -reach; dx <= reach; dx++) {
                 for (int dz = -reach; dz <= reach; dz++) {
                     int t = tor.topOffset(dx, dz);
@@ -295,9 +307,12 @@ class IslandDecorTest {
                         continue;
                     }
                     columns++;
+                    minX = Math.min(minX, dx);
+                    maxX = Math.max(maxX, dx);
                     assertTrue(Math.hypot(dx, dz) <= IslandFeatures.TOR_REACH, "column " + dx + "," + dz + " outside the reach");
                     top = Math.max(top, t);
-                    for (int dy = -4; dy <= 12; dy++) {
+                    overhang |= tor.groundRunTop(dx, dz) == Integer.MIN_VALUE;
+                    for (int dy = -4; dy <= 14; dy++) {
                         if (tor.contains(dx, dy, dz)) {
                             bottom = Math.min(bottom, dy);
                         }
@@ -306,39 +321,89 @@ class IslandDecorTest {
             }
             assertTrue(columns > 10, "a tor covers some columns");
             assertEquals(tor.height, top, "tallest column is the tor's height above the ground block");
-            assertTrue(bottom >= -1, "sits at most one block into the ground, reached " + bottom);
-            assertEquals(-1, bottom, "and does reach one block down");
+            assertEquals(-1, bottom, "sits one block into the ground");
+            tallest = Math.max(tallest, tor.height);
+            aspect += (maxX - minX + 1) / (double) (tor.height + 2);
+            withOverhang += overhang ? 1 : 0;
+            // A gap: some column on the line between the ground boulder and a boulder resting beside it holds no rock.
+            boolean gap = false;
+            for (int k = 1; k < tor.count && !gap; k++) {
+                if (tor.stacked[k]) {
+                    continue;
+                }
+                for (double f = 0.0; f <= 1.0 && !gap; f += 0.05) {
+                    int x = (int) Math.round(tor.offsetX[k] * f);
+                    int z = (int) Math.round(tor.offsetZ[k] * f);
+                    gap = tor.topOffset(x, z) == Integer.MIN_VALUE;
+                }
+            }
+            withGap += gap ? 1 : 0;
         }
-        assertEquals(Set.of(2, 3, 4), counts, "all ellipsoid counts occur");
+        System.out.println("tors: tallest " + tallest + ", mean width / height " + aspect / n + ", with a gap " + withGap
+                + ", with an overhang " + withOverhang + " of " + n);
+        assertEquals(Set.of(2, 3, 4, 5), counts, "all boulder counts occur");
+        assertTrue(tallest <= 7, "tors stay low: tallest " + tallest);
+        assertTrue(aspect / n >= 1.3, "tors are wider than tall: " + aspect / n);
+        assertTrue(withGap >= n / 5, "gaps between boulders in only " + withGap + " of " + n);
+        assertTrue(withOverhang >= n / 10, "stacked overhangs in only " + withOverhang + " of " + n);
     }
 
+    /**
+     * No overworld tor block is one that dirt or moss disks and ores target (stone, the stone variants, deepslate,
+     * dirt): a later neighbouring chunk's decoration writes into a tor's chunk, and Geophilic's coarse-dirt disks over
+     * #moss_replaceable capped a stone tor with coarse dirt (see torPalette). Within a boulder the blocks mix: most
+     * boulders of ten or more blocks hold at least two kinds, and both main kinds are common overall.
+     */
     @Test
-    void torPaletteSharesMatch() {
+    void torPaletteMixesAndAvoidsDiskTargets() {
         BlockState[] palette = IslandDecorFeature.torPalette(false);
-        int stone = 0;
-        int andesite = 0;
-        int mossy = 0;
-        int n = 200_000;
+        Set<Block> banned = Set.of(Blocks.STONE, Blocks.ANDESITE, Blocks.GRANITE, Blocks.DIORITE, Blocks.TUFF, Blocks.DEEPSLATE,
+                Blocks.DIRT, Blocks.COARSE_DIRT, Blocks.GRASS_BLOCK, Blocks.PODZOL, Blocks.ROOTED_DIRT, Blocks.CALCITE);
+        for (BlockState b : palette) {
+            assertFalse(banned.contains(b.getBlock()), "tor block a disk or ore targets: " + b.getBlock());
+        }
         SplittableRandom rng = new SplittableRandom(3);
-        for (int i = 0; i < n; i++) {
-            int idx = IslandDecorFeature.torBlockIndex(rng.nextInt(), rng.nextInt(-5000, 5000), rng.nextInt(0, 300),
-                    rng.nextInt(-5000, 5000), palette.length);
-            Block b = palette[idx].getBlock();
-            if (b == Blocks.STONE) {
-                stone++;
-            } else if (b == Blocks.ANDESITE) {
-                andesite++;
-            } else if (b == Blocks.MOSSY_COBBLESTONE) {
-                mossy++;
-            } else {
-                fail("unexpected overworld tor block " + b);
+        int[] totals = new int[palette.length];
+        int boulders = 0;
+        int mixed = 0;
+        for (int i = 0; i < 200; i++) {
+            IslandDecorFeature.Tor tor = IslandDecorFeature.Tor.of(rng.nextInt());
+            int[][] perBoulder = new int[tor.count][palette.length];
+            for (int dx = -8; dx <= 8; dx++) {
+                for (int dz = -8; dz <= 8; dz++) {
+                    for (int dy = -1; dy <= 10; dy++) {
+                        int b = tor.boulderAt(dx, dy, dz);
+                        if (b < 0 || !tor.contains(dx, dy, dz)) {
+                            continue;
+                        }
+                        int idx = tor.blockIndex(dx, dy, dz, 1000 + dx, 80 + dy, -300 + dz, palette.length);
+                        perBoulder[b][idx]++;
+                        totals[idx]++;
+                        assertEquals(idx, tor.blockIndex(dx, dy, dz, 1000 + dx, 80 + dy, -300 + dz, palette.length), "position only");
+                    }
+                }
+            }
+            for (int[] c : perBoulder) {
+                int size = 0;
+                int kinds = 0;
+                for (int v : c) {
+                    size += v;
+                    kinds += v > 0 ? 1 : 0;
+                }
+                if (size >= 10) {
+                    boulders++;
+                    mixed += kinds >= 2 ? 1 : 0;
+                }
             }
         }
-        assertEquals(0.5, stone / (double) n, 0.01);
-        assertEquals(0.3, andesite / (double) n, 0.01);
-        assertEquals(0.2, mossy / (double) n, 0.01);
-        // Position-only: the same block twice gives the same index, whichever chunk asks.
-        assertEquals(IslandDecorFeature.torBlockIndex(5, 10, 70, -20, palette.length), IslandDecorFeature.torBlockIndex(5, 10, 70, -20, palette.length));
+        int all = 0;
+        for (int v : totals) {
+            all += v;
+        }
+        System.out.println("tor blocks: " + java.util.Arrays.toString(totals) + "; mixed boulders " + mixed + " of " + boulders);
+        assertTrue(mixed >= 0.9 * boulders, "boulders mix their blocks: " + mixed + " of " + boulders);
+        assertTrue(totals[0] > 0.25 * all && totals[1] > 0.25 * all, "both main blocks are common: " + java.util.Arrays.toString(totals));
+        assertTrue(totals[2] > 0.03 * all && totals[2] < 0.2 * all, "a few blocks of the third kind: " + java.util.Arrays.toString(totals));
     }
 
     @Test
