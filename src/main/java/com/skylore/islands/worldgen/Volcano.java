@@ -21,10 +21,11 @@ public final class Volcano {
     /** Highest block a volcano may reach. */
     private static final int CEILING = 304;
     /**
-     * Headroom on top of the plain island height and the rise: past the calm band round the rim the surface noise adds
-     * up to 16.5 (6.5 fine noise plus half of the macro noise's 20), and the faint flank steps under one more.
+     * Headroom for surface noise on top of the plain island height and the rise when capping the rise. Past the calm
+     * band round the rim the noise can add up to 16.5, more than this, so {@link #underCeiling} clamps the top as well:
+     * a larger margin here would take the cone from high islands that have room for one.
      */
-    static final int NOISE_MARGIN = 18;
+    static final int NOISE_MARGIN = 8;
 
     /** How far the crater floor at the centre sits below the rim. */
     public static final double CRATER_DEPTH = 10.0;
@@ -113,6 +114,14 @@ public final class Volcano {
         double rimTop = rimTop(l, c);
         double r = normDist / c;
         return rimTop - CRATER_DEPTH * (1.0 - r * r);
+    }
+
+    /**
+     * The volcano top clamped so the highest block stays at or under 304. Only noise peaks on the highest cones ever
+     * reach the clamp. Only call for layouts where {@link #isVolcano} is true.
+     */
+    public static double underCeiling(IslandLayout l, double top) {
+        return Math.min(top, CEILING - l.altitude);
     }
 
     /** Top thickness at the rim, where surface noise and steps are both off: the plain top there plus the full rise. */

@@ -77,7 +77,7 @@ public final class IslandSurface {
             // The cone replaces ridge, twin peak and terrace.
             double c = Volcano.craterNorm(layout, angle);
             double cone = Volcano.coneTop(layout, c, normDist, angle, smoothHoriz, topSurfaceNoise + macroNoise * 0.5);
-            return normDist < c ? cone : applyVolcanoSteps(x, z, cone, smoothHoriz, normDist, c);
+            return Volcano.underCeiling(layout, normDist < c ? cone : applyVolcanoSteps(x, z, cone, smoothHoriz, normDist, c));
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;

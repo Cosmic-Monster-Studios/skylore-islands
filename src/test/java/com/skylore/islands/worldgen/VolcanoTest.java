@@ -168,6 +168,19 @@ class VolcanoTest {
         assertTrue(lost > 0, "every default-chance volcano is still one at chance 7");
     }
 
+    /**
+     * A high island keeps its cone when the rise cap still leaves 15 blocks: cell -8,3 (altitude 236) was a volcano with
+     * a 21-block rise, and the summit stays under 304 anyway because the top is clamped there, not because the cap
+     * takes the noise's whole headroom.
+     */
+    @Test
+    void highIslandKeepsItsCone() {
+        IslandLayout l = TerrainProbe.layoutOfCell(-8, 3);
+        assertTrue(Volcano.isVolcano(l), "cell -8,3 is no volcano, rise " + Volcano.rise(l));
+        assertEquals(21.0, Volcano.rise(l), 1e-9);
+        assertTrue(l.altitude + highest(l, 1.0)[0] <= 304, "peak over 304 on cell -8,3");
+    }
+
     /** Volcanoes in the test square, in scan order. */
     private static java.util.List<IslandLayout> volcanoes(int max) {
         java.util.List<IslandLayout> out = new java.util.ArrayList<>();
