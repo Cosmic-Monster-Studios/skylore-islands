@@ -230,10 +230,11 @@ public final class IslandWater {
         if (pond != null) {
             return pond;
         }
-        if (Volcano.isLavaReach(layout, normDist, angle)) {
+        if (Volcano.isLavaReach(layout, normDist, angle, effectiveRadius)) {
             // The crater's lava lake, level across the crater. Ground at or over that level is a bank (as a pond's
             // shore ring is): the floor patch seals the interpolation gaps beside the lava. The bank runs a little
-            // past the rim, because the warp can put a rim column next to a crater column.
+            // past the rim, because the warp can put a rim column next to a crater column, and further out it takes in
+            // any column that borders the crater where the warp folds.
             boolean crater = Volcano.isLavaColumn(layout, normDist, angle);
             boolean bank = crater || Volcano.isLavaBank(layout, normDist, angle);
             double baseTop = IslandSurface.baseTop(layout, x, z, wx, wz, normDist, angle, smoothHoriz);
@@ -251,7 +252,7 @@ public final class IslandWater {
                         ? new WaterColumn(lava, lava, false, patchBottom, WaterColumn.NO_SPILL, WaterColumn.NO_SPILL, false, true)
                         : null;
             }
-            if (!bank) {
+            if (!bank && !Volcano.besideCrater(layout, x, z)) {
                 return null;
             }
             return new WaterColumn(seabedY, lava, false, patchBottom, WaterColumn.NO_SPILL, WaterColumn.NO_SPILL, false, true);

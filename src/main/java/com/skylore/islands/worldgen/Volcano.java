@@ -56,10 +56,11 @@ public final class Volcano {
     /** The lava's bank reaches this multiple of the rim radius, wider than the warp can shift a column. */
     private static final double BANK_REACH = 1.35;
     /**
-     * Where the warp folds, a block column this far out (as a multiple of the rim radius) can still stand next to a
-     * crater column; {@link #isLavaReach} covers it so a low flank column there can be dammed.
+     * Blocks past the rim, in warped space, within which a block column can still stand next to a crater column: one
+     * block step moves the warped point by a little over 3 blocks at most (measured over millions of columns), so this
+     * leaves room to spare for a neighbour inside the rim. {@link #isLavaReach} covers that band.
      */
-    private static final double DAM_REACH = 3.0;
+    private static final double DAM_BLOCKS = 6.0;
 
     private Volcano() {
     }
@@ -130,11 +131,16 @@ public final class Volcano {
     }
 
     /**
-     * The columns that may border the lava: the bank and, past it, out to {@link #DAM_REACH} rim radii, where a folded
-     * warp can still put a flank column beside a crater column.
+     * The columns that may border the lava: the bank, and out to {@link #DAM_BLOCKS} blocks past the rim, where a
+     * steep stretch of the warp can still put a flank column beside a crater column. {@code effectiveRadius} is the
+     * island's radius at this angle, as {@link #effectiveRadius} gives it.
      */
-    public static boolean isLavaReach(IslandLayout l, double normDist, double angle) {
-        return isVolcano(l) && normDist < DAM_REACH * craterNorm(l, angle);
+    public static boolean isLavaReach(IslandLayout l, double normDist, double angle, double effectiveRadius) {
+        if (!isVolcano(l)) {
+            return false;
+        }
+        double c = craterNorm(l, angle);
+        return normDist < Math.max(BANK_REACH * c, c + DAM_BLOCKS / effectiveRadius);
     }
 
     /**
