@@ -379,6 +379,11 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
          * only the immutable built arrays are shared between threads.
          */
         public volatile double[] features;
+        /**
+         * Volcano.isVolcano's cached answer: 0 unknown, 1 no, 2 yes. The answer is a pure function of the layout, so
+         * copies of a layout on other threads may race on this byte and still agree.
+         */
+        public byte volcanoState;
         /** Polylines for path sites. Written before {@link #features}, so read it only after a non-null features. */
         public double[][] featurePaths;
         /** Bounding boxes of the sites column queries care about. Written before {@link #features}, like the paths. */

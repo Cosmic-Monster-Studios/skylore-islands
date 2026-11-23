@@ -29,6 +29,7 @@ public class SkyloreConfig {
 
         public final ModConfigSpec.BooleanValue relocateStructures;
         public final ModConfigSpec.IntValue mushroomIslandChance;
+        public final ModConfigSpec.IntValue volcanoChance;
 
         public final ModConfigSpec.BooleanValue voidFallProtection;
         public final ModConfigSpec.IntValue voidFallRescueY;
@@ -114,6 +115,9 @@ public class SkyloreConfig {
             mushroomIslandChance = builder
                     .comment("One in this many regular Overworld islands gets mushroom fields climate. 0 disables mushroom islands. Applies to newly generated chunks.")
                     .defineInRange("mushroomIslandChance", DEFAULT_MUSHROOM_ISLAND_CHANCE, 0, 100000);
+            volcanoChance = builder
+                    .comment("One in this many large regular Overworld islands is a volcano with a crater lava lake. 0 disables volcanoes. Applies to newly generated chunks.")
+                    .defineInRange("volcanoChance", DEFAULT_VOLCANO_CHANCE, 0, 100000);
             builder.pop();
 
             builder.push("gameplay");
@@ -143,6 +147,15 @@ public class SkyloreConfig {
     public static final int DEFAULT_CRASH_MIN_ISLAND_RADIUS = 40;
     public static final int DEFAULT_SKY_CACHE_CHANCE = 40;
     public static final int DEFAULT_MUSHROOM_ISLAND_CHANCE = 60;
+    public static final int DEFAULT_VOLCANO_CHANCE = 30;
+
+    /** TEST ONLY: replaces {@link #volcanoChance()} when non-null. */
+    private static Integer volcanoChanceOverride;
+
+    /** TEST ONLY: null clears. */
+    public static void setVolcanoChanceOverride(Integer chanceOrNull) {
+        volcanoChanceOverride = chanceOrNull;
+    }
 
     static {
         final Pair<Server, ModConfigSpec> specPair = new ModConfigSpec.Builder().configure(Server::new);
@@ -274,6 +287,14 @@ public class SkyloreConfig {
 
     public static int mushroomIslandChance() {
         return loaded() ? SERVER.mushroomIslandChance.get() : DEFAULT_MUSHROOM_ISLAND_CHANCE;
+    }
+
+    public static int volcanoChance() {
+        Integer o = volcanoChanceOverride;
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.volcanoChance.get() : DEFAULT_VOLCANO_CHANCE;
     }
 
     public static boolean voidFallProtection() {
