@@ -2,20 +2,29 @@ package com.skylore.islands.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.skylore.islands.worldgen.ChunkGenColumnCache;
 import com.skylore.islands.worldgen.ChunkOccupancy;
 import com.skylore.islands.worldgen.IslandLayout;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.LongKeyedCache;
+import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.VolcanoSurface;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.BiomeResolver;
+import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -226,6 +235,64 @@ public abstract class NoiseBasedChunkGeneratorMixin implements IslandLayoutBinde
         }
         skylore$bindIslandLayout();
         VolcanoSurface.paint(chunk);
+    }
+
+    @Unique
+    private static final ResourceKey<Biome> VOLCANO_BIOME =
+            ResourceKey.create(Registries.BIOME, ResourceLocation.parse("biomesoplenty:volcano"));
+
+    /** Biomes O' Plenty's volcano biome from this generator's own biome source; null when absent. Looked up once. */
+    @Unique
+    private volatile Holder<Biome> skylore$volcanoBiome;
+    @Unique
+    private volatile boolean skylore$volcanoBiomeLooked;
+
+    @Unique
+    private Holder<Biome> skylore$volcanoBiome() {
+        if (!skylore$volcanoBiomeLooked) {
+            Holder<Biome> found = null;
+            for (Holder<Biome> holder : ((NoiseBasedChunkGenerator) (Object) this).getBiomeSource().possibleBiomes()) {
+                if (holder.is(VOLCANO_BIOME)) {
+                    found = holder;
+                    break;
+                }
+            }
+            skylore$volcanoBiome = found;
+            skylore$volcanoBiomeLooked = true;
+        }
+        return skylore$volcanoBiome;
+    }
+
+    /**
+     * Volcano cones take the volcano biome from Biomes O' Plenty when it is installed. The resolver is wrapped, not
+     * replaced, so every other column still gets whatever the biome source and other mods' wraps decide.
+     */
+    @WrapOperation(method = "doCreateBiomes",
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/world/level/chunk/ChunkAccess;fillBiomesFromNoise(Lnet/minecraft/world/level/biome/BiomeResolver;Lnet/minecraft/world/level/biome/Climate$Sampler;)V"))
+    private void skylore$volcanoBiomes(
+            ChunkAccess chunk,
+            BiomeResolver resolver,
+            Climate.Sampler sampler,
+            Operation<Void> original
+    ) {
+        if (skylore$islands()) {
+            Holder<Biome> volcano = skylore$volcanoBiome();
+            if (volcano != null) {
+                skylore$bindIslandLayout();
+                ChunkPos pos = chunk.getPos();
+                long[] mask = new long[1];
+                if (CellularIslandDensityFunction.chunkMightContainIsland(pos.x, pos.z) && Volcano.biomeMask(pos.x, pos.z, mask)) {
+                    long bits = mask[0];
+                    BiomeResolver inner = resolver;
+                    original.call(chunk, (BiomeResolver) (qx, qy, qz, climate) ->
+                            (bits >>> ((qz & 3) * 4 + (qx & 3)) & 1L) != 0L ? volcano : inner.getNoiseBiome(qx, qy, qz, climate),
+                            sampler);
+                    return;
+                }
+            }
+        }
+        original.call(chunk, resolver, sampler);
     }
 
     @Inject(method = "fillFromNoise", at = @At("HEAD"), cancellable = true)

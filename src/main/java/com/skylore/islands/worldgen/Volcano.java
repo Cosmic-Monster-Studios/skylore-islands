@@ -185,6 +185,35 @@ public final class Volcano {
         return Math.atan2(w.wz - l.centerZ, w.wx - l.centerX);
     }
 
+    /**
+     * Fills {@code out[0]} (when given) with a 4x4 mask of the chunk's biome quart columns that sit on a volcano's
+     * main body, bit {@code (qz & 3) * 4 + (qx & 3)} for quart column (qx, qz), judged at the quart's centre block.
+     * Returns whether any bit is set. Chunks away from every volcano cost one cached layout lookup per quart column.
+     */
+    public static boolean biomeMask(int chunkX, int chunkZ, long[] out) {
+        long mask = 0L;
+        int cellSize = SkyloreConfig.cellSize();
+        for (int j = 0; j < 4; j++) {
+            for (int i = 0; i < 4; i++) {
+                int x = (chunkX * 4 + i) * 4 + 2;
+                int z = (chunkZ * 4 + j) * 4 + 2;
+                IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                if (l != null && isVolcano(l)) {
+                    com.skylore.islands.worldgen.IslandLayout.WarpedPoint w = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, cellSize);
+                    double dx = w.wx - l.centerX;
+                    double dz = w.wz - l.centerZ;
+                    if (bodyNorm(l, dx, dz, Math.atan2(dz, dx)) >= 0.0) {
+                        mask |= 1L << (j * 4 + i);
+                    }
+                }
+            }
+        }
+        if (out != null) {
+            out[0] = mask;
+        }
+        return mask != 0L;
+    }
+
     private static boolean compute(IslandLayout l) {
         int chance = SkyloreConfig.volcanoChance();
         if (chance <= 0 || l.mega || CellularIslandDensityFunction.usingNetherLayout() || l.baseRadius < MIN_BASE_RADIUS

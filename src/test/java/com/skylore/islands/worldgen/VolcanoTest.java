@@ -460,4 +460,95 @@ class VolcanoTest {
             assertEquals(level, Volcano.lavaLevel(l), "cached");
         }
     }
+
+    private static long mask(int chunkX, int chunkZ) {
+        long[] out = new long[1];
+        boolean any = Volcano.biomeMask(chunkX, chunkZ, out);
+        assertEquals(any, out[0] != 0L, "return value matches the bits");
+        return out[0];
+    }
+
+    private static boolean bit(long mask, int qx, int qz) {
+        return (mask >>> ((qz & 3) * 4 + (qx & 3)) & 1L) != 0L;
+    }
+
+    @Test
+    void biomeMaskCoversCone() {
+        java.util.List<IslandLayout> list = volcanoes(3);
+        assertEquals(3, list.size());
+        for (IslandLayout l : list) {
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            int reach = (int) (l.baseRadius * 1.6) + 80;
+            int set = 0;
+            for (int cx = Math.floorDiv((int) c[0] - reach, 16); cx <= Math.floorDiv((int) c[0] + reach, 16); cx++) {
+                for (int cz = Math.floorDiv((int) c[1] - reach, 16); cz <= Math.floorDiv((int) c[1] + reach, 16); cz++) {
+                    long m = mask(cx, cz);
+                    for (int i = 0; i < 4; i++) {
+                        for (int j = 0; j < 4; j++) {
+                            int qx = cx * 4 + i;
+                            int qz = cz * 4 + j;
+                            int x = qx * 4 + 2;
+                            int z = qz * 4 + 2;
+                            IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                            boolean expected = at != null && Volcano.onConeBody(at, x, z);
+                            assertEquals(expected, bit(m, qx, qz), "quart " + qx + "," + qz + " of cell " + l.cellX + "," + l.cellZ);
+                            set += expected ? 1 : 0;
+                        }
+                    }
+                }
+            }
+            assertTrue(set > l.baseRadius, "only " + set + " quarts on cell " + l.cellX + "," + l.cellZ);
+        }
+    }
+
+    @Test
+    void biomeMaskSkipsIslets() {
+        int checked = 0;
+        for (IslandLayout l : volcanoes(Integer.MAX_VALUE)) {
+            for (int o = 0; o < l.islets.length; o += com.skylore.islands.worldgen.IslandLayout.ISLET_STRIDE) {
+                checked += centreUnmasked(l, l.islets[o], l.islets[o + 1]);
+            }
+            for (int o = 0; o < l.satellites.length; o += com.skylore.islands.worldgen.IslandLayout.SATELLITE_STRIDE) {
+                checked += centreUnmasked(l, l.satellites[o], l.satellites[o + 1]);
+            }
+        }
+        assertTrue(checked >= 50, "checked " + checked);
+    }
+
+    private static int centreUnmasked(IslandLayout l, double wx, double wz) {
+        long[] p = com.skylore.islands.worldgen.IslandLayout.unwarp(wx, wz);
+        int qx = Math.floorDiv((int) p[0], 4);
+        int qz = Math.floorDiv((int) p[1], 4);
+        long m = mask(Math.floorDiv(qx, 4), Math.floorDiv(qz, 4));
+        int x = qx * 4 + 2;
+        int z = qz * 4 + 2;
+        // An islet or satellite column is owned by its own layout; only a volcano body may set the bit.
+        IslandLayout owner = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        assertEquals(owner != null && Volcano.onConeBody(owner, x, z), bit(m, qx, qz),
+                "outlier at " + p[0] + "," + p[1] + " of cell " + l.cellX + "," + l.cellZ);
+        return 1;
+    }
+
+    @Test
+    void biomeMaskEmptyElsewhere() {
+        int tested = 0;
+        for (int cx = -HALF; cx < HALF && tested < 50; cx++) {
+            for (int cz = -HALF; cz < HALF && tested < 50; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l == null || l.archetype < 0 || Volcano.isVolcano(l)) {
+                    continue;
+                }
+                long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+                int chunkX = Math.floorDiv((int) c[0], 16);
+                int chunkZ = Math.floorDiv((int) c[1], 16);
+                if (com.skylore.islands.worldgen.IslandLayout.layoutContaining((int) c[0], (int) c[1]) != l) {
+                    continue;
+                }
+                assertEquals(0L, mask(chunkX, chunkZ), "cell " + cx + "," + cz);
+                assertFalse(Volcano.biomeMask(chunkX, chunkZ, null));
+                tested++;
+            }
+        }
+        assertEquals(50, tested);
+    }
 }
