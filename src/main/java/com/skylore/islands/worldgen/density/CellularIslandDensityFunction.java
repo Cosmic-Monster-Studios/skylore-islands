@@ -7,7 +7,6 @@ import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandVolume;
 import com.skylore.islands.worldgen.IslandWater;
-import com.skylore.islands.worldgen.Volcano;
 import net.minecraft.util.KeyDispatchDataCodec;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -86,13 +85,9 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         return usingNetherLayout() ? Blocks.LAVA.defaultBlockState() : Blocks.WATER.defaultBlockState();
     }
 
-    /**
-     * The fluid for a basin on this island: lava in a volcano's crater, otherwise {@link #basinFluid}. A null layout
-     * (no island known for the column) gets the plain fluid.
-     */
-    public static BlockState basinFluidFor(IslandLayout layoutOrNull) {
-        return layoutOrNull != null && Volcano.isVolcano(layoutOrNull)
-                ? Blocks.LAVA.defaultBlockState() : basinFluid();
+    /** The fluid a basin column holds: lava in a volcano's crater, otherwise {@link #basinFluid}. */
+    public static BlockState basinFluid(WaterColumn column) {
+        return column.lava ? Blocks.LAVA.defaultBlockState() : basinFluid();
     }
 
     /**
@@ -349,6 +344,11 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
          * all but the top two, which surface rules turn into the bank's soil. See {@link com.skylore.islands.worldgen.ChunkGenColumnCache#rockyFloor}.
          */
         public final boolean rock;
+        /**
+         * The column belongs to a volcano's crater or its bank: its fluid is lava and its floor patch basalt, whichever
+         * island the column itself lies on.
+         */
+        public final boolean lava;
 
         /** final_density is interpolated, so the stone floor can sit a little below the exact seabed. */
         public static final int FLOOR_PATCH_DEPTH = 4;
@@ -367,7 +367,13 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         }
 
         public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl, int floorBottomY, int spillY, int airTopY, boolean rock) {
+            this(seabedY, waterLevel, oceanBowl, floorBottomY, spillY, airTopY, rock, false);
+        }
+
+        public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl, int floorBottomY, int spillY, int airTopY, boolean rock,
+                boolean lava) {
             this.rock = rock;
+            this.lava = lava;
             this.seabedY = seabedY;
             this.waterLevel = waterLevel;
             this.oceanBowl = oceanBowl;
@@ -399,10 +405,11 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
          */
         public volatile double[] features;
         /**
-         * Volcano.isVolcano's cached answer: 0 unknown, 1 no, 2 yes. The answer is a pure function of the layout, so
-         * copies of a layout on other threads may race on this byte and still agree.
+         * Volcano.isVolcano's cached answer in the low two bits (0 unknown, 1 no, 2 yes) and the config generation it
+         * was worked out under above them, written as one int so no reader sees an answer with another generation. For
+         * one generation the answer is a pure function of the layout, so copies on other threads may race and agree.
          */
-        public byte volcanoState;
+        public int volcanoState;
         /** Volcano.lavaLevel's cached answer, Integer.MIN_VALUE until computed. */
         public int volcanoLavaLevel = Integer.MIN_VALUE;
         /** Volcano.vents' cached answer, null until computed; a pure function of the layout, so a race is benign. */

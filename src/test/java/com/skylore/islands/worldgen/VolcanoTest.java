@@ -91,7 +91,7 @@ class VolcanoTest {
                     continue;
                 }
                 int height = IslandSurface.plainIslandHeight(l);
-                assertTrue(l.altitude + height + Volcano.rise(l) + 8 <= 304 + 1e-9, "too tall at cell " + cx + "," + cz);
+                assertTrue(l.altitude + height + Volcano.rise(l) + Volcano.NOISE_MARGIN <= 304 + 1e-9, "too tall at cell " + cx + "," + cz);
             }
         }
         IslandLayout none = TerrainProbe.layoutOfCell(0, 0);
@@ -133,6 +133,39 @@ class VolcanoTest {
                 assertEquals(0.0, Volcano.rise(l), 0.0);
             }
         }
+    }
+
+    /**
+     * A config change reaches layouts that already answered: the same cached layout objects stop being volcanoes when
+     * the chance drops to 0 and come back when it returns, with no cache eviction in between.
+     */
+    @Test
+    void chanceChangeReachesCachedLayouts() {
+        java.util.List<IslandLayout> list = volcanoes(Integer.MAX_VALUE);
+        assertTrue(list.size() >= 25, "volcanoes " + list.size());
+        int withVents = 0;
+        for (IslandLayout l : list) {
+            withVents += Volcano.vents(l).length > 0 ? 1 : 0;
+        }
+        assertTrue(withVents >= 8, "volcanoes with vents " + withVents);
+        SkyloreConfig.setVolcanoChanceOverride(0);
+        for (IslandLayout l : list) {
+            String who = "cell " + l.cellX + "," + l.cellZ;
+            assertFalse(Volcano.isVolcano(l), "still a volcano at chance 0: " + who);
+            assertEquals(0.0, Volcano.rise(l), 0.0, who);
+            assertEquals(0, Volcano.vents(l).length, "vents at chance 0: " + who);
+        }
+        SkyloreConfig.setVolcanoChanceOverride(null);
+        for (IslandLayout l : list) {
+            assertTrue(Volcano.isVolcano(l), "not a volcano again at the default chance: cell " + l.cellX + "," + l.cellZ);
+        }
+        // A chance under which a different set of islands are volcanoes changes cached answers both ways.
+        SkyloreConfig.setVolcanoChanceOverride(7);
+        int lost = 0;
+        for (IslandLayout l : list) {
+            lost += Volcano.isVolcano(l) ? 0 : 1;
+        }
+        assertTrue(lost > 0, "every default-chance volcano is still one at chance 7");
     }
 
     /** Volcanoes in the test square, in scan order. */
@@ -237,13 +270,14 @@ class VolcanoTest {
         }
     }
 
+    /** Over the whole body, not just near the rim: noise outside the calm band can lift the flank above the rim. */
     @Test
     void summitStaysUnderBuildLimit() {
         java.util.List<IslandLayout> list = volcanoes(Integer.MAX_VALUE);
         assertTrue(list.size() >= 25, "volcanoes " + list.size());
         double worst = Double.NEGATIVE_INFINITY;
         for (IslandLayout l : list) {
-            double peak = l.altitude + highest(l, 0.6)[0];
+            double peak = l.altitude + highest(l, 1.0)[0];
             worst = Math.max(worst, peak);
             assertTrue(peak <= 304, "peak " + peak + " at cell " + l.cellX + "," + l.cellZ);
         }
@@ -341,38 +375,104 @@ class VolcanoTest {
         return at != null && at.cellX == l.cellX && at.cellZ == l.cellZ;
     }
 
-    /** Every crater column that holds lava has the one lava level, and the lava noise fill places stays put. */
-    @Test
-    void craterHoldsLava() {
-        java.util.List<IslandLayout> list = volcanoes(Integer.MAX_VALUE).stream()
-                .filter(VolcanoTest::craterIsOpenAir).limit(8).toList();
-        assertEquals(8, list.size(), "volcanoes with an open crater");
-        for (IslandLayout l : list) {
+    private static int noiseFillAt(int x, int y, int z) {
+        ChunkGenColumnCache.ensureFor(x, z);
+        return ChunkGenColumnCache.noiseFill(x, y, z);
+    }
+
+    /** What {@link #craterSweep} found on one seed: counts per kind of fault, and where the first ones were. */
+    private static final class Sweep {
+        int volcanoes;
+        int faultyVolcanoes;
+        int lavaCells;
+        int overAir;
+        int besideAir;
+        int touchesWater;
+        int wrongFluid;
+        int missing;
+        int wrongLevel;
+        /** Per kind of fault, the volcanoes it showed on and the first cell there. */
+        final java.util.Map<String, java.util.Map<String, String>> where = new java.util.TreeMap<>();
+
+        int faults() {
+            return overAir + besideAir + touchesWater + wrongFluid + missing + wrongLevel;
+        }
+
+        void note(String kind, String who, String at) {
+            where.computeIfAbsent(kind, k -> new java.util.TreeMap<>()).putIfAbsent(who, at);
+        }
+
+        @Override
+        public String toString() {
+            return faultyVolcanoes + "/" + volcanoes + " volcanoes faulty, " + lavaCells + " lava cells: over air " + overAir
+                    + ", beside air " + besideAir + ", touching water " + touchesWater + ", water in crater " + wrongFluid
+                    + ", crater column without lava " + missing + ", other level " + wrongLevel + ". Where: " + where;
+        }
+    }
+
+    /**
+     * Every crater fluid cell of every volcano in the test square, overlapped volcanoes included: each crater column has
+     * the lava level, every fluid cell there is lava (not water), and no lava cell sits over or beside a cell that holds
+     * nothing, or beside water. Open-air craters keep a real lake ({@code >= 30} open lava blocks).
+     */
+    private static Sweep craterSweep() {
+        Sweep s = new Sweep();
+        for (IslandLayout l : volcanoes(Integer.MAX_VALUE)) {
+            s.volcanoes++;
+            int before = s.faults();
             int level = Volcano.lavaLevel(l);
-            String who = "cell " + l.cellX + "," + l.cellZ + " lava level " + level;
+            String who = "cell " + l.cellX + "," + l.cellZ;
+            long[] mid = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            int half = (int) (0.45 * l.baseRadius) + 8;
             int open = 0;
-            int columns = 0;
-            for (int x = l.centerX - l.baseRadius / 3; x <= l.centerX + l.baseRadius / 3; x++) {
-                for (int z = l.centerZ - l.baseRadius / 3; z <= l.centerZ + l.baseRadius / 3; z++) {
+            for (int x = (int) mid[0] - half; x <= (int) mid[0] + half; x++) {
+                for (int z = (int) mid[1] - half; z <= (int) mid[1] + half; z++) {
                     double[] g = IslandSurfaceTest.geometry(l, x, z);
-                    if (g == null || !Volcano.isLavaColumn(l, g[2], g[3])) {
+                    if (g == null || g[2] >= 1.5 * Volcano.craterNorm(l, g[3])) {
                         continue;
                     }
+                    boolean crater = Volcano.isLavaColumn(l, g[2], g[3]);
                     var w = IslandWater.waterColumnAt(x, z);
-                    assertNotNull(w, "crater column without lava at " + x + "," + z + ", " + who);
-                    columns++;
-                    assertEquals(level, w.waterLevel, "one level per crater at " + x + "," + z + ", " + who);
+                    if (crater && w == null) {
+                        s.missing++;
+                        s.note("missing", who, x + "," + z);
+                        continue;
+                    }
+                    if (w == null || w.waterLevel != level) {
+                        if (crater) {
+                            s.wrongLevel++;
+                            s.note("level", who, w.waterLevel + " at " + x + "," + z);
+                        }
+                        continue;
+                    }
                     for (int y = w.seabedY + 1; y <= level; y++) {
-                        if (TerrainProbe.solid(x, y, z) || fill(x, y, z) != ChunkGenColumnCache.FILL_FLUID) {
+                        int f = noiseFillAt(x, y, z);
+                        if ((f != ChunkGenColumnCache.FILL_LAVA && f != ChunkGenColumnCache.FILL_FLUID) || TerrainProbe.solid(x, y, z)) {
                             continue;
                         }
-                        assertTrue(holds(x, y - 1, z), "lava over air at " + x + "," + y + "," + z + ", " + who);
+                        s.lavaCells++;
+                        String at = x + "," + y + "," + z;
+                        if (f == ChunkGenColumnCache.FILL_FLUID) {
+                            s.wrongFluid++;
+                            s.note("water", who, at);
+                        }
+                        if (!holds(x, y - 1, z)) {
+                            s.overAir++;
+                            s.note("over air", who, at);
+                        }
                         for (int[] d : SIDES) {
-                            assertTrue(holds(x + d[0], y, z + d[1]),
-                                    "lava beside air at " + x + "," + y + "," + z + " toward " + d[0] + "," + d[1] + ", " + who);
-                            var other = IslandWater.waterColumnAt(x + d[0], z + d[1]);
-                            assertTrue(other == null || other.waterLevel == level,
-                                    "lava touches other water at " + x + "," + z + ", " + who);
+                            int nx = x + d[0];
+                            int nz = z + d[1];
+                            if (!holds(nx, y, nz)) {
+                                s.besideAir++;
+                                s.note("beside air", who, at + " toward " + d[0] + "," + d[1]);
+                            }
+                            var other = IslandWater.waterColumnAt(nx, nz);
+                            if (f == ChunkGenColumnCache.FILL_LAVA && (other != null && other.waterLevel != level
+                                    || noiseFillAt(nx, y, nz) == ChunkGenColumnCache.FILL_FLUID && !TerrainProbe.solid(nx, y, nz))) {
+                                s.touchesWater++;
+                                s.note("touches water", who, at + " toward " + d[0] + "," + d[1]);
+                            }
                         }
                         if (y == level && !TerrainProbe.solid(x, y + 1, z) && fill(x, y + 1, z) == ChunkGenColumnCache.FILL_NONE) {
                             open++;
@@ -380,14 +480,37 @@ class VolcanoTest {
                     }
                 }
             }
-            assertTrue(columns > 0, "no lava columns, " + who);
-            assertTrue(open >= 30, "only " + open + " open lava blocks, " + who);
+            if (craterIsOpenAir(l) && open < 30) {
+                s.missing++;
+                s.note("small lake", who, open + " open lava blocks");
+            }
+            if (s.faults() > before) {
+                s.faultyVolcanoes++;
+            }
         }
+        return s;
+    }
+
+    /** No lava leaves any crater, on the test seed and on two more. */
+    @Test
+    void craterHoldsLava() {
+        StringBuilder report = new StringBuilder();
+        boolean clean = true;
+        for (long seed : new long[] {TerrainProbe.SEED, 12345L, 987654321L}) {
+            TerrainProbe.useSeed(seed);
+            Sweep s = craterSweep();
+            System.out.println("CRATER_SWEEP seed " + seed + ": " + s);
+            report.append("seed ").append(seed).append(": ").append(s).append('\n');
+            assertTrue(s.volcanoes >= 100, "volcanoes on seed " + seed + ": " + s.volcanoes);
+            assertTrue(s.lavaCells > 10_000, "lava cells on seed " + seed + ": " + s.lavaCells);
+            clean &= s.faults() == 0;
+        }
+        assertTrue(clean, report.toString());
     }
 
     /**
-     * noiseFill answers what basinFill, rockyFloor and the column's layout answer together, on volcano craters (lava,
-     * basalt floors) and on plain islands' water alike.
+     * noiseFill answers what basinFill, rockyFloor and the crater's geometry answer together (lava and basalt floors
+     * in a crater and its bank, water and stone elsewhere), on volcano craters and on plain islands' water alike.
      */
     @Test
     void noiseFillMatchesBasinFillAndLayout() {
@@ -395,7 +518,8 @@ class VolcanoTest {
                 .filter(VolcanoTest::craterIsOpenAir).limit(3).toList());
         int[] seen = new int[9];
         for (IslandLayout l : list) {
-            checkNoiseFill(l, l.centerX, l.centerZ, Volcano.lavaLevel(l), seen);
+            long[] mid = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            checkNoiseFill(l, (int) mid[0], (int) mid[1], Volcano.lavaLevel(l), seen);
         }
         // Plain islands: archetype 4 holds a lake in its basin.
         int plain = 0;
@@ -423,10 +547,11 @@ class VolcanoTest {
         for (int x = cx - 24; x <= cx + 24; x++) {
             for (int z = cz - 24; z <= cz + 24; z++) {
                 ChunkGenColumnCache.ensureFor(x, z);
+                // Lava and basalt belong to the crater and its bank, worked out from the volcano's own geometry.
+                double[] g = IslandSurfaceTest.geometry(l, x, z);
+                boolean volcano = g != null && Volcano.isLavaBank(l, g[2], g[3]);
                 for (int y = level - 30; y <= level + 4; y++) {
                     int basin = ChunkGenColumnCache.basinFill(x, y, z);
-                    IslandLayout at = ChunkGenColumnCache.layoutAt(x, z);
-                    boolean volcano = at != null && Volcano.isVolcano(at);
                     int want = basin;
                     if (basin == ChunkGenColumnCache.FILL_FLOOR) {
                         want = ChunkGenColumnCache.rockyFloor(x, y, z) ? ChunkGenColumnCache.FILL_FLOOR_ROCKY
@@ -490,16 +615,32 @@ class VolcanoTest {
         assertFalse(Volcano.craterNear((int) c[0], (int) c[1], 50.0));
     }
 
+    /**
+     * Crater and bank columns carry the lava flag, and it survives the packed encoding; a plain island's lake does
+     * not. The structure mixins fill a basin with what the flag names.
+     */
     @Test
     void lavaIsLava() {
-        IslandLayout volcano = volcanoes(1).get(0);
+        IslandLayout volcano = volcanoes(Integer.MAX_VALUE).stream().filter(VolcanoTest::craterIsOpenAir).findFirst().orElseThrow();
+        long[] mid = com.skylore.islands.worldgen.IslandLayout.unwarp(volcano.centerX, volcano.centerZ);
+        var crater = IslandWater.waterColumnAt((int) mid[0], (int) mid[1]);
+        assertNotNull(crater, "crater centre column");
+        assertTrue(crater.lava, "crater column flagged lava");
+        assertEquals(Volcano.lavaLevel(volcano), crater.waterLevel);
+        var decoded = IslandWater.decodeWaterColumn(IslandWater.encodeWaterColumn(crater));
+        assertTrue(decoded.lava, "lava flag survives the packing");
+        assertEquals(crater.seabedY, decoded.seabedY);
+        assertEquals(crater.waterLevel, decoded.waterLevel);
         assertEquals(net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState(),
-                CellularIslandDensityFunction.basinFluidFor(volcano));
-        IslandLayout plain = TerrainProbe.findLayout(i -> !Volcano.isVolcano(i), 10);
+                CellularIslandDensityFunction.basinFluid(crater));
+
+        IslandLayout lake = TerrainProbe.findLayout(i -> i.archetype == 4 && !i.mega
+                && IslandWater.waterColumnAt(i.centerX, i.centerZ) != null, 20);
+        var water = IslandWater.waterColumnAt(lake.centerX, lake.centerZ);
+        assertFalse(water.lava, "plain lake flagged lava");
+        assertFalse(IslandWater.decodeWaterColumn(IslandWater.encodeWaterColumn(water)).lava);
         assertEquals(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(),
-                CellularIslandDensityFunction.basinFluidFor(plain));
-        assertEquals(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(),
-                CellularIslandDensityFunction.basinFluidFor(null));
+                CellularIslandDensityFunction.basinFluid(water));
     }
 
     @Test

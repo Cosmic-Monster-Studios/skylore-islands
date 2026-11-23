@@ -20,6 +20,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import org.slf4j.Logger;
@@ -38,6 +39,9 @@ public class SkyloreIslands {
         modEventBus.addListener(CutscenePayloads::register);
 
         modContainer.registerConfig(ModConfig.Type.SERVER, SkyloreConfig.SERVER_SPEC, "skylore_islands-server.toml");
+        modEventBus.addListener(ModConfigEvent.Loading.class, SkyloreIslands::onConfig);
+        modEventBus.addListener(ModConfigEvent.Reloading.class, SkyloreIslands::onConfig);
+        modEventBus.addListener(ModConfigEvent.Unloading.class, SkyloreIslands::onConfig);
         NeoForge.EVENT_BUS.register(IslandSpawnHandler.class);
         NeoForge.EVENT_BUS.register(CrashIslandHandler.class);
         NeoForge.EVENT_BUS.register(CrashSiteSearch.class);
@@ -50,6 +54,12 @@ public class SkyloreIslands {
         NeoForge.EVENT_BUS.register(TerrainDebugCommand.class);
 
         LOGGER.info("Skylore Islands 1.21.1 initialized — expansive 3D cellular sky islands active.");
+    }
+
+    private static void onConfig(ModConfigEvent event) {
+        if (event.getConfig().getSpec() == SkyloreConfig.SERVER_SPEC) {
+            SkyloreConfig.configChanged();
+        }
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {

@@ -49,9 +49,13 @@ public final class LongKeyedCache<V> {
         return (int) h & mask;
     }
 
-    /** Combines cache-invalidating inputs into one stamp. */
+    /**
+     * Combines cache-invalidating inputs into one stamp, with {@link com.skylore.islands.config.SkyloreConfig#generation}
+     * so a config change drops answers built from values the stamp does not name.
+     */
     public static long stamp(long worldSeed, long layoutSalt, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad, int density) {
         long h = worldSeed * 0x9E3779B97F4A7C15L ^ layoutSalt;
+        h = h * 31 + com.skylore.islands.config.SkyloreConfig.generation();
         h = h * 31 + cellSize;
         h = h * 31 + minAlt;
         h = h * 31 + maxAlt;

@@ -33,12 +33,29 @@ public final class IslandWater {
     }
 
     public static boolean isInsideWaterBasin(int x, int y, int z, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
+        return basinColumnAt(x, y, z, cellSize, minAlt, maxAlt, minRad, maxRad) != null;
+    }
+
+    /**
+     * The basin column whose fluid fills block (x, y, z), or null when the block is not basin fluid: what
+     * {@link #isInsideWaterBasin} answers, plus the column, which says whether that fluid is lava.
+     */
+    public static WaterColumn basinColumnAt(int x, int y, int z) {
+        return basinColumnAt(x, y, z,
+                SkyloreConfig.cellSize(),
+                SkyloreConfig.minIslandAltitude(),
+                SkyloreConfig.maxIslandAltitude(),
+                SkyloreConfig.minIslandRadius(),
+                SkyloreConfig.maxIslandRadius());
+    }
+
+    private static WaterColumn basinColumnAt(int x, int y, int z, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
         if (!couldHaveWaterAtY(y)) {
-            return false;
+            return null;
         }
         ColumnSnapshot snapshot = columnSnapshotAt(x, z, cellSize, minAlt, maxAlt, minRad, maxRad);
         WaterColumn column = snapshot.waterColumn;
-        return column != null && y > column.seabedY && y <= column.waterLevel;
+        return column != null && y > column.seabedY && y <= column.waterLevel ? column : null;
     }
 
     public static boolean isInsideInteriorWaterBasin(int x, int y, int z) {
@@ -52,23 +69,38 @@ public final class IslandWater {
 
     /** Interior basin water only — same rule NoiseChunkMixin used with four neighbor checks. */
     public static boolean isInsideInteriorWaterBasin(int x, int y, int z, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
+        return interiorBasinColumnAt(x, y, z, cellSize, minAlt, maxAlt, minRad, maxRad) != null;
+    }
+
+    /** {@link #isInsideInteriorWaterBasin}'s column, or null: the column says whether the fluid is lava. */
+    public static WaterColumn interiorBasinColumnAt(int x, int y, int z) {
+        return interiorBasinColumnAt(x, y, z,
+                SkyloreConfig.cellSize(),
+                SkyloreConfig.minIslandAltitude(),
+                SkyloreConfig.maxIslandAltitude(),
+                SkyloreConfig.minIslandRadius(),
+                SkyloreConfig.maxIslandRadius());
+    }
+
+    private static WaterColumn interiorBasinColumnAt(int x, int y, int z, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
         if (!couldHaveWaterAtY(y)) {
-            return false;
+            return null;
         }
         ChunkGenColumnCache.ensureFor(x, z);
+        WaterColumn column;
         if (ChunkGenColumnCache.isActiveFor(x, z)) {
             if (!ChunkGenColumnCache.waterInteriorAt(x, z) || ChunkGenColumnCache.layoutAt(x, z) == null) {
-                return false;
+                return null;
             }
-            WaterColumn column = ChunkGenColumnCache.waterAt(x, z);
-            return column != null && y > column.seabedY && y <= column.waterLevel;
+            column = ChunkGenColumnCache.waterAt(x, z);
+        } else {
+            ColumnSnapshot snapshot = columnSnapshotAt(x, z, cellSize, minAlt, maxAlt, minRad, maxRad);
+            if (!snapshot.waterInterior) {
+                return null;
+            }
+            column = snapshot.waterColumn;
         }
-        ColumnSnapshot snapshot = columnSnapshotAt(x, z, cellSize, minAlt, maxAlt, minRad, maxRad);
-        if (!snapshot.waterInterior) {
-            return false;
-        }
-        WaterColumn column = snapshot.waterColumn;
-        return column != null && y > column.seabedY && y <= column.waterLevel;
+        return column != null && y > column.seabedY && y <= column.waterLevel ? column : null;
     }
 
     public static WaterColumn waterColumnAt(int x, int z) {
@@ -110,6 +142,9 @@ public final class IslandWater {
             packed |= 1 << 24;
         }
         packed |= 1 << 25;
+        if (column.lava) {
+            packed |= 1 << 26;
+        }
         return packed;
     }
 
@@ -120,7 +155,9 @@ public final class IslandWater {
         int seabedY = (int) (packed & 0xFFF) - 2048;
         int waterLevel = (int) ((packed >> 12) & 0xFFF) - 2048;
         boolean oceanBowl = (packed & (1L << 24)) != 0;
-        return new WaterColumn(seabedY, waterLevel, oceanBowl);
+        boolean lava = (packed & (1L << 26)) != 0;
+        return new WaterColumn(seabedY, waterLevel, oceanBowl, seabedY - WaterColumn.FLOOR_PATCH_DEPTH, WaterColumn.NO_SPILL,
+                WaterColumn.NO_SPILL, false, lava);
     }
 
     public static WaterColumn computeWaterColumnUncached(int x, int z, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
@@ -193,21 +230,31 @@ public final class IslandWater {
         if (pond != null) {
             return pond;
         }
-        if (Volcano.isLavaBank(layout, normDist, angle)) {
+        if (Volcano.isLavaReach(layout, normDist, angle)) {
             // The crater's lava lake, level across the crater. Ground at or over that level is a bank (as a pond's
             // shore ring is): the floor patch seals the interpolation gaps beside the lava. The bank runs a little
             // past the rim, because the warp can put a rim column next to a crater column.
+            boolean crater = Volcano.isLavaColumn(layout, normDist, angle);
+            boolean bank = crater || Volcano.isLavaBank(layout, normDist, angle);
             double baseTop = IslandSurface.baseTop(layout, x, z, wx, wz, normDist, angle, smoothHoriz);
             int seabedY = (int) Math.floor(altitude + baseTop);
             int lava = Volcano.lavaLevel(layout);
-            if (seabedY < lava && !Volcano.isLavaColumn(layout, normDist, angle)) {
-                return null;
-            }
             // The warp can put a deep column beside a shallow one, so every patch here reaches down past the
             // crater floor: whatever the interpolation leaves open beside the lava gets sealed.
-            int patchBottom = lava - (int) Volcano.CRATER_DEPTH - WaterColumn.FLOOR_PATCH_DEPTH;
-            return new WaterColumn(seabedY, lava, false, Math.min(patchBottom, seabedY - WaterColumn.FLOOR_PATCH_DEPTH),
-                    WaterColumn.NO_SPILL);
+            int patchBottom = Math.min(lava - (int) Volcano.CRATER_DEPTH - WaterColumn.FLOOR_PATCH_DEPTH,
+                    seabedY - WaterColumn.FLOOR_PATCH_DEPTH);
+            if (!crater && seabedY < lava) {
+                // Past the rim but under the lava. Where the warp folds, such a low flank column can stand right
+                // beside a crater column; then its floor patch rises to the lava level as a basalt dam, so the lava
+                // has a wall there and stays put. Anywhere else the flank is left as it is.
+                return Volcano.besideCrater(layout, x, z)
+                        ? new WaterColumn(lava, lava, false, patchBottom, WaterColumn.NO_SPILL, WaterColumn.NO_SPILL, false, true)
+                        : null;
+            }
+            if (!bank) {
+                return null;
+            }
+            return new WaterColumn(seabedY, lava, false, patchBottom, WaterColumn.NO_SPILL, WaterColumn.NO_SPILL, false, true);
         }
         if (archetype == 4 && normDist < 0.70) {
             double baseTop = IslandSurface.baseTop(layout, x, z, wx, wz, normDist, angle, smoothHoriz);

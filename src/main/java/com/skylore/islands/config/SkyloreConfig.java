@@ -155,6 +155,23 @@ public class SkyloreConfig {
     /** TEST ONLY: null clears. */
     public static void setVolcanoChanceOverride(Integer chanceOrNull) {
         volcanoChanceOverride = chanceOrNull;
+        configChanged();
+    }
+
+    /**
+     * Counts config loads, reloads and unloads. Answers worked out from config values that no cache stamp names
+     * (whether an island is a volcano, which reads volcanoChance and mushroomIslandChance) are kept with the count they
+     * were worked out under and redone when it moves, and the layout caches drop everything.
+     */
+    private static volatile int generation = 1;
+
+    public static int generation() {
+        return generation;
+    }
+
+    /** Called when the server config is loaded, reloaded or unloaded. */
+    public static void configChanged() {
+        generation++;
     }
 
     static {

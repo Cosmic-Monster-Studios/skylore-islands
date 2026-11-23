@@ -19,7 +19,8 @@ public final class ChunkGenColumnCache {
         State state = STATE.get();
         if (state.prepared && state.chunkX == chunkX && state.chunkZ == chunkZ
                 && state.layoutSalt == CellularIslandDensityFunction.layoutSalt()
-                && state.worldSeed == CellularIslandDensityFunction.worldSeed()) {
+                && state.worldSeed == CellularIslandDensityFunction.worldSeed()
+                && state.generation == SkyloreConfig.generation()) {
             return;
         }
         prepare(chunkX, chunkZ);
@@ -66,15 +67,17 @@ public final class ChunkGenColumnCache {
 
     /** {@link #noiseFill}: a floor cell of a rocky patch (a waterfall's cliff face, see {@link #rockyFloor}). */
     public static final int FILL_FLOOR_ROCKY = 6;
-    /** {@link #noiseFill}: a floor cell on a volcano island. */
+    /** {@link #noiseFill}: a floor cell of a volcano's crater or its bank. */
     public static final int FILL_FLOOR_VOLCANO = 7;
-    /** {@link #noiseFill}: basin fluid on a volcano island, which is lava. */
+    /** {@link #noiseFill}: basin fluid in a volcano's crater, which is lava. */
     public static final int FILL_LAVA = 8;
 
     /**
      * {@link #basinFill} for noise fill, which also needs to know the floor's rock and the fluid: FILL_FLOOR splits into
-     * {@link #FILL_FLOOR_ROCKY} and {@link #FILL_FLOOR_VOLCANO}, and FILL_FLUID on a volcano becomes {@link #FILL_LAVA}.
-     * Answers from the same cache read, so a basin block costs one thread-local lookup like any other.
+     * {@link #FILL_FLOOR_ROCKY} and {@link #FILL_FLOOR_VOLCANO}, and FILL_FLUID in a crater's column becomes
+     * {@link #FILL_LAVA}. Both follow the water column (its lava flag), not the island the column lies on, so a crater
+     * another island's body reaches into still holds lava. Answers from the same cache read, so a basin block costs one
+     * thread-local lookup like any other.
      */
     public static int noiseFill(int x, int y, int z) {
         return fill(x, y, z, true);
@@ -85,10 +88,10 @@ public final class ChunkGenColumnCache {
         if (!state.prepared || state.chunkX != (x >> 4) || state.chunkZ != (z >> 4)
                 || state.layoutSalt != CellularIslandDensityFunction.layoutSalt()
                 || state.worldSeed != CellularIslandDensityFunction.worldSeed()) {
-            return slowFill(state, x, y, z, detail);
+            return slowFill(x, y, z, detail);
         }
         if (!state.active) {
-            return slowFill(state, x, y, z, detail);
+            return slowFill(x, y, z, detail);
         }
         if (!state.anyWaterInterior) {
             return FILL_NONE;
@@ -108,14 +111,13 @@ public final class ChunkGenColumnCache {
             if (water.rock && y < water.seabedY - 1) {
                 return FILL_FLOOR_ROCKY;
             }
-            CellularIslandDensityFunction.IslandLayout floorLayout = state.layouts[idx];
-            return floorLayout != null && Volcano.isVolcano(floorLayout) ? FILL_FLOOR_VOLCANO : FILL_FLOOR;
+            return water.lava ? FILL_FLOOR_VOLCANO : FILL_FLOOR;
         }
         if (!CellularIslandDensityFunction.couldHaveWaterAtY(y) || state.layouts[idx] == null || y <= water.seabedY) {
             return FILL_NONE;
         }
         if (y <= water.waterLevel) {
-            return detail && Volcano.isVolcano(state.layouts[idx]) ? FILL_LAVA : FILL_FLUID;
+            return detail && water.lava ? FILL_LAVA : FILL_FLUID;
         }
         // Over the water: only a river lip's spill (spillY is NO_SPILL everywhere else), then a waterfall's air
         // (airTopY is NO_SPILL everywhere else).
@@ -172,21 +174,15 @@ public final class ChunkGenColumnCache {
      * Columns outside the prepared chunk: basin fluid through the per-column lookups. Noise fill always prepares its
      * own chunk first, so floor patches and spills are never asked for here.
      */
-    private static int slowFill(State state, int x, int y, int z, boolean detail) {
-        int fill = slowBasinFill(x, y, z);
-        if (!detail || fill != FILL_FLUID) {
-            return fill;
-        }
-        // The fluid follows whatever island the prepared state holds at this index, as it always has here.
-        CellularIslandDensityFunction.IslandLayout layout = state.layouts[index(x, z)];
-        return layout != null && Volcano.isVolcano(layout) ? FILL_LAVA : FILL_FLUID;
-    }
-
-    private static int slowBasinFill(int x, int y, int z) {
+    private static int slowFill(int x, int y, int z, boolean detail) {
         if (!CellularIslandDensityFunction.couldHaveWaterAtY(y)) {
             return FILL_NONE;
         }
-        return CellularIslandDensityFunction.isInsideInteriorWaterBasin(x, y, z) ? FILL_FLUID : FILL_NONE;
+        CellularIslandDensityFunction.WaterColumn column = IslandWater.interiorBasinColumnAt(x, y, z);
+        if (column == null) {
+            return FILL_NONE;
+        }
+        return detail && column.lava ? FILL_LAVA : FILL_FLUID;
     }
 
     private static void prepare(int chunkX, int chunkZ) {
@@ -195,6 +191,7 @@ public final class ChunkGenColumnCache {
         state.chunkZ = chunkZ;
         state.layoutSalt = CellularIslandDensityFunction.layoutSalt();
         state.worldSeed = CellularIslandDensityFunction.worldSeed();
+        state.generation = SkyloreConfig.generation();
         state.prepared = true;
         state.anyWaterInterior = false;
         state.active = CellularIslandDensityFunction.chunkMightContainIsland(chunkX, chunkZ);
@@ -261,6 +258,7 @@ public final class ChunkGenColumnCache {
         int chunkZ;
         long layoutSalt;
         long worldSeed;
+        int generation;
         final CellularIslandDensityFunction.IslandLayout[] layouts = new CellularIslandDensityFunction.IslandLayout[256];
         final CellularIslandDensityFunction.WaterColumn[] water = new CellularIslandDensityFunction.WaterColumn[256];
         final boolean[] waterInterior = new boolean[256];

@@ -576,16 +576,20 @@ public final class IslandVolume {
         private int lastDensity;
         private long lastSeed;
         private long lastSalt;
+        private int lastGeneration;
         private int lastX;
         private int lastZ;
         private ColumnDensity lastColumn;
 
         ColumnDensity get(int x, int z, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad,
                 int density, long worldSeed, long layoutSalt) {
+            int generation = com.skylore.islands.config.SkyloreConfig.generation();
             if (!seen || worldSeed != lastSeed || layoutSalt != lastSalt || density != lastDensity || cellSize != lastCellSize
-                    || minAlt != lastMinAlt || maxAlt != lastMaxAlt || minRad != lastMinRad || maxRad != lastMaxRad) {
+                    || minAlt != lastMinAlt || maxAlt != lastMaxAlt || minRad != lastMinRad || maxRad != lastMaxRad
+                    || generation != lastGeneration) {
                 cache.validate(LongKeyedCache.stamp(worldSeed, layoutSalt, cellSize, minAlt, maxAlt, minRad, maxRad, density));
                 seen = true;
+                lastGeneration = generation;
                 lastSeed = worldSeed;
                 lastSalt = layoutSalt;
                 lastDensity = density;

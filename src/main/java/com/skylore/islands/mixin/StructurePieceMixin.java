@@ -1,6 +1,7 @@
 package com.skylore.islands.mixin;
 
 import com.skylore.islands.worldgen.IslandScope;
+import com.skylore.islands.worldgen.IslandWater;
 import com.skylore.islands.worldgen.StructureIslandPolicy;
 import com.skylore.islands.worldgen.WorldGenAccess;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
@@ -44,8 +45,9 @@ public abstract class StructurePieceMixin {
         CellularIslandDensityFunction.bindFromLevel(level.getLevel());
 
         if (state.isAir() && CellularIslandDensityFunction.couldHaveWaterAtY(blockY)) {
-            if (CellularIslandDensityFunction.isInsideWaterBasin(blockX, blockY, blockZ)) {
-                level.setBlock(new BlockPos(blockX, blockY, blockZ), CellularIslandDensityFunction.basinFluid(), 2);
+            CellularIslandDensityFunction.WaterColumn basin = IslandWater.basinColumnAt(blockX, blockY, blockZ);
+            if (basin != null) {
+                level.setBlock(new BlockPos(blockX, blockY, blockZ), CellularIslandDensityFunction.basinFluid(basin), 2);
                 ci.cancel();
             }
             return;

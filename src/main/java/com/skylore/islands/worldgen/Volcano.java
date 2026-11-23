@@ -10,9 +10,8 @@ import com.skylore.islands.worldgen.density.OceanBowlContinentalnessDensityFunct
  * Only large regular Overworld islands qualify, and only when the cone fits under the world top.
  */
 public final class Volcano {
-    private static final byte UNKNOWN = 0;
-    private static final byte NO = 1;
-    private static final byte YES = 2;
+    private static final int NO = 1;
+    private static final int YES = 2;
 
     /** Cones lower than this read as a bump, not a volcano. */
     private static final double MIN_RISE = 15.0;
@@ -21,8 +20,11 @@ public final class Volcano {
     private static final int MIN_BASE_RADIUS = 70;
     /** Highest block a volcano may reach. */
     private static final int CEILING = 304;
-    /** Headroom for surface noise on top of the plain island height. */
-    private static final int NOISE_MARGIN = 8;
+    /**
+     * Headroom on top of the plain island height and the rise: past the calm band round the rim the surface noise adds
+     * up to 16.5 (6.5 fine noise plus half of the macro noise's 20), and the faint flank steps under one more.
+     */
+    static final int NOISE_MARGIN = 18;
 
     /** How far the crater floor at the centre sits below the rim. */
     public static final double CRATER_DEPTH = 10.0;
@@ -53,17 +55,24 @@ public final class Volcano {
 
     /** The lava's bank reaches this multiple of the rim radius, wider than the warp can shift a column. */
     private static final double BANK_REACH = 1.35;
+    /**
+     * Where the warp folds, a block column this far out (as a multiple of the rim radius) can still stand next to a
+     * crater column; {@link #isLavaReach} covers it so a low flank column there can be dammed.
+     */
+    private static final double DAM_REACH = 3.0;
 
     private Volcano() {
     }
 
     public static boolean isVolcano(IslandLayout l) {
-        byte state = l.volcanoState;
-        if (state == UNKNOWN) {
-            state = compute(l) ? YES : NO;
+        int state = l.volcanoState;
+        int generation = SkyloreConfig.generation();
+        // A state from another generation (or none yet, 0) is worked out again: volcanoChance may have changed.
+        if (state >>> 2 != generation) {
+            state = generation << 2 | (compute(l) ? YES : NO);
             l.volcanoState = state;
         }
-        return state == YES;
+        return (state & 3) == YES;
     }
 
     /** Height the cone adds over the island's plain top, 0 when the island is not a volcano. */
@@ -118,6 +127,34 @@ public final class Volcano {
     /** The crater and a margin past its rim: the columns whose water column {@link #isLavaColumn} and the lava's bank cover. */
     public static boolean isLavaBank(IslandLayout l, double normDist, double angle) {
         return isVolcano(l) && normDist < BANK_REACH * craterNorm(l, angle);
+    }
+
+    /**
+     * The columns that may border the lava: the bank and, past it, out to {@link #DAM_REACH} rim radii, where a folded
+     * warp can still put a flank column beside a crater column.
+     */
+    public static boolean isLavaReach(IslandLayout l, double normDist, double angle) {
+        return isVolcano(l) && normDist < DAM_REACH * craterNorm(l, angle);
+    }
+
+    /**
+     * True when one of the four block columns beside (x, z) lies inside the crater rim in warped space. Reads the warp
+     * offsets directly, so the caller's cached warp point stays put. Only call for layouts where {@link #isVolcano} is
+     * true.
+     */
+    public static boolean besideCrater(IslandLayout l, int x, int z) {
+        for (int k = 0; k < 4; k++) {
+            int nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0);
+            int nz = z + (k == 2 ? 1 : k == 3 ? -1 : 0);
+            double dx = nx + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(nx, nz) - l.centerX;
+            double dz = nz + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(nx, nz) - l.centerZ;
+            double angle = Math.atan2(dz, dx);
+            double n = bodyNorm(l, dx, dz, angle);
+            if (n >= 0.0 && n < craterNorm(l, angle)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -237,7 +274,47 @@ public final class Volcano {
         long h = l.cellHash ^ 0x5DEECE66DL;
         h *= 0xC2B2AE3D27D4EB4FL;
         h ^= h >>> 33;
-        return Math.floorMod(h, (long) chance) == 0 && riseOf(l) >= MIN_RISE;
+        return Math.floorMod(h, (long) chance) == 0 && riseOf(l) >= MIN_RISE && ownsItsCentre(l);
+    }
+
+    /**
+     * True when the block column at the island's centre belongs to the island itself. Where a larger neighbour's body
+     * covers the centre, that neighbour owns the crater's columns, so the island is no volcano.
+     *
+     * <p>Ownership is decided as the column lookups decide it (the 3x3 layouts around the column, then the far ones
+     * that reach it, first body, satellite or islet wins), leaving out waterfall ledges: those read feature sites, whose
+     * build asks whether the island is a volcano, so the full lookup would come back here before an answer exists. It
+     * runs over its own array for the same reason; the shared per-thread lookup arrays may be mid-use further up.
+     */
+    private static boolean ownsItsCentre(IslandLayout l) {
+        int cellSize = SkyloreConfig.cellSize();
+        int minAlt = SkyloreConfig.minIslandAltitude();
+        int maxAlt = SkyloreConfig.maxIslandAltitude();
+        int minRad = SkyloreConfig.minIslandRadius();
+        int maxRad = SkyloreConfig.maxIslandRadius();
+        long[] col = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+        int x = (int) col[0];
+        int z = (int) col[1];
+        double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
+        double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
+        int cellX = Math.floorDiv((int) wx, cellSize);
+        int cellZ = Math.floorDiv((int) wz, cellSize);
+        for (int ox = -1; ox <= 1; ox++) {
+            for (int oz = -1; oz <= 1; oz++) {
+                IslandLayout other = com.skylore.islands.worldgen.IslandLayout.layoutForCell(cellX + ox, cellZ + oz,
+                        cellSize, minAlt, maxAlt, minRad, maxRad);
+                if (other != null && com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(other, wx, wz)) {
+                    return other.cellX == l.cellX && other.cellZ == l.cellZ;
+                }
+            }
+        }
+        for (IslandLayout other : com.skylore.islands.worldgen.IslandLayout.farLayoutsForCell(cellX, cellZ,
+                cellSize, minAlt, maxAlt, minRad, maxRad)) {
+            if (com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(other, wx, wz)) {
+                return other.cellX == l.cellX && other.cellZ == l.cellZ;
+            }
+        }
+        return false;
     }
 
     private static double riseOf(IslandLayout l) {
@@ -253,9 +330,13 @@ public final class Volcano {
      * and cached on it. Empty for layouts that are not volcanoes.
      */
     public static int[] vents(IslandLayout l) {
+        if (!isVolcano(l)) {
+            return NO_VENTS;
+        }
+        // Where the vents go depends on the layout alone, so the cached array outlives a config change.
         int[] cached = l.volcanoVents;
         if (cached == null) {
-            cached = isVolcano(l) ? computeVents(l) : new int[0];
+            cached = computeVents(l);
             l.volcanoVents = cached;
         }
         return cached;

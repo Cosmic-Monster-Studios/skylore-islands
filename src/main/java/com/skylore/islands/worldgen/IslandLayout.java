@@ -644,7 +644,8 @@ public final class IslandLayout {
 
     public static int nearbyLayoutsForColumn(int x, int z, int cellX, int cellZ,
             int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
-        long key = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt() ^ packedXZ(x, z);
+        long key = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt() ^ packedXZ(x, z)
+                ^ SkyloreConfig.generation() * 0x9E3779B97F4A7C15L;
         long[] meta = NEARBY_META.get();
         if (meta[0] == key) {
             return (int) meta[1];
@@ -695,7 +696,8 @@ public final class IslandLayout {
     public static CellularIslandDensityFunction.IslandLayout[] farLayoutsForCell(int cellX, int cellZ,
             int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
         FarSlot slot = FAR_SLOT.get();
-        long slotKey = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt() ^ packedXZ(cellX, cellZ);
+        long slotKey = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt() ^ packedXZ(cellX, cellZ)
+                ^ SkyloreConfig.generation() * 0x9E3779B97F4A7C15L;
         int density = SkyloreConfig.islandDensity();
         if (slot.key == slotKey && slot.matches(cellSize, minAlt, maxAlt, minRad, maxRad, density)) {
             return slot.layouts;
