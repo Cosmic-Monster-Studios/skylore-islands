@@ -113,7 +113,8 @@ public final class IslandTypeSurface {
         if (column == null || !column.lined()) {
             return;
         }
-        for (int y = Math.max(minY, column.liningBottomY()); y <= top - DEPTHS; y++) {
+        int highest = Math.min(top - GeodeIsland.TOP_LAYERS, column.topY());
+        for (int y = Math.max(minY, column.liningBottomY()); y <= highest; y++) {
             pos.set(x, y, z);
             if (!isNaturalGround(chunk.getBlockState(pos))) {
                 continue;

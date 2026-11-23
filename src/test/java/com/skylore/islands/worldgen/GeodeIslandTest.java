@@ -203,6 +203,10 @@ class GeodeIslandTest {
             int[][] steps = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
             while (!queue.isEmpty() && leaks.size() < 20) {
                 int[] p = queue.poll();
+                if (p[1] <= l.altitude) {
+                    leaks.add("down to the underside at " + p[0] + "," + p[1] + "," + p[2]);
+                    continue;
+                }
                 // Open sky: over the column's top block, or anywhere in a crack's trench outside the chamber (it runs
                 // out to the open air, where another island overhead may hide the sky).
                 if (p[1] > t.top(p[0], p[2]) || outsideInCrack(l, p[0], p[2])) {
@@ -215,10 +219,6 @@ class GeodeIslandTest {
                             leaks.add("open sky off the cracks at " + p[0] + "," + p[1] + "," + p[2]);
                         }
                     }
-                    continue;
-                }
-                if (p[1] <= l.altitude) {
-                    leaks.add("down to the underside at " + p[0] + "," + p[1] + "," + p[2]);
                     continue;
                 }
                 for (int[] s : steps) {
@@ -426,7 +426,7 @@ class GeodeIslandTest {
      * Every face of the chamber is amethyst, and climbing out of it into the rock come calcite, then smooth basalt or
      * tuff. Both are judged at block level, on the faces the interpolated terrain shows, against the designed shell;
      * where the warp folds the island a few faces in ten thousand land a layer deeper, so each island is allowed 1 face
-     * in 200 and 1 climb in 50 off.
+     * in 200 and 1 climb in 50 short of basalt; no climb may go back a layer.
      */
     @Test
     void shellLayers() {
@@ -514,8 +514,9 @@ class GeodeIslandTest {
             assertTrue(n[0] > 1000, who);
             assertTrue(n[2] > 1000, who);
             assertTrue(n[1] <= n[0] / 200, who);
+            assertTrue(n[2] >= n[0] / 2, who);
             assertTrue(n[2] - n[3] <= n[2] / 50, who);
-            assertTrue(n[4] <= n[2] / 50, who);
+            assertEquals(0, n[4], who);
         }
     }
 
@@ -555,9 +556,6 @@ class GeodeIslandTest {
                     return;
                 }
                 n[1]++;
-                if (GeodeIsland.isCrack(l, x, z)) {
-                    return;
-                }
                 int depth = t.top(x, z) - y;
                 if (s.is(Blocks.DIAMOND_ORE)
                         || s.is(Blocks.GOLD_ORE) && depth < 15
@@ -595,6 +593,31 @@ class GeodeIslandTest {
             }
             assertTrue(checked > 100);
         }
+    }
+
+    /** Rock over a dome column's own top is another island's overhang and is never painted. */
+    @Test
+    void nothingPaintedOverTheDome() {
+        int checked = 0;
+        for (IslandLayout l : geodes(4)) {
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            for (int d = -l.baseRadius / 2; d <= l.baseRadius / 2; d += 3) {
+                int x = (int) c[0] + d;
+                int z = (int) c[1] - d / 2;
+                GeodeIsland.Column col = GeodeIsland.column(l, x, z);
+                if (col == null || !col.lined()) {
+                    continue;
+                }
+                int top = l.altitude + (int) Math.ceil(col.top);
+                assertNotNull(GeodeIsland.blockFor(l, x, top - 1, z), "roof under the top at " + x + "," + z);
+                for (int y = top + 3; y < top + 40; y += 4) {
+                    assertNull(GeodeIsland.blockFor(l, x, y, z), "painted over the dome at " + x + "," + y + "," + z);
+                    assertNull(GeodeIsland.surfaceBlock(l, x, y, z, 0), "top paint over the dome at " + x + "," + y + "," + z);
+                }
+                checked++;
+            }
+        }
+        assertTrue(checked > 40, "columns " + checked);
     }
 
     /** The dome's outside is rock with moss carpet, never a block plants or trees can root in. */
@@ -731,8 +754,10 @@ class GeodeIslandTest {
 
     @Test
     void springsSkippedOnGeodeAndShattered() {
-        String[] skipped = {"minecraft:spring_water", "minecraft:spring_lava", "minecraft:lake_lava_underground",
-                "minecraft:lake_lava_surface", "minecraft:amethyst_geode"};
+        String[] skipped = {"minecraft:spring_water", "minecraft:spring_lava", "minecraft:spring_lava_frozen",
+                "minecraft:lake_lava_underground", "minecraft:lake_lava_surface", "minecraft:amethyst_geode",
+                // Any spring, other mods' too.
+                "biomesoplenty:spring_lava_nether", "somemod:hot_spring_water"};
         for (String id : skipped) {
             ResourceLocation rl = ResourceLocation.parse(id);
             assertTrue(IslandType.keepsOffBody(rl, IslandType.GEODE), id);

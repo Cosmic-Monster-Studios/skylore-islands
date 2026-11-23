@@ -45,6 +45,10 @@ public abstract class PlacedFeatureMixin {
     @Unique
     private byte skylore$offBodies;
 
+    /** This placed feature's id, kept with {@link #skylore$offBodies} when it is kept off typed bodies. */
+    @Unique
+    private ResourceLocation skylore$id;
+
     @Inject(method = "placeWithContext", at = @At("HEAD"), cancellable = true)
     private void skylore$skipVoidBiomeFeatures(
             PlacementContext context,
@@ -77,6 +81,7 @@ public abstract class PlacedFeatureMixin {
                     .map(r -> r.getKey((PlacedFeature) (Object) this)).orElse(null);
             off = (byte) (SKYLORE$LOOKED_UP | (Volcano.keepsOffCone(id) ? SKYLORE$OFF_CONE : 0)
                     | (IslandType.listedOffBody(id) ? SKYLORE$OFF_TYPED : 0));
+            this.skylore$id = id;
             this.skylore$offBodies = off;
         }
         if (off != SKYLORE$LOOKED_UP) {
@@ -85,8 +90,9 @@ public abstract class PlacedFeatureMixin {
                 CellularIslandDensityFunction.bindFromLevel(level);
                 boolean cone = (off & SKYLORE$OFF_CONE) != 0;
                 boolean typed = (off & SKYLORE$OFF_TYPED) != 0;
+                ResourceLocation id = this.skylore$id;
                 positions = positions.filter(p -> !(cone && Volcano.onBodyAt(p.getX(), p.getZ()))
-                        && !(typed && IslandType.keepsListedFeaturesOff(IslandType.bodyTypeAt(p.getX(), p.getZ()))));
+                        && !(typed && IslandType.keepsOffBody(id, IslandType.bodyTypeAt(p.getX(), p.getZ()))));
             }
         }
         original.call(positions, place);

@@ -73,6 +73,8 @@ public final class GeodeIsland {
     private static final double AMETHYST_TO = 3.0;
     private static final double CALCITE_TO = 5.0;
     private static final double OUTER_TO = 7.0;
+    /** The interpolated top can stand this far over the designed one (see IslandVolume's FADE_TOP_SLACK). */
+    private static final int TOP_SLACK = 2;
     /** Layers painted down from the top block of a dome column. */
     static final int TOP_LAYERS = 6;
 
@@ -524,6 +526,11 @@ public final class GeodeIsland {
             return wall <= OUTER_TO;
         }
 
+        /** The highest y of this island's own rock in the column: the designed top plus the fade's slack. */
+        int topY() {
+            return l.altitude + (int) Math.ceil(top) + TOP_SLACK;
+        }
+
         /** The lowest y the lining reaches in this column. */
         int liningBottomY() {
             return l.altitude + FLOOR_DY - (int) Math.ceil(OUTER_TO);
@@ -531,7 +538,8 @@ public final class GeodeIsland {
 
         /** The shell block at y, or null to leave the block as it is. See {@link GeodeIsland#blockFor}. */
         public BlockState blockAt(int x, int y, int z) {
-            if (!lined()) {
+            // Nothing over the dome's top: rock up there is another island's overhang.
+            if (!lined() || y > topY()) {
                 return null;
             }
             double d = depthIntoShell(y);
@@ -554,7 +562,8 @@ public final class GeodeIsland {
             if (Math.floorMod(h, (long) ORE_ONE_IN) != 0) {
                 return null;
             }
-            double depth = top - (y - l.altitude);
+            // A crack opens its columns to the sky, so their walls count as shallow whatever the dome's top.
+            double depth = chamber.crackHoriz <= CRACK_PAD ? 0.0 : top - (y - l.altitude);
             int pick = (int) Math.floorMod(h >>> 20, 100L);
             if (depth >= REDSTONE_DEPTH && pick < 16) {
                 return pick < 8 ? Blocks.REDSTONE_ORE.defaultBlockState() : Blocks.LAPIS_ORE.defaultBlockState();
@@ -663,7 +672,7 @@ public final class GeodeIsland {
      */
     public static BlockState surfaceBlock(IslandLayout l, int x, int y, int z, int depth) {
         Column c = column(l, x, z);
-        if (c == null) {
+        if (c == null || y > c.topY()) {
             return null;
         }
         // In a crack the top is the crack's or the chamber's floor, where the lining shows. Elsewhere the top is the
