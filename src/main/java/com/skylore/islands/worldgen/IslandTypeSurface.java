@@ -10,7 +10,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
  * Paints the blocks of the typed islands (see {@link IslandType}) over a freshly surfaced chunk: the top layers from
- * the top block down, a geode's chamber lining and the lowest blocks of each column. Which blocks a type wants is that
+ * the top block down, a geode's chamber lining, a shattered island's crack walls and the lowest blocks of each column. Which blocks a type wants is that
  * type's own pure {@code blockFor}, dispatched in {@link #blockFor}; this class only finds the columns and the blocks to
  * replace.
  */
@@ -34,6 +34,7 @@ public final class IslandTypeSurface {
             case IslandType.FROZEN -> FrozenIsland.blockFor(l, x, z, depth, height);
             case IslandType.GEODE -> height >= 0 ? null
                     : depth >= 0 ? GeodeIsland.surfaceBlock(l, x, y, z, depth) : GeodeIsland.blockFor(l, x, y, z);
+            case IslandType.SHATTERED -> height < 0 && depth < 0 ? ShatteredIsland.blockFor(l, x, y, z) : null;
             default -> null;
         };
     }
@@ -72,6 +73,8 @@ public final class IslandTypeSurface {
                 paintTop(chunk, pos, type, l, x, z, top, minY);
                 if (type == IslandType.GEODE) {
                     paintChamber(chunk, pos, l, x, z, top, minY);
+                } else if (type == IslandType.SHATTERED) {
+                    paintCrackWall(chunk, pos, l, x, z, top, minY);
                 }
                 paintUnderside(chunk, pos, type, l, x, z, top, minY);
             }
@@ -120,6 +123,29 @@ public final class IslandTypeSurface {
                 continue;
             }
             BlockState paint = column.blockAt(x, y, z);
+            if (paint != null) {
+                chunk.setBlockState(pos, paint, false);
+            }
+        }
+    }
+
+    /**
+     * A shattered column's crack wall, through the whole height of its piece: stone gets the wall's block for its
+     * position. Columns away from the cracks return after one check.
+     */
+    private static void paintCrackWall(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
+            int top, int minY) {
+        ShatteredIsland.Column column = ShatteredIsland.wallColumn(l, x, z);
+        if (column == null) {
+            return;
+        }
+        int highest = Math.min(top, column.highestRock());
+        for (int y = Math.max(minY, column.lowestRock()); y <= highest; y++) {
+            pos.set(x, y, z);
+            if (!chunk.getBlockState(pos).is(BlockTags.BASE_STONE_OVERWORLD)) {
+                continue;
+            }
+            BlockState paint = blockFor(IslandType.SHATTERED, l, x, y, z, -1, -1);
             if (paint != null) {
                 chunk.setBlockState(pos, paint, false);
             }

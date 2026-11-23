@@ -92,11 +92,6 @@ public final class GeodeIsland {
     private static final double BUDDING_WALL = 3.0;
     private static final double BUDDING_ROOM = 14.0;
     private static final int BUDDING_TRIES = 400;
-    /** One amethyst-layer block in this many is an ore. */
-    private static final int ORE_ONE_IN = 48;
-    /** Ores by depth under the dome's top, with two blocks spare for the interpolated surface. */
-    private static final int GOLD_DEPTH = 17;
-    private static final int REDSTONE_DEPTH = 27;
     /** Moss carpet covers dome ground where this noise is over MOSS_FROM, then every other block or so. */
     private static final double MOSS_FROM = 0.35;
 
@@ -263,6 +258,20 @@ public final class GeodeIsland {
                 Math.max((c.carveBottomDy + 0.5 - dy) / FLOOR_SOFT, (dy - c.carveTopDy) / ROOF_SOFT));
         double crack = Math.max(c.crackHoriz / CRACK_SOFT, (c.crackFloorDy + 0.5 - dy) / FLOOR_SOFT);
         return Math.max(-1.0, Math.min(room, crack));
+    }
+
+    /**
+     * A carve with no chamber and no floor, only a crack's sides through every height: {@link #carve} is then
+     * max(-1, edge / CRACK_SOFT), {@code edge} being signed blocks out of the crack. A shattered island's cracks use it.
+     */
+    static Chamber crackOnly(double edge) {
+        Chamber c = new Chamber();
+        c.carveHoriz = Double.POSITIVE_INFINITY;
+        c.crackHoriz = edge;
+        c.crackFloorDy = Double.NEGATIVE_INFINITY;
+        c.reachTopDy = Double.POSITIVE_INFINITY;
+        c.reachBottomDy = Double.NEGATIVE_INFINITY;
+        return c;
     }
 
     // ---- cracks ----------------------------------------------------------------------------------------------
@@ -558,21 +567,10 @@ public final class GeodeIsland {
         }
 
         private BlockState oreAt(int x, int y, int z) {
-            long h = hash(l.cellHash ^ 0x5DEECE66DL, x, y, z);
-            if (Math.floorMod(h, (long) ORE_ONE_IN) != 0) {
-                return null;
-            }
-            // A crack opens its columns to the sky, so their walls count as shallow whatever the dome's top.
+            // A crack opens its columns to the sky, so their walls count as shallow whatever the dome's top. The chamber
+            // sits far above the belly's lowest fifth.
             double depth = chamber.crackHoriz <= CRACK_PAD ? 0.0 : top - (y - l.altitude);
-            int pick = (int) Math.floorMod(h >>> 20, 100L);
-            if (depth >= REDSTONE_DEPTH && pick < 16) {
-                return pick < 8 ? Blocks.REDSTONE_ORE.defaultBlockState() : Blocks.LAPIS_ORE.defaultBlockState();
-            }
-            if (depth >= GOLD_DEPTH && pick < 30) {
-                return Blocks.GOLD_ORE.defaultBlockState();
-            }
-            return pick < 55 ? Blocks.COAL_ORE.defaultBlockState()
-                    : pick < 80 ? Blocks.IRON_ORE.defaultBlockState() : Blocks.COPPER_ORE.defaultBlockState();
+            return WallOres.oreAt(l.cellHash, x, y, z, depth - TOP_SLACK, false);
         }
     }
 

@@ -145,6 +145,8 @@ public final class IslandVolume {
                         contrib.setNoiseScale(Math.min(contrib.noiseScale, SpireIsland.noiseScale(layout, x, z)));
                         SpireIsland.fillLedges(contrib, layout, x, z);
                     }
+                } else if (type == IslandType.SHATTERED) {
+                    ShatteredIsland.shapeColumn(contrib, layout, x, z);
                 }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
                 contrib.bowlRim4 = layout.archetype == 4 && normDist >= 0.68 && normDist <= 0.90;
@@ -472,7 +474,8 @@ public final class IslandVolume {
                         }
                         body = Math.min(body, Math.max(wall, (c.carveBottomDy - dy) * (1.0 / IslandFeatures.SINKHOLE_FLOOR_SOFT)));
                     }
-                    // A geode's chamber and cracks: one compare for every other column (chamber is null there).
+                    // A geode's chamber and cracks, or a shattered island's crack: one compare for every other column
+                    // (chamber is null there).
                     GeodeIsland.Chamber room = c.chamber;
                     if (room != null && dy <= room.reachTopDy && dy >= room.reachBottomDy) {
                         body = Math.min(body, GeodeIsland.carve(room, dy));
@@ -540,7 +543,8 @@ public final class IslandVolume {
         if (!IslandLayout.isLargeLand(layout)) {
             return false;
         }
-        // A geode's dome or a spire's column takes the middle of the island, where the arch would cut through it.
+        // A geode's dome or a spire's column takes the middle of the island, where the arch would cut through it, and a
+        // shattered island's pieces would leave it in bits.
         return (Math.floorMod(layout.cellHash >> 13, 7) == 0
                 || Math.floorMod(layout.cellHash >> 28, 15) == 0) && !IslandType.keepsArchAndShelfOff(layout);
     }
@@ -549,7 +553,8 @@ public final class IslandVolume {
         if (!IslandLayout.isLargeLand(layout)) {
             return false;
         }
-        // The shelf's gap would hollow the floor under a geode's chamber or the foot of a spire's column.
+        // The shelf's gap would hollow the floor under a geode's chamber or the foot of a spire's column, and hang
+        // under a shattered island's pieces as one slab.
         return (Math.floorMod(layout.cellHash >> 15, 8) == 0
                 || Math.floorMod(layout.cellHash >> 27, 15) == 0) && !IslandType.keepsArchAndShelfOff(layout);
     }

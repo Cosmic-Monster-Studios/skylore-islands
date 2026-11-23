@@ -653,7 +653,7 @@ class GeodeIslandTest {
     }
 
     /** A one-biome registry: enough for a ProtoChunk's biome containers. */
-    private static net.minecraft.core.Registry<net.minecraft.world.level.biome.Biome> plainsOnly() {
+    static net.minecraft.core.Registry<net.minecraft.world.level.biome.Biome> plainsOnly() {
         net.minecraft.core.MappedRegistry<net.minecraft.world.level.biome.Biome> biomes = new net.minecraft.core.MappedRegistry<>(
                 net.minecraft.core.registries.Registries.BIOME, com.mojang.serialization.Lifecycle.stable());
         net.minecraft.world.level.biome.Biome plains = new net.minecraft.world.level.biome.Biome.BiomeBuilder()

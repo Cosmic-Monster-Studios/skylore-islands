@@ -117,10 +117,9 @@ public final class IslandType {
         return type != NONE && FrozenIsland.onBody(l, x, z) ? type : NONE;
     }
 
-    /** True for the types whose middle holds no through-arch or hanging shelf: geode and spire. */
+    /** True for the types whose body holds no through-arch or hanging shelf: geode, spire and shattered. */
     public static boolean keepsArchAndShelfOff(IslandLayout l) {
-        int type = of(l);
-        return type == GEODE || type == SPIRE;
+        return reshapesBody(of(l));
     }
 
     /** The type's lower-case name ("shattered", "spire", "geode", "frozen"), "none" for {@link #NONE}. */

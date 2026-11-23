@@ -89,6 +89,10 @@ public final class IslandSurface {
             return SpireIsland.top(layout, normDist, angle, x, z,
                     SpireIsland.plainTop(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z));
         }
+        if (type == IslandType.SHATTERED) {
+            // Each piece keeps the plain top with plain steps, moved by its lift and tilt.
+            return ShatteredIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+        }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;
         double baseTop = islandHeight * Math.pow(smoothHoriz, 0.7) + (topSurfaceNoise + macroNoise * 0.5) * smoothHoriz;
