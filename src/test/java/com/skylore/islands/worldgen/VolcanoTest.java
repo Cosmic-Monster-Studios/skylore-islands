@@ -181,6 +181,59 @@ class VolcanoTest {
         assertTrue(l.altitude + highest(l, 1.0)[0] <= 304, "peak over 304 on cell -8,3");
     }
 
+    /**
+     * Only another island's main body drops a volcano: cells -54,-10 and -43,-68, whose crater centres lie under a
+     * larger neighbour's body, are no volcanoes, while every volcano candidate whose centre is clear of other bodies is.
+     */
+    @Test
+    void onlyABuriedCentreDropsAVolcano() {
+        assertFalse(Volcano.isVolcano(TerrainProbe.layoutOfCell(-54, -10)), "cell -54,-10");
+        assertFalse(Volcano.isVolcano(TerrainProbe.layoutOfCell(-43, -68)), "cell -43,-68");
+        int dropped = 0;
+        for (int cx = -HALF; cx < HALF; cx++) {
+            for (int cz = -HALF; cz < HALF; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l == null || l.archetype < 0 || !eligibleIgnoringCap(l)) {
+                    continue;
+                }
+                long h = l.cellHash ^ 0x5DEECE66DL;
+                h *= 0xC2B2AE3D27D4EB4FL;
+                h ^= h >>> 33;
+                if (Math.floorMod(h, 30L) != 0 || Volcano.riseOf(l) < 15.0) {
+                    continue;
+                }
+                String who = "cell " + cx + "," + cz;
+                boolean buried = buriedCandidate(l);
+                assertEquals(!buried, Volcano.isVolcano(l), who + " buried " + buried);
+                dropped += buried ? 1 : 0;
+            }
+        }
+        assertEquals(2, dropped, "volcanoes dropped for a buried centre on the test seed");
+    }
+
+    /** True when another island's main body covers the column at l's centre. */
+    private static boolean buriedCandidate(IslandLayout l) {
+        long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+        int x = (int) c[0];
+        int z = (int) c[1];
+        double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
+        double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
+        for (int cx = l.cellX - 3; cx <= l.cellX + 3; cx++) {
+            for (int cz = l.cellZ - 3; cz <= l.cellZ + 3; cz++) {
+                IslandLayout o = TerrainProbe.layoutOfCell(cx, cz);
+                if (o == null || o.archetype < 0 || o.cellX == l.cellX && o.cellZ == l.cellZ) {
+                    continue;
+                }
+                double dx = wx - o.centerX;
+                double dz = wz - o.centerZ;
+                if (Volcano.bodyNorm(o, dx, dz, Math.atan2(dz, dx)) >= 0.0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** Volcanoes in the test square, in scan order. */
     private static java.util.List<IslandLayout> volcanoes(int max) {
         java.util.List<IslandLayout> out = new java.util.ArrayList<>();

@@ -326,13 +326,13 @@ public final class Volcano {
     }
 
     /**
-     * True when the block column at the island's centre belongs to the island itself. Where a larger neighbour's body
-     * covers the centre, that neighbour owns the crater's columns, so the island is no volcano.
+     * True unless another island's main body covers the block column at this island's centre: then that body buries the
+     * crater, so the island is no volcano. Another island's islets and satellites don't count; they are small, and the
+     * crater's water columns carry their own lava flag wherever another island reaches in.
      *
-     * <p>Ownership is decided as the column lookups decide it (the 3x3 layouts around the column, then the far ones
-     * that reach it, first body, satellite or islet wins), leaving out waterfall ledges: those read feature sites, whose
-     * build asks whether the island is a volcano, so the full lookup would come back here before an answer exists. It
-     * runs over its own array for the same reason; the shared per-thread lookup arrays may be mid-use further up.
+     * <p>Only the bodies' outlines are read (the 3x3 layouts around the column, then the far ones that reach it), never
+     * the full column lookup: its waterfall ledges read feature sites, whose build asks whether the island is a volcano,
+     * so it would come back here before an answer exists, and its shared per-thread arrays may be mid-use further up.
      */
     private static boolean ownsItsCentre(IslandLayout l) {
         int cellSize = SkyloreConfig.cellSize();
@@ -351,21 +351,31 @@ public final class Volcano {
             for (int oz = -1; oz <= 1; oz++) {
                 IslandLayout other = com.skylore.islands.worldgen.IslandLayout.layoutForCell(cellX + ox, cellZ + oz,
                         cellSize, minAlt, maxAlt, minRad, maxRad);
-                if (other != null && com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(other, wx, wz)) {
-                    return other.cellX == l.cellX && other.cellZ == l.cellZ;
+                if (other != null && bodyCovers(other, l, wx, wz)) {
+                    return false;
                 }
             }
         }
         for (IslandLayout other : com.skylore.islands.worldgen.IslandLayout.farLayoutsForCell(cellX, cellZ,
                 cellSize, minAlt, maxAlt, minRad, maxRad)) {
-            if (com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(other, wx, wz)) {
-                return other.cellX == l.cellX && other.cellZ == l.cellZ;
+            if (bodyCovers(other, l, wx, wz)) {
+                return false;
             }
         }
-        return false;
+        return true;
     }
 
-    private static double riseOf(IslandLayout l) {
+    /** True when {@code other}, a different island from {@code l}, has warped point (wx, wz) on its main body. */
+    private static boolean bodyCovers(IslandLayout other, IslandLayout l, double wx, double wz) {
+        if (other.cellX == l.cellX && other.cellZ == l.cellZ) {
+            return false;
+        }
+        double dx = wx - other.centerX;
+        double dz = wz - other.centerZ;
+        return bodyNorm(other, dx, dz, Math.atan2(dz, dx)) >= 0.0;
+    }
+
+    static double riseOf(IslandLayout l) {
         double want = Math.max(MIN_BASE_RISE, Math.min(MAX_RISE, 0.35 * l.baseRadius));
         int islandHeight = IslandSurface.plainIslandHeight(l);
         double cap = CEILING - l.altitude - islandHeight - NOISE_MARGIN;
