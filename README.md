@@ -33,7 +33,7 @@ Needs a **new world**. Existing terrain wont regenerate.
 - About 1 in 30 big overworld islands is a volcano: the whole island is one cone with a lava lake in the crater, basalt and black sand up top, magma round the rim, basalt streaks down the sides and smoke rising from vents on the rim. With Biomes O' Plenty installed the cone gets its volcano biome. Rivers, ponds and the other features stay off volcanoes.
 - About 1 in 48 big overworld islands is shattered: broken into pieces with gaps between them, and ore exposed in the crack walls.
 - Spire islands are a tall rock column with a ledge winding up it and a better cache on top (loot table `skylore_islands:chests/spire_cache`). About 1 in 14 islands with room for one.
-- Geode islands (about 1 in 42) are a basalt dome over an amethyst chamber with budding amethyst. You get in through cracks in the dome.
+- Geode islands (about 1 in 42) are a basalt dome over an amethyst chamber with budding amethyst. You get in through cracks in the dome. Glow lichen lights the chamber, so monsters don't spawn in it.
 - Frozen islands (about 1 in 52) are snow and ice with blue ice pockets, icicles hanging underneath and a cold biome.
 - Structures stay off shattered, spire and geode islands too.
 - Structures, crash craters and cargo pods stay off all of these features. They only show up in new chunks, existing terrain is unchanged.

@@ -74,7 +74,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             double[] sites = IslandFeatures.sitesTouchingChunk(chunkMinX >> 4, chunkMinZ >> 4);
             boolean nether = Level.NETHER.equals(server.dimension());
             boolean vents = !nether && placeVents(level, chunkMinX, chunkMinZ);
-            vents |= !nether && placeGeodeClusters(level, chunkMinX, chunkMinZ);
+            vents |= !nether && placeGeodeDecor(level, chunkMinX, chunkMinZ);
             if (sites.length == 0) {
                 return vents;
             }
@@ -102,16 +102,24 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
 
     // ---- geode clusters --------------------------------------------------------------------------------------
 
+    /** The clusters and the lights of the geodes reaching this chunk. Nothing to do, after five lookups, for most chunks. */
+    private static boolean placeGeodeDecor(WorldGenLevel level, int chunkMinX, int chunkMinZ) {
+        CellularIslandDensityFunction.IslandLayout[] geodes = GeodeIsland.geodesNearChunk(chunkMinX >> 4, chunkMinZ >> 4);
+        if (geodes.length == 0) {
+            return false;
+        }
+        boolean placed = placeGeodeClusters(level, geodes, chunkMinX, chunkMinZ);
+        return placeGeodeLights(level, geodes, chunkMinX, chunkMinZ) | placed;
+    }
+
     /**
-     * Amethyst clusters and buds on the open faces of the budding amethyst in the geodes reaching this chunk, as
+     * Amethyst clusters and buds on the open faces of the budding amethyst in {@code geodes}, as
      * {@link GeodeIsland#clusterFor} picks them. A budding block just outside the chunk still gets the clusters that
      * fall inside it, and a cluster only goes where the budding block really is one and the face is open.
      */
-    private static boolean placeGeodeClusters(WorldGenLevel level, int chunkMinX, int chunkMinZ) {
-        int[] budding = GeodeIsland.buddingNearChunk(chunkMinX >> 4, chunkMinZ >> 4);
-        if (budding.length == 0) {
-            return false;
-        }
+    private static boolean placeGeodeClusters(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout[] geodes,
+            int chunkMinX, int chunkMinZ) {
+        int[] budding = GeodeIsland.buddingNearChunk(geodes, chunkMinX >> 4, chunkMinZ >> 4);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         boolean placed = false;
         for (int i = 0; i < budding.length; i += 3) {
@@ -133,6 +141,27 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                     level.setBlock(pos, cluster, 2);
                     placed = true;
                 }
+            }
+        }
+        return placed;
+    }
+
+    /**
+     * The chamber lights of {@code geodes} inside this chunk (see {@link GeodeIsland#lightSites}): each goes in only where
+     * its block is still open and the face it sits on is solid, so a light never floats or replaces anything. Their
+     * blocks lie apart from the clusters', so the order of the two doesn't matter.
+     */
+    private static boolean placeGeodeLights(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout[] geodes,
+            int chunkMinX, int chunkMinZ) {
+        int[] lights = GeodeIsland.lightsInChunk(geodes, chunkMinX >> 4, chunkMinZ >> 4);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = false;
+        for (int i = 0; i < lights.length; i += GeodeIsland.LIGHT_STRIDE) {
+            BlockState light = GeodeIsland.lightBlock(lights[i + 3]);
+            pos.set(lights[i], lights[i + 1], lights[i + 2]);
+            if (level.getBlockState(pos).isAir() && light.canSurvive(level, pos)) {
+                level.setBlock(pos, light, 2);
+                placed = true;
             }
         }
         return placed;

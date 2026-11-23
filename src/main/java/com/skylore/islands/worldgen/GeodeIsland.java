@@ -174,7 +174,7 @@ public final class GeodeIsland {
     }
 
     /** The island's top thickness at a block column (0 off the main body). Reads the warp directly, leaving its cache. */
-    private static double topAt(IslandLayout l, int x, int z) {
+    static double topAt(IslandLayout l, int x, int z) {
         double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
         double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
         double dx = wx - l.centerX;
@@ -416,22 +416,37 @@ public final class GeodeIsland {
         return count == 0 ? NO_SITES : count == want ? found : java.util.Arrays.copyOf(found, count * 3);
     }
 
+    private static final IslandLayout[] NO_GEODES = new IslandLayout[0];
+
     /**
-     * The budding blocks (x, y, z triples) of the geodes reaching chunk (chunkX, chunkZ), one block past its border
-     * included so their clusters inside the chunk are found. Empty, after five cached layout lookups, for most chunks.
+     * The geodes reaching chunk (chunkX, chunkZ), one block past its border included. Empty, after five cached layout
+     * lookups, for most chunks.
      */
-    public static int[] buddingNearChunk(int chunkX, int chunkZ) {
+    public static IslandLayout[] geodesNearChunk(int chunkX, int chunkZ) {
         int x0 = chunkX * 16;
         int z0 = chunkZ * 16;
-        int[] out = NO_SITES;
-        IslandLayout seen = null;
+        IslandLayout[] out = NO_GEODES;
         int[][] probes = {{x0 - 1, z0 - 1}, {x0 + 16, z0 - 1}, {x0 - 1, z0 + 16}, {x0 + 16, z0 + 16}, {x0 + 8, z0 + 8}};
         for (int[] p : probes) {
             IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(p[0], p[1]);
-            if (l == null || l == seen || !IslandType.isGeode(l)) {
+            if (l == null || !IslandType.isGeode(l) || java.util.Arrays.asList(out).contains(l)) {
                 continue;
             }
-            seen = l;
+            out = java.util.Arrays.copyOf(out, out.length + 1);
+            out[out.length - 1] = l;
+        }
+        return out;
+    }
+
+    /**
+     * The budding blocks (x, y, z triples) of {@code geodes} reaching chunk (chunkX, chunkZ), one block past its border
+     * included so their clusters inside the chunk are found.
+     */
+    public static int[] buddingNearChunk(IslandLayout[] geodes, int chunkX, int chunkZ) {
+        int x0 = chunkX * 16;
+        int z0 = chunkZ * 16;
+        int[] out = NO_SITES;
+        for (IslandLayout l : geodes) {
             int[] s = buddingSites(l);
             for (int i = 0; i < s.length; i += 3) {
                 if (s[i] >= x0 - 1 && s[i] <= x0 + 16 && s[i + 2] >= z0 - 1 && s[i + 2] <= z0 + 16) {
@@ -454,6 +469,52 @@ public final class GeodeIsland {
             }
         }
         return false;
+    }
+
+    // ---- lights ----------------------------------------------------------------------------------------------
+
+    /** Ints per light: x, y, z of the open block it goes in, and the kind. */
+    public static final int LIGHT_STRIDE = 4;
+    /** Glow lichen is LIGHT_LICHEN plus the {@link net.minecraft.core.Direction} ordinal of the face it sits on. */
+    public static final int LIGHT_LICHEN = 0;
+    /** A loose amethyst cluster standing on the ground. */
+    public static final int LIGHT_CLUSTER = 6;
+
+    /**
+     * The island's chamber lights as (x, y, z, kind) per light, each in an open block of the chamber beside the solid
+     * face it sits on (see {@link GeodeLights}). Chosen from the layout and cached on it.
+     */
+    public static int[] lightSites(IslandLayout l) {
+        int[] cached = l.geodeLights;
+        if (cached == null) {
+            cached = GeodeLights.compute(l);
+            l.geodeLights = cached;
+        }
+        return cached;
+    }
+
+    /** The block a light of {@code kind} is. */
+    public static BlockState lightBlock(int kind) {
+        return kind == LIGHT_CLUSTER
+                ? Blocks.AMETHYST_CLUSTER.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.AmethystClusterBlock.FACING, net.minecraft.core.Direction.UP)
+                : Blocks.GLOW_LICHEN.defaultBlockState().setValue(net.minecraft.world.level.block.MultifaceBlock
+                        .getFaceProperty(net.minecraft.core.Direction.values()[kind - LIGHT_LICHEN]), true);
+    }
+
+    /** The light sites of {@code geodes} whose column is inside chunk (chunkX, chunkZ). */
+    public static int[] lightsInChunk(IslandLayout[] geodes, int chunkX, int chunkZ) {
+        int[] out = NO_SITES;
+        for (IslandLayout l : geodes) {
+            int[] s = lightSites(l);
+            for (int i = 0; i < s.length; i += LIGHT_STRIDE) {
+                if (s[i] >> 4 == chunkX && s[i + 2] >> 4 == chunkZ) {
+                    out = java.util.Arrays.copyOf(out, out.length + LIGHT_STRIDE);
+                    System.arraycopy(s, i, out, out.length - LIGHT_STRIDE, LIGHT_STRIDE);
+                }
+            }
+        }
+        return out;
     }
 
     // ---- blocks ----------------------------------------------------------------------------------------------
@@ -641,7 +702,7 @@ public final class GeodeIsland {
     }
 
     /** {@link Chamber#carveHoriz} at block column (x, z): warped blocks past the chamber's side wall. */
-    private static double wallAt(IslandLayout l, int x, int z) {
+    static double wallAt(IslandLayout l, int x, int z) {
         double dx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z) - l.centerX;
         double dz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z) - l.centerZ;
         return Math.hypot(dx, dz) - CHAMBER_NORM * Volcano.effectiveRadius(l, Math.atan2(dz, dx));

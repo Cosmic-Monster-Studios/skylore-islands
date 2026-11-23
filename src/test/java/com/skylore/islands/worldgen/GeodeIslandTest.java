@@ -992,4 +992,250 @@ class GeodeIslandTest {
         }
         assertTrue(clusters > 20, "clusters " + clusters);
     }
+
+    // ---- chamber lights --------------------------------------------------------------------------------------
+
+    /** Block light each placed block gives, as vanilla has it; 0 for anything else. */
+    private static int emits(BlockState s) {
+        return s == null ? 0 : s.getLightEmission();
+    }
+
+    /** The lights of {@code l}: x, y, z and the block. */
+    private static List<Object[]> placedLights(IslandLayout l) {
+        List<Object[]> out = new ArrayList<>();
+        int[] s = GeodeIsland.lightSites(l);
+        for (int i = 0; i < s.length; i += GeodeIsland.LIGHT_STRIDE) {
+            out.add(new Object[] {s[i], s[i + 1], s[i + 2], GeodeIsland.lightBlock(s[i + 3])});
+        }
+        return out;
+    }
+
+    /**
+     * The chamber's air as the terrain draws it: everything open reachable from the chamber's middle, staying under
+     * the designed roof and out of the cracks' trenches outside the chamber. Under a crack's slit it reaches the floor.
+     */
+    private static BitSet chamberAir(Terrain t) {
+        IslandLayout l = t.l;
+        BitSet air = new BitSet();
+        Map<Long, Double> ceilings = new HashMap<>();
+        long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+        int sy = l.altitude + GeodeIsland.FLOOR_DY + 4;
+        ArrayDeque<int[]> queue = new ArrayDeque<>();
+        air.set(t.index((int) c[0], sy, (int) c[1]));
+        queue.add(new int[] {(int) c[0], sy, (int) c[1]});
+        GeodeIsland.Chamber ch = new GeodeIsland.Chamber();
+        while (!queue.isEmpty()) {
+            int[] p = queue.poll();
+            for (int[] f : FACES) {
+                int x = p[0] + f[0];
+                int y = p[1] + f[1];
+                int z = p[2] + f[2];
+                if (!t.inside(x, y, z) || air.get(t.index(x, y, z)) || t.solid(x, y, z)) {
+                    continue;
+                }
+                double ceiling = ceilings.computeIfAbsent(((long) x << 32) ^ (z & 0xFFFFFFFFL), k ->
+                        GeodeIsland.chamber(l, x, z, ch) && ch.carveHoriz < 4.0 * TerrainProbe.CELL_H ? ch.carveTopDy
+                                : Double.NEGATIVE_INFINITY);
+                if (y - l.altitude > ceiling || Flood.outsideInCrack(l, x, z)) {
+                    continue;
+                }
+                air.set(t.index(x, y, z));
+                queue.add(new int[] {x, y, z});
+            }
+        }
+        return air;
+    }
+
+    /** Block light over the terrain box from {@code lights} and the clusters on the budding blocks, BFS -1 per step. */
+    private static byte[] blockLight(Terrain t, List<Object[]> lights) {
+        byte[] light = new byte[t.sizeX * t.sizeZ * t.sizeY];
+        ArrayDeque<int[]> queue = new ArrayDeque<>();
+        List<Object[]> all = new ArrayList<>(lights);
+        int[] b = GeodeIsland.buddingSites(t.l);
+        for (int i = 0; i < b.length; i += 3) {
+            for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
+                int x = b[i] + d.getStepX();
+                int y = b[i + 1] + d.getStepY();
+                int z = b[i + 2] + d.getStepZ();
+                BlockState cl = GeodeIsland.clusterFor(t.l, b[i], b[i + 1], b[i + 2], d);
+                if (cl != null && t.inside(x, y, z) && !t.solid(x, y, z)) {
+                    all.add(new Object[] {x, y, z, cl});
+                }
+            }
+        }
+        for (Object[] o : all) {
+            int x = (int) o[0];
+            int y = (int) o[1];
+            int z = (int) o[2];
+            int e = emits((BlockState) o[3]);
+            int idx = t.index(x, y, z);
+            if (e > light[idx]) {
+                light[idx] = (byte) e;
+                queue.add(new int[] {x, y, z});
+            }
+        }
+        while (!queue.isEmpty()) {
+            int[] p = queue.poll();
+            int next = light[t.index(p[0], p[1], p[2])] - 1;
+            if (next <= 0) {
+                continue;
+            }
+            for (int[] f : FACES) {
+                int x = p[0] + f[0];
+                int y = p[1] + f[1];
+                int z = p[2] + f[2];
+                if (!t.inside(x, y, z) || t.solid(x, y, z)) {
+                    continue;
+                }
+                int idx = t.index(x, y, z);
+                if (light[idx] < next) {
+                    light[idx] = (byte) next;
+                    queue.add(new int[] {x, y, z});
+                }
+            }
+        }
+        return light;
+    }
+
+    /**
+     * Every open block over the chamber's ground (its floor, the ledges up its walls and the floor under the cracks)
+     * has block light from the lichen and amethyst, so no monster spawns in there; the smallest and largest chambers
+     * included, and with tens of lichen blocks per chamber, not hundreds.
+     */
+    @Test
+    void lightsReachEveryFloorBlock() {
+        StringBuilder bad = new StringBuilder();
+        StringBuilder counts = new StringBuilder();
+        for (IslandLayout l : sample()) {
+            Terrain t = flood(l).t;
+            List<Object[]> lights = placedLights(l);
+            byte[] light = blockLight(t, lights);
+            BitSet air = chamberAir(t);
+            int floor = 0;
+            int dark = 0;
+            String first = null;
+            for (int idx = air.nextSetBit(0); idx >= 0; idx = air.nextSetBit(idx + 1)) {
+                int y = idx % t.sizeY + t.minY;
+                int col = idx / t.sizeY;
+                int x = col / t.sizeZ + t.minX;
+                int z = col % t.sizeZ + t.minZ;
+                if (!t.solid(x, y - 1, z)) {
+                    continue;
+                }
+                floor++;
+                if (light[idx] < 1) {
+                    dark++;
+                    if (first == null) {
+                        first = x + "," + y + "," + z + " (dy " + (y - l.altitude - GeodeIsland.FLOOR_DY - 1) + ")";
+                    }
+                }
+            }
+            long lichen = lights.stream().filter(o -> ((BlockState) o[3]).is(Blocks.GLOW_LICHEN)).count();
+            String who = "cell " + l.cellX + "," + l.cellZ + " radius " + l.baseRadius;
+            counts.append(who).append(": floor ").append(floor).append(" lichen ").append(lichen).append('\n');
+            if (dark > 0) {
+                bad.append(who).append(": ").append(dark).append(" dark of ").append(floor).append(", first ").append(first)
+                        .append('\n');
+            }
+            assertTrue(floor > 2000, "floor " + floor + " on " + who);
+            // A light 7 block lights at most 85 blocks of a flat floor; the ledges up the walls take about as many again.
+            if (lichen > floor / 85 * 2 + 30) {
+                bad.append(who).append(": lichen ").append(lichen).append('\n');
+            }
+        }
+        assertTrue(bad.length() == 0, bad + "counts:\n" + counts);
+    }
+
+    /**
+     * Each light is in an open block: lichen on the one face it claims, which is solid (ground, wall or roof), a loose
+     * cluster standing on the ground. None takes a block where a budding block's clusters grow.
+     */
+    @Test
+    void lightsSitOnSolidFaces() {
+        int lichen = 0;
+        int onWalls = 0;
+        int clusters = 0;
+        for (IslandLayout l : sample()) {
+            Terrain t = flood(l).t;
+            int[] b = GeodeIsland.buddingSites(l);
+            for (Object[] o : placedLights(l)) {
+                int x = (int) o[0];
+                int y = (int) o[1];
+                int z = (int) o[2];
+                BlockState s = (BlockState) o[3];
+                String at = s + " at " + x + "," + y + "," + z;
+                assertFalse(t.solid(x, y, z), "buried " + at);
+                for (int i = 0; i < b.length; i += 3) {
+                    assertTrue(Math.abs(b[i] - x) + Math.abs(b[i + 1] - y) + Math.abs(b[i + 2] - z) > 1, "on budding " + at);
+                }
+                if (!s.is(Blocks.GLOW_LICHEN)) {
+                    assertEquals(Blocks.AMETHYST_CLUSTER.defaultBlockState()
+                            .setValue(net.minecraft.world.level.block.AmethystClusterBlock.FACING, net.minecraft.core.Direction.UP), s);
+                    assertTrue(t.solid(x, y - 1, z), "floating " + at);
+                    clusters++;
+                    continue;
+                }
+                lichen++;
+                int faces = 0;
+                for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
+                    if (s.getValue(net.minecraft.world.level.block.MultifaceBlock.getFaceProperty(d))) {
+                        faces++;
+                        assertTrue(t.solid(x + d.getStepX(), y + d.getStepY(), z + d.getStepZ()), "nothing on the " + d + " of " + at);
+                        onWalls += d == net.minecraft.core.Direction.DOWN ? 0 : 1;
+                    }
+                }
+                assertEquals(1, faces, at);
+            }
+        }
+        assertTrue(lichen > 1000, "lichen " + lichen);
+        assertTrue(onWalls > 50, "lichen on walls " + onWalls);
+        assertTrue(clusters >= 3 * sample().size(), "clusters " + clusters);
+    }
+
+    /**
+     * The sites are a pure function of the layout, and each chunk is handed exactly the sites whose column is inside
+     * it, whatever order the chunks come in.
+     */
+    @Test
+    void lightSitesDeterministic() {
+        for (IslandLayout l : List.of(sample().get(0), sample().get(SEALED_SAMPLE - 1))) {
+            int[] first = GeodeIsland.lightSites(l).clone();
+            l.geodeLights = null;
+            org.junit.jupiter.api.Assertions.assertArrayEquals(first, GeodeIsland.lightSites(l));
+            java.util.Set<List<Integer>> want = new java.util.HashSet<>();
+            for (int i = 0; i < first.length; i += GeodeIsland.LIGHT_STRIDE) {
+                want.add(List.of(first[i], first[i + 1], first[i + 2], first[i + 3]));
+            }
+            assertEquals(first.length / GeodeIsland.LIGHT_STRIDE, want.size(), "duplicate sites");
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            int half = l.baseRadius + 32;
+            int cx0 = Math.floorDiv((int) c[0] - half, 16);
+            int cz0 = Math.floorDiv((int) c[1] - half, 16);
+            int n = half * 2 / 16 + 2;
+            for (boolean reverse : new boolean[] {false, true}) {
+                l.geodeLights = null;
+                java.util.Set<List<Integer>> got = new java.util.HashSet<>();
+                int handed = 0;
+                for (int a = 0; a < n * n; a++) {
+                    int i = reverse ? n * n - 1 - a : a;
+                    int chunkX = cx0 + i / n;
+                    int chunkZ = cz0 + i % n;
+                    int[] s = GeodeIsland.lightsInChunk(GeodeIsland.geodesNearChunk(chunkX, chunkZ), chunkX, chunkZ);
+                    for (int k = 0; k < s.length; k += GeodeIsland.LIGHT_STRIDE) {
+                        assertEquals(chunkX, Math.floorDiv(s[k], 16));
+                        assertEquals(chunkZ, Math.floorDiv(s[k + 2], 16));
+                        List<Integer> site = List.of(s[k], s[k + 1], s[k + 2], s[k + 3]);
+                        if (want.contains(site)) {
+                            handed++;
+                            got.add(site);
+                        }
+                    }
+                }
+                java.util.Set<List<Integer>> missing = new java.util.HashSet<>(want);
+                missing.removeAll(got);
+                assertTrue(missing.isEmpty(), "not handed to any chunk: " + missing);
+                assertEquals(want.size(), handed, "a site handed to two chunks");
+            }
+        }
+    }
 }

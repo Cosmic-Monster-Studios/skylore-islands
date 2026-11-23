@@ -425,6 +425,8 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         public double[] geodeCracks;
         /** GeodeIsland.buddingSites' cached answer (x, y, z per block), null until computed; a pure function of the layout. */
         public int[] geodeBudding;
+        /** GeodeIsland.lightSites' cached answer (x, y, z, kind per light), null until computed; a pure function of the layout. */
+        public int[] geodeLights;
         /** SpireIsland.shape's cached answer, null until computed; a pure function of the layout. */
         public double[] spireShape;
         /** ShatteredIsland.pieces' cached answer, null until computed; a pure function of the layout. */
