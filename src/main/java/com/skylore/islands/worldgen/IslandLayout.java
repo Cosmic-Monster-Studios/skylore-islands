@@ -70,9 +70,24 @@ public final class IslandLayout {
     }
 
     public static CellularIslandDensityFunction.IslandLayout layoutForCell(int cx, int cz, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
+        return layoutForCell(layoutCache(cellSize, minAlt, maxAlt, minRad, maxRad), cx, cz, cellSize, minAlt, maxAlt, minRad, maxRad);
+    }
+
+    /**
+     * The calling thread's layout cache, validated for these inputs. A loop over cells fetches it once and passes it
+     * to {@link #layoutForCell(LongKeyedCache, int, int, int, int, int, int, int)}: every thread-local lookup and
+     * stamp hash saved here is paid per column during noise fill.
+     */
+    static LongKeyedCache<CellularIslandDensityFunction.IslandLayout> layoutCache(int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
         LongKeyedCache<CellularIslandDensityFunction.IslandLayout> cache = LAYOUT_CACHE.get();
         cache.validate(LongKeyedCache.stamp(CellularIslandDensityFunction.worldSeed(), CellularIslandDensityFunction.layoutSalt(),
                 cellSize, minAlt, maxAlt, minRad, maxRad, SkyloreConfig.islandDensity()));
+        return cache;
+    }
+
+    /** {@link #layoutForCell} in a cache from {@link #layoutCache} for the same inputs, on the same thread. */
+    static CellularIslandDensityFunction.IslandLayout layoutForCell(LongKeyedCache<CellularIslandDensityFunction.IslandLayout> cache,
+            int cx, int cz, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
         long key = ((long) cx << 32) ^ (cz & 0xFFFFFFFFL);
         CellularIslandDensityFunction.IslandLayout cached = cache.get(key);
         if (cached != null) {
@@ -658,10 +673,11 @@ public final class IslandLayout {
 
     private static int collectNearbyLayouts(CellularIslandDensityFunction.IslandLayout[] dest, CellularIslandDensityFunction.IslandLayout[] far,
             int cellX, int cellZ, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
+        LongKeyedCache<CellularIslandDensityFunction.IslandLayout> cache = layoutCache(cellSize, minAlt, maxAlt, minRad, maxRad);
         int n = 0;
         for (int ox = -1; ox <= 1; ox++) {
             for (int oz = -1; oz <= 1; oz++) {
-                CellularIslandDensityFunction.IslandLayout layout = layoutForCell(cellX + ox, cellZ + oz, cellSize, minAlt, maxAlt, minRad, maxRad);
+                CellularIslandDensityFunction.IslandLayout layout = layoutForCell(cache, cellX + ox, cellZ + oz, cellSize, minAlt, maxAlt, minRad, maxRad);
                 if (layout != null) {
                     dest[n++] = layout;
                 }

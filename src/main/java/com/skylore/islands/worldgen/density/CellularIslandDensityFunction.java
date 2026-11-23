@@ -57,6 +57,15 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         return LAYOUT_SALT.get()[0];
     }
 
+    /**
+     * The calling thread's salt cell: element 0 is what {@link #layoutSalt} answers on this thread, now and after any
+     * later {@link #setLayoutSalt} here. Per-thread state built on the same thread can hold it and skip the
+     * thread-local lookup on hot paths; never hand it to another thread.
+     */
+    public static long[] layoutSaltCell() {
+        return LAYOUT_SALT.get();
+    }
+
     public static boolean usingNetherLayout() {
         return layoutSalt() == NETHER_SALT;
     }

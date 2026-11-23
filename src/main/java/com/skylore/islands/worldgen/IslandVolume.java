@@ -28,9 +28,9 @@ public final class IslandVolume {
 
         int density = SkyloreConfig.islandDensity();
         long worldSeed = CellularIslandDensityFunction.worldSeed();
-        long layoutSalt = CellularIslandDensityFunction.layoutSalt();
+        ColumnDensityCache cache = COLUMN_DENSITY_CACHE.get();
 
-        ColumnDensity column = COLUMN_DENSITY_CACHE.get().get(x, z, cellSize, minAlt, maxAlt, minRad, maxRad, density, worldSeed, layoutSalt);
+        ColumnDensity column = cache.get(x, z, cellSize, minAlt, maxAlt, minRad, maxRad, density, worldSeed, cache.salt[0]);
         if (!column.active) {
             return -1.0;
         }
@@ -560,6 +560,8 @@ public final class IslandVolume {
 
     static final class ColumnDensityCache {
         final LongKeyedCache<ColumnDensity> cache = new LongKeyedCache<>(4096);
+        /** This thread's salt cell, read per sample instead of a second thread-local lookup. */
+        final long[] salt = CellularIslandDensityFunction.layoutSaltCell();
         /**
          * The inputs of the last validated stamp: while they hold, the stamp is the same and validate is a no-op, so
          * the per-sample path skips the stamp hash. Density is sampled a whole column at a time, so the last column is

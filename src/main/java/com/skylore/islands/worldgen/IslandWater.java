@@ -130,16 +130,23 @@ public final class IslandWater {
         int cellX = warp.cellX;
         int cellZ = warp.cellZ;
 
+        // All nine lookups go through one fetch of the layout cache before any water query runs, so nothing those
+        // queries look up can re-stamp the cache between them.
+        LongKeyedCache<CellularIslandDensityFunction.IslandLayout> layouts = IslandLayout.layoutCache(cellSize, minAlt, maxAlt, minRad, maxRad);
+        CellularIslandDensityFunction.IslandLayout[] inner = new CellularIslandDensityFunction.IslandLayout[IslandLayout.INNER_CELLS];
+        int n = 0;
         for (int ox = -1; ox <= 1; ox++) {
             for (int oz = -1; oz <= 1; oz++) {
-                CellularIslandDensityFunction.IslandLayout layout = IslandLayout.layoutForCell(cellX + ox, cellZ + oz, cellSize, minAlt, maxAlt, minRad, maxRad);
-                if (layout == null) {
-                    continue;
+                CellularIslandDensityFunction.IslandLayout layout = IslandLayout.layoutForCell(layouts, cellX + ox, cellZ + oz, cellSize, minAlt, maxAlt, minRad, maxRad);
+                if (layout != null) {
+                    inner[n++] = layout;
                 }
-                WaterColumn water = waterColumnOnLayout(layout, x, z, wx, wz);
-                if (water != null) {
-                    return water;
-                }
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            WaterColumn water = waterColumnOnLayout(inner[i], x, z, wx, wz);
+            if (water != null) {
+                return water;
             }
         }
         for (CellularIslandDensityFunction.IslandLayout layout : IslandLayout.farLayoutsForCell(cellX, cellZ, cellSize, minAlt, maxAlt, minRad, maxRad)) {
