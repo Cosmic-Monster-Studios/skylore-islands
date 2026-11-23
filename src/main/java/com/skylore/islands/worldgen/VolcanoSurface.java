@@ -189,7 +189,7 @@ public final class VolcanoSurface {
                 double rim = Volcano.craterNorm(l, angle);
                 BlockState under = null;
                 boolean underKnown = false;
-                int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z) - 1;
+                int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z);
                 for (int depth = 0; depth < DEPTHS && top - depth >= minY; depth++) {
                     pos.set(x, top - depth, z);
                     BlockState current = chunk.getBlockState(pos);
