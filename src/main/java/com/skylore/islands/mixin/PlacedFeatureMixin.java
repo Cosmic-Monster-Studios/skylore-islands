@@ -30,13 +30,18 @@ import java.util.stream.Stream;
 @Mixin(PlacedFeature.class)
 public abstract class PlacedFeatureMixin {
 
-    /** {@link #skylore$offBodies} bits: looked up, kept off volcano cones, kept off shattered and geode bodies. */
+    /**
+     * {@link #skylore$offBodies} bits: looked up, kept off volcano cones, kept off shattered and geode bodies, kept off
+     * frozen rims.
+     */
     @Unique
     private static final byte SKYLORE$LOOKED_UP = 1;
     @Unique
     private static final byte SKYLORE$OFF_CONE = 2;
     @Unique
     private static final byte SKYLORE$OFF_TYPED = 4;
+    @Unique
+    private static final byte SKYLORE$OFF_RIM = 8;
 
     /**
      * Which island bodies this placed feature is kept off, as the bits above (0 not looked up yet). Placed features are
@@ -63,8 +68,8 @@ public abstract class PlacedFeatureMixin {
 
     /**
      * Surface lava lakes and geodes whose final position lies on a volcano's body are dropped there, and springs, lava
-     * lakes and geodes on a shattered or geode island's body; every other placed feature pays one byte read. The wrap
-     * sees the positions after every placement modifier has run.
+     * lakes and geodes on a shattered or geode island's body, and ice spikes on a frozen island's rim; every other placed
+     * feature pays one byte read. The wrap sees the positions after every placement modifier has run.
      */
     @WrapOperation(method = "placeWithContext",
             at = @At(value = "INVOKE", target = "Ljava/util/stream/Stream;forEach(Ljava/util/function/Consumer;)V"),
@@ -80,7 +85,8 @@ public abstract class PlacedFeatureMixin {
             ResourceLocation id = context.getLevel().registryAccess().registry(Registries.PLACED_FEATURE)
                     .map(r -> r.getKey((PlacedFeature) (Object) this)).orElse(null);
             off = (byte) (SKYLORE$LOOKED_UP | (Volcano.keepsOffCone(id) ? SKYLORE$OFF_CONE : 0)
-                    | (IslandType.listedOffBody(id) ? SKYLORE$OFF_TYPED : 0));
+                    | (IslandType.listedOffBody(id) ? SKYLORE$OFF_TYPED : 0)
+                    | (IslandType.keptOffFrozenRim(id) ? SKYLORE$OFF_RIM : 0));
             this.skylore$id = id;
             this.skylore$offBodies = off;
         }
@@ -90,9 +96,11 @@ public abstract class PlacedFeatureMixin {
                 CellularIslandDensityFunction.bindFromLevel(level);
                 boolean cone = (off & SKYLORE$OFF_CONE) != 0;
                 boolean typed = (off & SKYLORE$OFF_TYPED) != 0;
+                boolean rim = (off & SKYLORE$OFF_RIM) != 0;
                 ResourceLocation id = this.skylore$id;
                 positions = positions.filter(p -> !(cone && Volcano.onBodyAt(p.getX(), p.getZ()))
-                        && !(typed && IslandType.keepsOffBody(id, IslandType.bodyTypeAt(p.getX(), p.getZ()))));
+                        && !(typed && IslandType.keepsOffBody(id, IslandType.bodyTypeAt(p.getX(), p.getZ())))
+                        && !(rim && IslandType.frozenRimAt(p.getX(), p.getZ())));
             }
         }
         original.call(positions, place);

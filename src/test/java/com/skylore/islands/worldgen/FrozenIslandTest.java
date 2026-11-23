@@ -266,6 +266,87 @@ class FrozenIslandTest {
         assertEquals(60, tested);
     }
 
+    /** Solid blocks in a row from the highest solid block of the column under {@code fromY}, up to {@code cap}. */
+    private static int groundDepth(int x, int z, int fromY, int lowestY, int cap) {
+        int y = fromY;
+        while (y >= lowestY && !TerrainProbe.solid(x, y, z)) {
+            y--;
+        }
+        int depth = 0;
+        while (y >= lowestY && depth < cap && TerrainProbe.solid(x, y, z)) {
+            depth++;
+            y--;
+        }
+        return depth;
+    }
+
+    /**
+     * Vanilla ice spikes stay off a frozen island's rim, where their packed ice would run down past the edge: origins
+     * by or past the edge are dropped, plateau origins and every origin on an ordinary island are kept, and round every
+     * origin kept near the edge the ground is deep enough to stop the spike's stalk.
+     */
+    @Test
+    void iceSpikesKeptOffTheRim() {
+        assertTrue(IslandType.keptOffFrozenRim(net.minecraft.resources.ResourceLocation.parse("minecraft:ice_spike")));
+        for (String id : new String[] {"minecraft:ice_patch", "minecraft:trees_plains", "minecraft:amethyst_geode"}) {
+            assertFalse(IslandType.keptOffFrozenRim(net.minecraft.resources.ResourceLocation.parse(id)), id);
+        }
+        assertFalse(IslandType.keptOffFrozenRim(null));
+        int rays = 16;
+        int rim = 0;
+        int plateau = 0;
+        int nearEdgeKept = 0;
+        for (IslandLayout l : frozenIslands(4)) {
+            for (int a = 0; a < rays; a++) {
+                double angle = a * 2.0 * Math.PI / rays;
+                double eff = Volcano.effectiveRadius(l, angle);
+                for (double r = 0.0; r <= eff + 6.0; r += 2.0) {
+                    long[] col = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX + r * Math.cos(angle), l.centerZ + r * Math.sin(angle));
+                    int x = (int) col[0];
+                    int z = (int) col[1];
+                    if (com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z) != l) {
+                        continue;
+                    }
+                    com.skylore.islands.worldgen.IslandLayout.WarpedPoint w =
+                            com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
+                    double dx = w.wx - l.centerX;
+                    double dz = w.wz - l.centerZ;
+                    double n = Volcano.bodyNorm(l, dx, dz, Math.atan2(dz, dx));
+                    boolean dropped = IslandType.frozenRimAt(x, z);
+                    String at = x + "," + z + " n " + n;
+                    if (n < 0.0 || n > 0.98) {
+                        assertTrue(dropped, "rim origin kept at " + at);
+                        rim++;
+                    } else if (n <= 0.5) {
+                        assertFalse(dropped, "plateau origin dropped at " + at);
+                        plateau++;
+                    } else if (!dropped && n > 0.75) {
+                        // The stalk runs down the 3x3 round the origin through snow and dirt: rock must stop it.
+                        for (int ox = -1; ox <= 1; ox++) {
+                            for (int oz = -1; oz <= 1; oz++) {
+                                int depth = groundDepth(x + ox, z + oz, l.altitude + 90, l.altitude - 140, 10);
+                                assertTrue(depth >= 10, "ground " + depth + " deep beside the origin at " + at);
+                            }
+                        }
+                        nearEdgeKept++;
+                    }
+                }
+            }
+        }
+        assertTrue(rim > 50, "rim origins " + rim);
+        assertTrue(plateau > 200, "plateau origins " + plateau);
+        assertTrue(nearEdgeKept > 50, "kept origins near the edge " + nearEdgeKept);
+        IslandLayout plain = TerrainProbe.findLayout(i -> IslandType.of(i) == IslandType.NONE && !Volcano.isVolcano(i), 10);
+        for (int a = 0; a < rays; a++) {
+            double angle = a * 2.0 * Math.PI / rays;
+            double eff = Volcano.effectiveRadius(plain, angle);
+            for (double r = eff * 0.5; r <= eff + 6.0; r += 2.0) {
+                long[] col = com.skylore.islands.worldgen.IslandLayout.unwarp(plain.centerX + r * Math.cos(angle), plain.centerZ + r * Math.sin(angle));
+                assertFalse(IslandType.frozenRimAt((int) col[0], (int) col[1]), "ordinary island at " + col[0] + "," + col[1]);
+            }
+        }
+    }
+
     @Test
     void biomeIsIceSpikes() {
         assertEquals("minecraft:ice_spikes", FrozenIsland.BIOME.location().toString());

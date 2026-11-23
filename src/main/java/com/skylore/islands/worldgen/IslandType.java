@@ -111,6 +111,20 @@ public final class IslandType {
         return keepsListedFeaturesOff(type) && listedOffBody(id);
     }
 
+    /**
+     * Whether the placed feature with this id stays off a frozen island's rim (see {@link FrozenIsland#spikeHangs}): the
+     * vanilla ice spike. The ice patch is a shallow disk that only swaps blocks already there, so it can stay.
+     */
+    public static boolean keptOffFrozenRim(net.minecraft.resources.ResourceLocation id) {
+        return id != null && id.getNamespace().equals("minecraft") && id.getPath().equals("ice_spike");
+    }
+
+    /** True when block column (x, z) is on a frozen island's rim, where an ice spike would hang off the edge. */
+    public static boolean frozenRimAt(int x, int z) {
+        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return l != null && of(l) == FROZEN && FrozenIsland.spikeHangs(l, x, z);
+    }
+
     /** The type of the island whose main body holds block column (x, z); NONE over open void, islets and satellites. */
     public static int bodyTypeAt(int x, int z) {
         IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);

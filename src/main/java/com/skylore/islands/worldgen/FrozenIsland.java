@@ -39,6 +39,9 @@ public final class FrozenIsland {
     private static final int POCKET_SPACING = 8;
     private static final int POCKET_TRIES = 60;
     private static final int[] NO_POCKETS = new int[0];
+    /** How far a vanilla ice spike's cone reaches out from its origin, and the ground it needs under it. */
+    private static final int SPIKE_REACH = 3;
+    private static final double SPIKE_GROUND = 12.0;
 
     private static final int[][] NEIGHBOURS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
@@ -178,6 +181,40 @@ public final class FrozenIsland {
             return Double.NaN;
         }
         return IslandSurface.top(l, x, z, w.wx, w.wz, n, angle, Math.cos(n * (Math.PI / 2.0)));
+    }
+
+    /**
+     * True when a vanilla ice spike rooted at column (x, z) could hang off the island. The spike's cone reaches
+     * SPIKE_REACH blocks out from its origin, and its stalk runs packed ice straight down the 3x3 round the origin
+     * through air, snow, ice and dirt until other rock stops it or it gets to y 50, so near the rim it hangs under the
+     * island as a long column. A spike is kept only where the origin and the eight columns SPIKE_REACH away all sit on
+     * the main body with at least SPIKE_GROUND blocks between its top and its underside (the 3 painted layers and the
+     * surface rules' dirt, with rock left under them to stop the stalk).
+     */
+    static boolean spikeHangs(IslandLayout l, int x, int z) {
+        for (int dx = -SPIKE_REACH; dx <= SPIKE_REACH; dx += SPIKE_REACH) {
+            for (int dz = -SPIKE_REACH; dz <= SPIKE_REACH; dz += SPIKE_REACH) {
+                if (!(thicknessAt(l, x + dx, z + dz) >= SPIKE_GROUND)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Blocks from the island's underside to its top at a column of the main body, NaN off the body. */
+    private static double thicknessAt(IslandLayout l, int x, int z) {
+        com.skylore.islands.worldgen.IslandLayout.WarpedPoint w = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
+        double dx = w.wx - l.centerX;
+        double dz = w.wz - l.centerZ;
+        double angle = Math.atan2(dz, dx);
+        double n = Volcano.bodyNorm(l, dx, dz, angle);
+        if (n < 0.0) {
+            return Double.NaN;
+        }
+        double smooth = Math.cos(n * (Math.PI / 2.0));
+        return IslandSurface.top(l, x, z, w.wx, w.wz, n, angle, smooth)
+                + IslandVolume.bottomBase(l, smooth, IslandVolume.surfaceNoise2D(x, z));
     }
 
     /** True where the column of the island's main body has a stalactite hanging under it. */
