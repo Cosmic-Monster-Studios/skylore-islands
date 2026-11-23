@@ -1,0 +1,122 @@
+package com.skylore.islands.worldgen;
+
+import com.skylore.islands.config.SkyloreConfig;
+import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
+import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
+import com.skylore.islands.worldgen.density.OceanBowlContinentalnessDensityFunction;
+
+/**
+ * Which special type, if any, an island has besides volcano and mushroom: shattered, spire, geode or frozen. One roll
+ * from the island's own hash decides, so the answer never depends on query order and an island has at most one type.
+ * Ordinary islands pay one cached int compare.
+ */
+public final class IslandType {
+    public static final int NONE = 0;
+    public static final int SHATTERED = 1;
+    public static final int SPIRE = 2;
+    public static final int GEODE = 3;
+    public static final int FROZEN = 4;
+
+    private static final String[] NAMES = {"none", "shattered", "spire", "geode", "frozen"};
+
+    private static final int MIN_RADIUS_SHATTERED = 70;
+    private static final int MIN_RADIUS_SPIRE = 45;
+    private static final int MIN_RADIUS_GEODE = 60;
+    private static final int MAX_RADIUS_DOME = 120;
+
+    /** The state keeps the type plus one in these low bits; the config generation sits above them. */
+    private static final int STATE_BITS = 3;
+
+    private IslandType() {
+    }
+
+    /** The island's type, one of the constants above. */
+    public static int of(IslandLayout l) {
+        int state = l.islandTypeState;
+        int generation = SkyloreConfig.generation();
+        // A state from another generation (or none yet, 0) is worked out again: a chance may have changed.
+        if (state >>> STATE_BITS != generation) {
+            state = generation << STATE_BITS | (compute(l) + 1);
+            l.islandTypeState = state;
+        }
+        return (state & (1 << STATE_BITS) - 1) - 1;
+    }
+
+    public static boolean isShattered(IslandLayout l) {
+        return of(l) == SHATTERED;
+    }
+
+    public static boolean isSpire(IslandLayout l) {
+        return of(l) == SPIRE;
+    }
+
+    public static boolean isGeode(IslandLayout l) {
+        return of(l) == GEODE;
+    }
+
+    public static boolean isFrozen(IslandLayout l) {
+        return of(l) == FROZEN;
+    }
+
+    /** True for the types that change the island's body, not only its blocks: shattered, spire and geode. */
+    public static boolean reshapesBody(IslandLayout l) {
+        return reshapesBody(of(l));
+    }
+
+    /** True for the types that keep structures and the usual surface features off the island. */
+    public static boolean keepsFeaturesOff(IslandLayout l) {
+        return reshapesBody(of(l));
+    }
+
+    /** The type's lower-case name ("shattered", "spire", "geode", "frozen"), "none" for {@link #NONE}. */
+    public static String name(int type) {
+        return NAMES[type];
+    }
+
+    private static boolean reshapesBody(int type) {
+        return type == SHATTERED || type == SPIRE || type == GEODE;
+    }
+
+    private static int compute(IslandLayout l) {
+        int type = candidate(l);
+        if (reshapesBody(type) && !IslandCentre.ownsItsCentre(l)) {
+            return NONE;
+        }
+        return type;
+    }
+
+    /**
+     * The type the island's roll picks before the covered-centre check drops a body-reshaping one. The first type
+     * in the order shattered, spire, geode, frozen that is eligible and whose own slice of the roll passes wins.
+     */
+    static int candidate(IslandLayout l) {
+        if (l.mega || CellularIslandDensityFunction.usingNetherLayout()
+                || !(l.archetype == 0 || l.archetype == 2 || l.archetype == 3)
+                || (l.cellX == 0 && l.cellZ == 0)
+                || OceanBowlContinentalnessDensityFunction.isMushroomIsland(l)
+                || Volcano.hashRollPasses(l)) {
+            return NONE;
+        }
+        long h = l.cellHash ^ 0x2545F4914F6CDD1DL;
+        h *= 0xC2B2AE3D27D4EB4FL;
+        h ^= h >>> 33;
+        int radius = l.baseRadius;
+        if (radius >= MIN_RADIUS_SHATTERED && passes(h, 0, SkyloreConfig.shatteredChance())) {
+            return SHATTERED;
+        }
+        if (radius >= MIN_RADIUS_SPIRE && radius <= MAX_RADIUS_DOME && SpireIsland.fits(l)
+                && passes(h, 16, SkyloreConfig.spireChance())) {
+            return SPIRE;
+        }
+        if (radius >= MIN_RADIUS_GEODE && radius <= MAX_RADIUS_DOME && GeodeIsland.fits(l)
+                && passes(h, 32, SkyloreConfig.geodeChance())) {
+            return GEODE;
+        }
+        return passes(h, 48, SkyloreConfig.frozenChance()) ? FROZEN : NONE;
+    }
+
+    /** True when the 16-bit slice of {@code h} starting at bit {@code shift} is a multiple of {@code chance}. */
+    private static boolean passes(long h, int shift, int chance) {
+        return chance > 0 && Math.floorMod((h >>> shift) & 0xFFFF, (long) chance) == 0;
+    }
+}

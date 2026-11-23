@@ -30,6 +30,10 @@ public class SkyloreConfig {
         public final ModConfigSpec.BooleanValue relocateStructures;
         public final ModConfigSpec.IntValue mushroomIslandChance;
         public final ModConfigSpec.IntValue volcanoChance;
+        public final ModConfigSpec.IntValue shatteredChance;
+        public final ModConfigSpec.IntValue spireChance;
+        public final ModConfigSpec.IntValue geodeChance;
+        public final ModConfigSpec.IntValue frozenChance;
 
         public final ModConfigSpec.BooleanValue voidFallProtection;
         public final ModConfigSpec.IntValue voidFallRescueY;
@@ -118,6 +122,18 @@ public class SkyloreConfig {
             volcanoChance = builder
                     .comment("One in this many large regular Overworld islands is a volcano with a crater lava lake. 0 disables volcanoes. Applies to newly generated chunks.")
                     .defineInRange("volcanoChance", DEFAULT_VOLCANO_CHANCE, 0, 100000);
+            shatteredChance = builder
+                    .comment("One in this many large regular Overworld islands is shattered: broken into pieces with ore in the cracks. 0 disables shattered islands. Applies to newly generated chunks.")
+                    .defineInRange("shatteredChance", DEFAULT_SHATTERED_CHANCE, 0, 100000);
+            spireChance = builder
+                    .comment("One in this many regular Overworld islands is a spire: a tall rock column with a cache on top. 0 disables spire islands. Applies to newly generated chunks.")
+                    .defineInRange("spireChance", DEFAULT_SPIRE_CHANCE, 0, 100000);
+            geodeChance = builder
+                    .comment("One in this many regular Overworld islands is a geode: a basalt dome around an amethyst chamber. 0 disables geode islands. Applies to newly generated chunks.")
+                    .defineInRange("geodeChance", DEFAULT_GEODE_CHANCE, 0, 100000);
+            frozenChance = builder
+                    .comment("One in this many regular Overworld islands is frozen: snow and ice over a cold biome. 0 disables frozen islands. Applies to newly generated chunks.")
+                    .defineInRange("frozenChance", DEFAULT_FROZEN_CHANCE, 0, 100000);
             builder.pop();
 
             builder.push("gameplay");
@@ -148,6 +164,10 @@ public class SkyloreConfig {
     public static final int DEFAULT_SKY_CACHE_CHANCE = 40;
     public static final int DEFAULT_MUSHROOM_ISLAND_CHANCE = 60;
     public static final int DEFAULT_VOLCANO_CHANCE = 30;
+    public static final int DEFAULT_SHATTERED_CHANCE = 48;
+    public static final int DEFAULT_SPIRE_CHANCE = 36;
+    public static final int DEFAULT_GEODE_CHANCE = 42;
+    public static final int DEFAULT_FROZEN_CHANCE = 52;
 
     /** TEST ONLY: replaces {@link #volcanoChance()} when non-null. */
     private static Integer volcanoChanceOverride;
@@ -155,6 +175,15 @@ public class SkyloreConfig {
     /** TEST ONLY: null clears. */
     public static void setVolcanoChanceOverride(Integer chanceOrNull) {
         volcanoChanceOverride = chanceOrNull;
+        configChanged();
+    }
+
+    /** TEST ONLY: replaces the island type chances (index = IslandType constant, 1 to 4) where non-null. */
+    private static final Integer[] islandTypeChanceOverride = new Integer[5];
+
+    /** TEST ONLY: null clears. {@code type} is an {@code IslandType} constant from SHATTERED to FROZEN. */
+    public static void setIslandTypeChanceOverride(int type, Integer chanceOrNull) {
+        islandTypeChanceOverride[type] = chanceOrNull;
         configChanged();
     }
 
@@ -312,6 +341,38 @@ public class SkyloreConfig {
             return o;
         }
         return loaded() ? SERVER.volcanoChance.get() : DEFAULT_VOLCANO_CHANCE;
+    }
+
+    public static int shatteredChance() {
+        Integer o = islandTypeChanceOverride[1];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.shatteredChance.get() : DEFAULT_SHATTERED_CHANCE;
+    }
+
+    public static int spireChance() {
+        Integer o = islandTypeChanceOverride[2];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.spireChance.get() : DEFAULT_SPIRE_CHANCE;
+    }
+
+    public static int geodeChance() {
+        Integer o = islandTypeChanceOverride[3];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.geodeChance.get() : DEFAULT_GEODE_CHANCE;
+    }
+
+    public static int frozenChance() {
+        Integer o = islandTypeChanceOverride[4];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.frozenChance.get() : DEFAULT_FROZEN_CHANCE;
     }
 
     public static boolean voidFallProtection() {

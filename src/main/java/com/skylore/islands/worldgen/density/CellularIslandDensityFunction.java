@@ -410,6 +410,11 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
          * one generation the answer is a pure function of the layout, so copies on other threads may race and agree.
          */
         public int volcanoState;
+        /**
+         * IslandType.of's cached answer, packed like {@link #volcanoState}: the type plus one in the low three bits
+         * (0 unknown) and the config generation above them.
+         */
+        public int islandTypeState;
         /** Volcano.lavaLevel's cached answer, Integer.MIN_VALUE until computed. */
         public int volcanoLavaLevel = Integer.MIN_VALUE;
         /** Volcano.vents' cached answer, null until computed; a pure function of the layout, so a race is benign. */

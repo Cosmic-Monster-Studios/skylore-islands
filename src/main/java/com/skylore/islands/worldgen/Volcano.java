@@ -312,67 +312,29 @@ public final class Volcano {
     }
 
     private static boolean compute(IslandLayout l) {
-        int chance = SkyloreConfig.volcanoChance();
-        if (chance <= 0 || l.mega || CellularIslandDensityFunction.usingNetherLayout() || l.baseRadius < MIN_BASE_RADIUS
+        if (l.mega || CellularIslandDensityFunction.usingNetherLayout() || l.baseRadius < MIN_BASE_RADIUS
                 || !(l.archetype == 0 || l.archetype == 2 || l.archetype == 3)
                 || (l.cellX == 0 && l.cellZ == 0)
                 || OceanBowlContinentalnessDensityFunction.isMushroomIsland(l)) {
             return false;
         }
-        long h = l.cellHash ^ 0x5DEECE66DL;
-        h *= 0xC2B2AE3D27D4EB4FL;
-        h ^= h >>> 33;
-        return Math.floorMod(h, (long) chance) == 0 && riseOf(l) >= MIN_RISE && ownsItsCentre(l);
+        return hashRollPasses(l) && riseOf(l) >= MIN_RISE && IslandCentre.ownsItsCentre(l);
     }
 
     /**
-     * True unless another island's main body covers the block column at this island's centre: then that body buries the
-     * crater, so the island is no volcano. Another island's islets and satellites don't count; they are small, and the
-     * crater's water columns carry their own lava flag wherever another island reaches in.
-     *
-     * <p>Only the bodies' outlines are read (the 3x3 layouts around the column, then the far ones that reach it), never
-     * the full column lookup: its waterfall ledges read feature sites, whose build asks whether the island is a volcano,
-     * so it would come back here before an answer exists, and its shared per-thread arrays may be mid-use further up.
+     * The hash part of the volcano choice alone: true when this island's roll against {@code volcanoChance} comes up,
+     * whatever its eligibility or whether another island's body later buries its centre. Other island types skip
+     * every island this passes, so they never need the full answer and its neighbour scan.
      */
-    private static boolean ownsItsCentre(IslandLayout l) {
-        int cellSize = SkyloreConfig.cellSize();
-        int minAlt = SkyloreConfig.minIslandAltitude();
-        int maxAlt = SkyloreConfig.maxIslandAltitude();
-        int minRad = SkyloreConfig.minIslandRadius();
-        int maxRad = SkyloreConfig.maxIslandRadius();
-        long[] col = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
-        int x = (int) col[0];
-        int z = (int) col[1];
-        double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
-        double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
-        int cellX = Math.floorDiv((int) wx, cellSize);
-        int cellZ = Math.floorDiv((int) wz, cellSize);
-        for (int ox = -1; ox <= 1; ox++) {
-            for (int oz = -1; oz <= 1; oz++) {
-                IslandLayout other = com.skylore.islands.worldgen.IslandLayout.layoutForCell(cellX + ox, cellZ + oz,
-                        cellSize, minAlt, maxAlt, minRad, maxRad);
-                if (other != null && bodyCovers(other, l, wx, wz)) {
-                    return false;
-                }
-            }
-        }
-        for (IslandLayout other : com.skylore.islands.worldgen.IslandLayout.farLayoutsForCell(cellX, cellZ,
-                cellSize, minAlt, maxAlt, minRad, maxRad)) {
-            if (bodyCovers(other, l, wx, wz)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /** True when {@code other}, a different island from {@code l}, has warped point (wx, wz) on its main body. */
-    private static boolean bodyCovers(IslandLayout other, IslandLayout l, double wx, double wz) {
-        if (other.cellX == l.cellX && other.cellZ == l.cellZ) {
+    public static boolean hashRollPasses(IslandLayout l) {
+        int chance = SkyloreConfig.volcanoChance();
+        if (chance <= 0) {
             return false;
         }
-        double dx = wx - other.centerX;
-        double dz = wz - other.centerZ;
-        return bodyNorm(other, dx, dz, Math.atan2(dz, dx)) >= 0.0;
+        long h = l.cellHash ^ 0x5DEECE66DL;
+        h *= 0xC2B2AE3D27D4EB4FL;
+        h ^= h >>> 33;
+        return Math.floorMod(h, (long) chance) == 0;
     }
 
     static double riseOf(IslandLayout l) {
