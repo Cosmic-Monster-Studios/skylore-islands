@@ -752,12 +752,199 @@ class GeodeIslandTest {
         assertTrue(dome > 50, "dome columns " + dome);
     }
 
+    /**
+     * A chunk of the real terrain as the surface rules leave it: stone, with {@code surface} on every block that has air
+     * over it, the chamber floor included. {@code tops} gets each column's highest solid y (index dx * 16 + dz).
+     */
+    private static net.minecraft.world.level.chunk.ProtoChunk surfacedChunk(net.minecraft.world.level.ChunkPos pos,
+            BlockState surface, int minY, int maxY, int[] tops) {
+        net.minecraft.world.level.chunk.ProtoChunk chunk = new net.minecraft.world.level.chunk.ProtoChunk(pos,
+                net.minecraft.world.level.chunk.UpgradeData.EMPTY,
+                net.minecraft.world.level.LevelHeightAccessor.create(TerrainProbe.MIN_Y, TerrainProbe.HEIGHT), plainsOnly(), null);
+        net.minecraft.core.BlockPos.MutableBlockPos p = new net.minecraft.core.BlockPos.MutableBlockPos();
+        for (int dx = 0; dx < 16; dx++) {
+            for (int dz = 0; dz < 16; dz++) {
+                int x = pos.getMinBlockX() + dx;
+                int z = pos.getMinBlockZ() + dz;
+                int top = Integer.MIN_VALUE;
+                boolean solidAbove = false;
+                for (int y = maxY; y >= minY; y--) {
+                    boolean solid = TerrainProbe.solid(x, y, z);
+                    if (solid) {
+                        chunk.setBlockState(p.set(x, y, z), solidAbove ? Blocks.STONE.defaultBlockState() : surface, false);
+                        top = Math.max(top, y);
+                    }
+                    solidAbove = solid;
+                }
+                tops[dx * 16 + dz] = top;
+            }
+        }
+        primeSurface(chunk);
+        return chunk;
+    }
+
+    /** paint with the game's dirt and stone tags bound, as they are in a world. */
+    private static void paintTagged(net.minecraft.world.level.chunk.ProtoChunk chunk) {
+        @SuppressWarnings("unchecked")
+        net.minecraft.core.MappedRegistry<net.minecraft.world.level.block.Block> blocks =
+                (net.minecraft.core.MappedRegistry<net.minecraft.world.level.block.Block>) net.minecraft.core.registries.BuiltInRegistries.BLOCK;
+        blocks.bindTags(Map.of(
+                net.minecraft.tags.BlockTags.DIRT, List.of(Blocks.GRASS_BLOCK.builtInRegistryHolder(), Blocks.DIRT.builtInRegistryHolder()),
+                net.minecraft.tags.BlockTags.BASE_STONE_OVERWORLD, List.of(Blocks.STONE.builtInRegistryHolder(), Blocks.TUFF.builtInRegistryHolder())));
+        try {
+            IslandTypeSurface.paint(chunk);
+        } finally {
+            blocks.resetTags();
+        }
+    }
+
+    private static void primeSurface(net.minecraft.world.level.chunk.ProtoChunk chunk) {
+        net.minecraft.world.level.levelgen.Heightmap.primeHeightmaps(chunk,
+                java.util.EnumSet.of(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG));
+    }
+
+    /**
+     * Every solid block of {@code l}'s columns in a {@link #surfacedChunk} after paint: the type's block where it wants
+     * one (top layers from the top block down, the lining under them), the surface or stone it had everywhere else.
+     */
+    private static void assertPainted(net.minecraft.world.level.chunk.ProtoChunk chunk, IslandLayout l, BlockState surface,
+            int minY, int[] tops) {
+        net.minecraft.world.level.ChunkPos pos = chunk.getPos();
+        net.minecraft.core.BlockPos.MutableBlockPos p = new net.minecraft.core.BlockPos.MutableBlockPos();
+        int painted = 0;
+        for (int dx = 0; dx < 16; dx++) {
+            for (int dz = 0; dz < 16; dz++) {
+                int x = pos.getMinBlockX() + dx;
+                int z = pos.getMinBlockZ() + dz;
+                int top = tops[dx * 16 + dz];
+                IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                if (top <= minY || at == null || at.cellX != l.cellX || at.cellZ != l.cellZ) {
+                    continue;
+                }
+                GeodeIsland.Column c = GeodeIsland.column(l, x, z);
+                for (int y = minY; y <= top; y++) {
+                    if (!TerrainProbe.solid(x, y, z)) {
+                        continue;
+                    }
+                    BlockState had = TerrainProbe.solid(x, y + 1, z) ? Blocks.STONE.defaultBlockState() : surface;
+                    int depth = top - y;
+                    BlockState want = depth < GeodeIsland.TOP_LAYERS ? GeodeIsland.surfaceBlock(l, x, y, z, depth)
+                            : c == null ? null : c.blockAt(x, y, z);
+                    assertEquals(want != null ? want : had, chunk.getBlockState(p.set(x, y, z)),
+                            surface.getBlock() + " ground, y " + y + " at " + x + "," + z);
+                    painted += want != null && depth == 0 ? 1 : 0;
+                }
+            }
+        }
+        assertTrue(painted > 0, "no top painted over " + surface.getBlock());
+    }
+
+    /** The budding blocks of {@code l} inside the chunk, as their count; each must be budding amethyst after paint. */
+    private static int assertBudding(net.minecraft.world.level.chunk.ProtoChunk chunk, IslandLayout l, BlockState surface) {
+        net.minecraft.core.BlockPos.MutableBlockPos p = new net.minecraft.core.BlockPos.MutableBlockPos();
+        int[] s = GeodeIsland.buddingSites(l);
+        int found = 0;
+        for (int i = 0; i < s.length; i += 3) {
+            if (Math.floorDiv(s[i], 16) == chunk.getPos().x && Math.floorDiv(s[i + 2], 16) == chunk.getPos().z) {
+                assertEquals(Blocks.BUDDING_AMETHYST.defaultBlockState(), chunk.getBlockState(p.set(s[i], s[i + 1], s[i + 2])),
+                        "budding under " + surface.getBlock() + " at " + s[i] + "," + s[i + 1] + "," + s[i + 2]);
+                found++;
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Snowy biomes leave snow block on the dome and the chamber floor: paint still lays the dome's shell and the
+     * chamber's lining over it, and every budding block the layout picks is there.
+     */
+    @Test
+    void paintCoversSnowyGround() {
+        BlockState snow = Blocks.SNOW_BLOCK.defaultBlockState();
+        IslandLayout l = sample().get(SEALED_SAMPLE / 2);
+        int[] s = GeodeIsland.buddingSites(l);
+        int minY = l.altitude - 20;
+        int maxY = Math.min(TerrainProbe.MAX_Y - 2, l.altitude + 130);
+        java.util.Set<Long> done = new java.util.HashSet<>();
+        int budding = 0;
+        for (int i = 0; i < s.length; i += 3) {
+            net.minecraft.world.level.ChunkPos pos = new net.minecraft.world.level.ChunkPos(Math.floorDiv(s[i], 16), Math.floorDiv(s[i + 2], 16));
+            if (!done.add(pos.toLong())) {
+                continue;
+            }
+            int[] tops = new int[256];
+            net.minecraft.world.level.chunk.ProtoChunk chunk = surfacedChunk(pos, snow, minY, maxY, tops);
+            paintTagged(chunk);
+            assertPainted(chunk, l, snow, minY, tops);
+            budding += assertBudding(chunk, l, snow);
+        }
+        assertEquals(GeodeIsland.buddingCount(l), budding);
+        assertTrue(budding >= 6 && budding <= 16, "budding " + budding);
+    }
+
+    /** Badlands and desert tops (red sand, terracotta) get the shell and the lining too. */
+    @Test
+    void paintCoversRedSandAndTerracotta() {
+        IslandLayout l = sample().get(SEALED_SAMPLE / 2);
+        int[] s = GeodeIsland.buddingSites(l);
+        net.minecraft.world.level.ChunkPos pos = new net.minecraft.world.level.ChunkPos(Math.floorDiv(s[0], 16), Math.floorDiv(s[2], 16));
+        int minY = l.altitude - 20;
+        int maxY = Math.min(TerrainProbe.MAX_Y - 2, l.altitude + 130);
+        for (BlockState surface : new BlockState[] {Blocks.RED_SAND.defaultBlockState(), Blocks.TERRACOTTA.defaultBlockState()}) {
+            int[] tops = new int[256];
+            net.minecraft.world.level.chunk.ProtoChunk chunk = surfacedChunk(pos, surface, minY, maxY, tops);
+            paintTagged(chunk);
+            assertPainted(chunk, l, surface, minY, tops);
+            assertTrue(assertBudding(chunk, l, surface) > 0);
+        }
+    }
+
+    /** A column with fluid on top keeps its top layers as they were. */
+    @Test
+    void fluidOnTopLeavesTheTopAlone() {
+        BlockState snow = Blocks.SNOW_BLOCK.defaultBlockState();
+        IslandLayout l = sample().get(SEALED_SAMPLE / 2);
+        int[] s = GeodeIsland.buddingSites(l);
+        net.minecraft.world.level.ChunkPos pos = new net.minecraft.world.level.ChunkPos(Math.floorDiv(s[0], 16), Math.floorDiv(s[2], 16));
+        int minY = l.altitude - 20;
+        int maxY = Math.min(TerrainProbe.MAX_Y - 2, l.altitude + 130);
+        int[] tops = new int[256];
+        net.minecraft.world.level.chunk.ProtoChunk chunk = surfacedChunk(pos, snow, minY, maxY, tops);
+        net.minecraft.core.BlockPos.MutableBlockPos p = new net.minecraft.core.BlockPos.MutableBlockPos();
+        List<int[]> wet = new ArrayList<>();
+        for (int dx = 0; dx < 16; dx += 3) {
+            for (int dz = 0; dz < 16; dz += 3) {
+                int x = pos.getMinBlockX() + dx;
+                int z = pos.getMinBlockZ() + dz;
+                int top = tops[dx * 16 + dz];
+                if (top > minY && GeodeIsland.surfaceBlock(l, x, top, z, 0) != null
+                        && TerrainProbe.solid(x, top - 1, z) && TerrainProbe.solid(x, top - 2, z)) {
+                    chunk.setBlockState(p.set(x, top, z), Blocks.WATER.defaultBlockState(), false);
+                    wet.add(new int[] {x, top, z});
+                }
+            }
+        }
+        assertFalse(wet.isEmpty());
+        primeSurface(chunk);
+        paintTagged(chunk);
+        for (int[] w : wet) {
+            String at = w[0] + "," + w[2];
+            assertEquals(Blocks.WATER.defaultBlockState(), chunk.getBlockState(p.set(w[0], w[1], w[2])), at);
+            for (int depth = 1; depth < GeodeIsland.TOP_LAYERS; depth++) {
+                assertEquals(Blocks.STONE.defaultBlockState(), chunk.getBlockState(p.set(w[0], w[1] - depth, w[2])),
+                        "depth " + depth + " at " + at);
+            }
+        }
+    }
+
     @Test
     void springsSkippedOnGeodeAndShattered() {
         String[] skipped = {"minecraft:spring_water", "minecraft:spring_lava", "minecraft:spring_lava_frozen",
                 "minecraft:lake_lava_underground", "minecraft:lake_lava_surface", "minecraft:amethyst_geode",
                 // Any spring, other mods' too.
-                "biomesoplenty:spring_lava_nether", "somemod:hot_spring_water"};
+                "biomesoplenty:spring_lava_nether", "somemod:hot_spring_water",
+                // Any geode, other mods' too.
+                "spectrum:topaz_geode", "spectrum:citrine_geode"};
         for (String id : skipped) {
             ResourceLocation rl = ResourceLocation.parse(id);
             assertTrue(IslandType.keepsOffBody(rl, IslandType.GEODE), id);
@@ -766,7 +953,8 @@ class GeodeIslandTest {
             assertFalse(IslandType.keepsOffBody(rl, IslandType.SPIRE), id);
             assertFalse(IslandType.keepsOffBody(rl, IslandType.NONE), id);
         }
-        for (String id : new String[] {"minecraft:ore_diamond", "minecraft:trees_plains", "minecraft:lake_water"}) {
+        for (String id : new String[] {"minecraft:ore_diamond", "minecraft:trees_plains", "minecraft:lake_water",
+                "spectrum:topaz_ore", "minecraft:ice_spike"}) {
             assertFalse(IslandType.keepsOffBody(ResourceLocation.parse(id), IslandType.GEODE), id);
         }
         assertFalse(IslandType.keepsOffBody(null, IslandType.GEODE));

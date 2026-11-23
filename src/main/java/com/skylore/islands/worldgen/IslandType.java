@@ -81,8 +81,8 @@ public final class IslandType {
 
     /**
      * Placed features kept off shattered and geode bodies: springs and lava lakes would pour into cracks and chambers,
-     * and a vanilla geode would hollow the shell. Besides these, any placed feature whose path names a spring (other
-     * mods' springs included) is kept off too.
+     * and a vanilla geode would hollow the shell. Besides these, any placed feature whose path names a spring or a geode
+     * (other mods' springs and geodes included, such as Spectrum's topaz geode) is kept off too.
      */
     private static final java.util.Set<String> OFF_BROKEN_BODY = java.util.Set.of(
             "minecraft:spring_water",
@@ -94,7 +94,11 @@ public final class IslandType {
 
     /** Whether the placed feature with this id is one ever kept off a typed body; null (unregistered) never is. */
     public static boolean listedOffBody(net.minecraft.resources.ResourceLocation id) {
-        return id != null && (OFF_BROKEN_BODY.contains(id.toString()) || id.getPath().contains("spring"));
+        if (id == null) {
+            return false;
+        }
+        String path = id.getPath();
+        return OFF_BROKEN_BODY.contains(id.toString()) || path.contains("spring") || path.contains("geode");
     }
 
     /** True for the types whose bodies keep every {@link #listedOffBody} feature off: shattered and geode. */

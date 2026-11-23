@@ -85,8 +85,8 @@ public final class IslandTypeSurface {
             int top, int minY) {
         for (int depth = 0; depth < DEPTHS && top - depth >= minY; depth++) {
             pos.set(x, top - depth, z);
-            if (!isNaturalGround(chunk.getBlockState(pos))) {
-                // Fluid or anything else on top leaves the column alone.
+            if (!isGround(chunk.getBlockState(pos))) {
+                // Fluid on top leaves the column alone.
                 if (depth == 0) {
                     return;
                 }
@@ -107,7 +107,7 @@ public final class IslandTypeSurface {
     }
 
     /**
-     * A geode column's chamber lining, from under the chamber floor up to the top layers: every natural block gets the
+     * A geode column's chamber lining, from under the chamber floor up to the top layers: every ground block gets the
      * shell's block for its position. Columns away from the chamber return after one check.
      */
     private static void paintChamber(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
@@ -119,7 +119,7 @@ public final class IslandTypeSurface {
         int highest = Math.min(top - GeodeIsland.TOP_LAYERS, column.topY());
         for (int y = Math.max(minY, column.liningBottomY()); y <= highest; y++) {
             pos.set(x, y, z);
-            if (!isNaturalGround(chunk.getBlockState(pos))) {
+            if (!isGround(chunk.getBlockState(pos))) {
                 continue;
             }
             BlockState paint = column.blockAt(x, y, z);
@@ -165,7 +165,7 @@ public final class IslandTypeSurface {
         int bottom = y + 1;
         for (int height = 0; height < UNDERSIDE && bottom + height <= top; height++) {
             pos.set(x, bottom + height, z);
-            if (!isNaturalGround(chunk.getBlockState(pos))) {
+            if (!isGround(chunk.getBlockState(pos))) {
                 continue;
             }
             BlockState paint = blockFor(type, l, x, bottom + height, z, -1, height);
@@ -180,8 +180,12 @@ public final class IslandTypeSurface {
         return l != null && IslandType.of(l) != IslandType.NONE;
     }
 
-    private static boolean isNaturalGround(BlockState state) {
-        return state.is(BlockTags.DIRT) || state.is(BlockTags.BASE_STONE_OVERWORLD)
-                || state.is(Blocks.GRAVEL) || state.is(Blocks.SAND);
+    /**
+     * Paint runs at the end of buildSurface, when the chunk holds only noise terrain and what the surface rules laid on
+     * it (no features, structures or carvers yet), so every solid block is ground: snow block, red sand, terracotta and
+     * other mods' surface blocks as much as dirt and stone.
+     */
+    private static boolean isGround(BlockState state) {
+        return !state.isAir() && state.getFluidState().isEmpty();
     }
 }
