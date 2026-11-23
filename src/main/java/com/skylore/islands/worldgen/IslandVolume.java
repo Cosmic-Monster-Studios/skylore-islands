@@ -22,7 +22,9 @@ public final class IslandVolume {
     }
 
     public static double compute(int x, int y, int z, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
-        if (y < minAlt - IslandLayout.Y_PAD_BELOW || y > maxAlt + IslandLayout.Y_PAD_ABOVE) {
+        // A spire can stand over maxAlt's pad when maxAlt is set low; the second compare runs only up there.
+        if (y < minAlt - IslandLayout.Y_PAD_BELOW
+                || (y > maxAlt + IslandLayout.Y_PAD_ABOVE && y > SpireIsland.CEILING + (int) FADE_BLOCKS)) {
             return -1.0;
         }
 
@@ -124,12 +126,24 @@ public final class IslandVolume {
                 contrib.setNoiseScale(IslandFeatures.noiseDamping(layout, x, z, wx, wz));
                 contrib.deepRamp = Math.max(rimDeepRamp(normDist), IslandFeatures.deepRamp(layout, x, z));
                 IslandFeatures.carve(layout, x, z, contrib.topThickness, contrib);
-                if (IslandType.isGeode(layout)) {
+                int type = IslandType.of(layout);
+                if (type == IslandType.GEODE) {
                     contrib.chamber = GeodeIsland.chamberFor(layout, x, z, normDist, effectiveRadius, contrib.topThickness);
                     if (contrib.chamber != null) {
                         // Full density through the middle of the column, as at the rim: the plain profile thins to
                         // about 0.1 a few blocks under a tall top, where noise alone would hole the chamber's roof.
                         contrib.deepRamp = 1.0;
+                    }
+                } else if (type == IslandType.SPIRE) {
+                    // The column stands far over the usual pad; its ledge and fade must stay inside the contrib's band.
+                    contrib.maxY = Math.max(contrib.maxY, SpireIsland.reachTopY(layout));
+                    maxY = Math.max(maxY, contrib.maxY);
+                    if (SpireIsland.inColumn(layout, x, z)) {
+                        // Full density through the column's middle: under a top this tall the plain profile is about
+                        // 0.06 halfway up, where noise alone would hole the walls.
+                        contrib.deepRamp = 1.0;
+                        contrib.setNoiseScale(Math.min(contrib.noiseScale, SpireIsland.noiseScale(layout, x, z)));
+                        SpireIsland.fillLedges(contrib, layout, x, z);
                     }
                 }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
@@ -526,18 +540,18 @@ public final class IslandVolume {
         if (!IslandLayout.isLargeLand(layout)) {
             return false;
         }
-        // A geode's dome takes the middle of the island, where the arch would cut through its chamber.
+        // A geode's dome or a spire's column takes the middle of the island, where the arch would cut through it.
         return (Math.floorMod(layout.cellHash >> 13, 7) == 0
-                || Math.floorMod(layout.cellHash >> 28, 15) == 0) && !IslandType.isGeode(layout);
+                || Math.floorMod(layout.cellHash >> 28, 15) == 0) && !IslandType.keepsArchAndShelfOff(layout);
     }
 
     public static boolean hasHangingShelf(CellularIslandDensityFunction.IslandLayout layout) {
         if (!IslandLayout.isLargeLand(layout)) {
             return false;
         }
-        // The shelf's gap would hollow the floor under a geode's chamber.
+        // The shelf's gap would hollow the floor under a geode's chamber or the foot of a spire's column.
         return (Math.floorMod(layout.cellHash >> 15, 8) == 0
-                || Math.floorMod(layout.cellHash >> 27, 15) == 0) && !IslandType.isGeode(layout);
+                || Math.floorMod(layout.cellHash >> 27, 15) == 0) && !IslandType.keepsArchAndShelfOff(layout);
     }
 
     public static boolean hasTwinPeak(CellularIslandDensityFunction.IslandLayout layout) {

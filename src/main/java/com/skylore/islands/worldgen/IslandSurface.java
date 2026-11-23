@@ -79,9 +79,15 @@ public final class IslandSurface {
             double cone = Volcano.coneTop(layout, c, normDist, angle, smoothHoriz, topSurfaceNoise + macroNoise * 0.5);
             return Volcano.underCeiling(layout, normDist < c ? cone : applyVolcanoSteps(x, z, cone, smoothHoriz, normDist, c));
         }
-        if (IslandType.isGeode(layout)) {
+        int type = IslandType.of(layout);
+        if (type == IslandType.GEODE) {
             // The dome replaces ridge, twin peak and terrace; the ring round it keeps the plain top with steps.
             return GeodeIsland.top(layout, normDist, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+        }
+        if (type == IslandType.SPIRE) {
+            // The column replaces ridge, twin peak and terrace; the skirt keeps the plain top with plain steps.
+            return SpireIsland.top(layout, normDist, angle, x, z,
+                    SpireIsland.plainTop(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z));
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;

@@ -439,6 +439,12 @@ public final class IslandLayout {
         return layout != null && layout.archetype == 4;
     }
 
+    /** Top of the Y band an island's columns can reach: Y_PAD_ABOVE over the altitude, or a spire's top. */
+    static int padTopY(CellularIslandDensityFunction.IslandLayout layout) {
+        int top = layout.altitude + Y_PAD_ABOVE;
+        return IslandType.isSpire(layout) ? Math.max(top, SpireIsland.reachTopY(layout)) : top;
+    }
+
     /** Inclusive block Y-band covering sampled island columns in this chunk, or null. */
     public static int[] sampleIslandYBand(int chunkX, int chunkZ) {
         int x0 = chunkX << 4;
@@ -452,13 +458,13 @@ public final class IslandLayout {
                     continue;
                 }
                 minY = Math.min(minY, layout.altitude - Y_PAD_BELOW);
-                maxY = Math.max(maxY, layout.altitude + Y_PAD_ABOVE);
+                maxY = Math.max(maxY, padTopY(layout));
             }
         }
         CellularIslandDensityFunction.IslandLayout corner = layoutContaining(x0 + 15, z0 + 15);
         if (corner != null) {
             minY = Math.min(minY, corner.altitude - Y_PAD_BELOW);
-            maxY = Math.max(maxY, corner.altitude + Y_PAD_ABOVE);
+            maxY = Math.max(maxY, padTopY(corner));
         }
         if (minY == Integer.MAX_VALUE) {
             CellularIslandDensityFunction.IslandLayout islet = isletLayoutNearChunk(chunkX, chunkZ);

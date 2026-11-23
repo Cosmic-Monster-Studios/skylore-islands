@@ -117,6 +117,12 @@ public final class IslandType {
         return type != NONE && FrozenIsland.onBody(l, x, z) ? type : NONE;
     }
 
+    /** True for the types whose middle holds no through-arch or hanging shelf: geode and spire. */
+    public static boolean keepsArchAndShelfOff(IslandLayout l) {
+        int type = of(l);
+        return type == GEODE || type == SPIRE;
+    }
+
     /** The type's lower-case name ("shattered", "spire", "geode", "frozen"), "none" for {@link #NONE}. */
     public static String name(int type) {
         return NAMES[type];
@@ -153,8 +159,9 @@ public final class IslandType {
         if (radius >= MIN_RADIUS_SHATTERED && passes(h, 0, SkyloreConfig.shatteredChance())) {
             return SHATTERED;
         }
-        if (radius >= MIN_RADIUS_SPIRE && radius <= MAX_RADIUS_DOME && SpireIsland.fits(l)
-                && passes(h, 16, SkyloreConfig.spireChance())) {
+        // The roll before fits: a spire's fit samples the warp round its foot.
+        if (radius >= MIN_RADIUS_SPIRE && radius <= MAX_RADIUS_DOME && passes(h, 16, SkyloreConfig.spireChance())
+                && SpireIsland.fits(l)) {
             return SPIRE;
         }
         if (radius >= MIN_RADIUS_GEODE && radius <= MAX_RADIUS_DOME && GeodeIsland.fits(l)

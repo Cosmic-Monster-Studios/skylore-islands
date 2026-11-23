@@ -126,7 +126,7 @@ public class SkyloreConfig {
                     .comment("One in this many large regular Overworld islands is shattered: broken into pieces with ore in the cracks. 0 disables shattered islands. Applies to newly generated chunks.")
                     .defineInRange("shatteredChance", DEFAULT_SHATTERED_CHANCE, 0, 100000);
             spireChance = builder
-                    .comment("One in this many regular Overworld islands is a spire: a tall rock column with a cache on top. 0 disables spire islands. Applies to newly generated chunks.")
+                    .comment("One in this many regular Overworld islands with room for one is a spire: a tall rock column with a cache on top. 0 disables spire islands. Applies to newly generated chunks.")
                     .defineInRange("spireChance", DEFAULT_SPIRE_CHANCE, 0, 100000);
             geodeChance = builder
                     .comment("One in this many regular Overworld islands is a geode: a basalt dome around an amethyst chamber. 0 disables geode islands. Applies to newly generated chunks.")
@@ -165,7 +165,7 @@ public class SkyloreConfig {
     public static final int DEFAULT_MUSHROOM_ISLAND_CHANCE = 60;
     public static final int DEFAULT_VOLCANO_CHANCE = 30;
     public static final int DEFAULT_SHATTERED_CHANCE = 48;
-    public static final int DEFAULT_SPIRE_CHANCE = 36;
+    public static final int DEFAULT_SPIRE_CHANCE = 14;
     public static final int DEFAULT_GEODE_CHANCE = 42;
     public static final int DEFAULT_FROZEN_CHANCE = 52;
 

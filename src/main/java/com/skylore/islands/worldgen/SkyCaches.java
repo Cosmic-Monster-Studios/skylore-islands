@@ -25,15 +25,21 @@ import net.minecraft.world.level.storage.loot.LootTable;
  * Buried Sky Caches on islets and satellites. One in {@link SkyloreConfig#skyCacheChance()} small
  * islands gets one, under its warped centre, with a lantern post on the surface above.
  * The chunk holding the unwarped centre places it, so each cache is placed exactly once.
+ * Every spire also gets one, under the centre of its top, with the {@link #SPIRE_CACHE_LOOT} table.
  */
 public final class SkyCaches {
 
     public static final ResourceKey<LootTable> SKY_CACHE_LOOT = ResourceKey.create(Registries.LOOT_TABLE,
             ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "chests/sky_cache"));
 
+    /** The cache on a spire's top: one per spire, a better table than the islets'. */
+    public static final ResourceKey<LootTable> SPIRE_CACHE_LOOT = ResourceKey.create(Registries.LOOT_TABLE,
+            ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "chests/spire_cache"));
+
     private static final long CACHE_SALT = 0x5C1CAC4EL;
     private static final int KIND_ISLET = 1;
     private static final int KIND_SATELLITE = 2;
+    private static final int KIND_SPIRE = 3;
     /** Cache sits this far under the island surface. */
     private static final int BURY_DEPTH = 3;
     /** Unwarp must land within this many blocks of the warped centre (squared, x1000). */
@@ -56,19 +62,53 @@ public final class SkyCaches {
         return Math.floorMod(h, chance) == 0 && !Volcano.onBodyWarped(layout, wx, wz);
     }
 
+    /** Where a spire's cache goes, block x, y, z (y its top block, the cache buried under it); null for any other island. */
+    public static int[] spireCacheSite(CellularIslandDensityFunction.IslandLayout layout) {
+        return IslandType.isSpire(layout) ? SpireIsland.topCentre(layout) : null;
+    }
+
+    /** {@link #spireCacheSite} when the chunk at (chunkX, chunkZ) holds it, else null: exactly one chunk places it. */
+    public static int[] spireCacheIn(CellularIslandDensityFunction.IslandLayout layout, int chunkX, int chunkZ) {
+        int[] site = spireCacheSite(layout);
+        return site != null && (site[0] >> 4) == chunkX && (site[2] >> 4) == chunkZ ? site : null;
+    }
+
     /** Runs after biome decoration of an ISLAND chunk; layout salt must be bound for this level. */
     public static void decorate(WorldGenLevel level, ChunkAccess chunk) {
-        int chance = SkyloreConfig.skyCacheChance();
-        if (chance <= 0 || !IslandsApi.hasIslands(level.getLevel())) {
-            return;
-        }
-        if (CellularIslandDensityFunction.usingNetherLayout() && !SkyloreConfig.skyCacheInNether()) {
+        if (!IslandsApi.hasIslands(level.getLevel())) {
             return;
         }
         ChunkPos pos = chunk.getPos();
         int cellSize = SkyloreConfig.cellSize();
         int x0 = pos.getMinBlockX();
         int z0 = pos.getMinBlockZ();
+        IslandLayout.WarpedPoint center = IslandLayout.warpedPoint(x0 + 8, z0 + 8, cellSize);
+        int minAlt = SkyloreConfig.minIslandAltitude();
+        int maxAlt = SkyloreConfig.maxIslandAltitude();
+        int minRad = SkyloreConfig.minIslandRadius();
+        int maxRad = SkyloreConfig.maxIslandRadius();
+        int far = IslandLayout.farLayoutsForCell(center.cellX, center.cellZ, cellSize, minAlt, maxAlt, minRad, maxRad).length;
+        CellularIslandDensityFunction.IslandLayout[] nearby = new CellularIslandDensityFunction.IslandLayout[IslandLayout.INNER_CELLS + far];
+        int n = IslandLayout.collectNearbyLayouts(nearby, center.cellX, center.cellZ, cellSize, minAlt, maxAlt, minRad, maxRad);
+
+        // The spire's cache is its reward, so it does not follow skyCacheChance: it is placed even when that is 0.
+        for (int i = 0; i < n; i++) {
+            int[] site = spireCacheIn(nearby[i], pos.x, pos.z);
+            if (site != null) {
+                int groundY = findGround(chunk, site[0], site[2], site[1]);
+                // Paint or a modded block on the summit the ground list does not know: the designed top is still rock.
+                place(level, chunk, nearby[i], site[0], site[2], groundY == Integer.MIN_VALUE ? site[1] : groundY,
+                        KIND_SPIRE, 0, SPIRE_CACHE_LOOT);
+            }
+        }
+
+        int chance = SkyloreConfig.skyCacheChance();
+        if (chance <= 0) {
+            return;
+        }
+        if (CellularIslandDensityFunction.usingNetherLayout() && !SkyloreConfig.skyCacheInNether()) {
+            return;
+        }
 
         double minWx = Double.MAX_VALUE;
         double minWz = Double.MAX_VALUE;
@@ -87,14 +127,6 @@ public final class SkyCaches {
         maxWx += 4.0;
         maxWz += 4.0;
 
-        IslandLayout.WarpedPoint center = IslandLayout.warpedPoint(x0 + 8, z0 + 8, cellSize);
-        int minAlt = SkyloreConfig.minIslandAltitude();
-        int maxAlt = SkyloreConfig.maxIslandAltitude();
-        int minRad = SkyloreConfig.minIslandRadius();
-        int maxRad = SkyloreConfig.maxIslandRadius();
-        int far = IslandLayout.farLayoutsForCell(center.cellX, center.cellZ, cellSize, minAlt, maxAlt, minRad, maxRad).length;
-        CellularIslandDensityFunction.IslandLayout[] nearby = new CellularIslandDensityFunction.IslandLayout[IslandLayout.INNER_CELLS + far];
-        int n = IslandLayout.collectNearbyLayouts(nearby, center.cellX, center.cellZ, cellSize, minAlt, maxAlt, minRad, maxRad);
         for (int i = 0; i < n; i++) {
             CellularIslandDensityFunction.IslandLayout layout = nearby[i];
             double[] islets = layout.islets;
@@ -135,6 +167,12 @@ public final class SkyCaches {
         if (groundY == Integer.MIN_VALUE) {
             return;
         }
+        place(level, chunk, layout, x, z, groundY, kind, index, SKY_CACHE_LOOT);
+    }
+
+    /** Buries a cache BURY_DEPTH under the ground block at (x, groundY, z), with a lantern post over it. */
+    private static void place(WorldGenLevel level, ChunkAccess chunk, CellularIslandDensityFunction.IslandLayout layout,
+            int x, int z, int groundY, int kind, int index, ResourceKey<LootTable> loot) {
         BlockPos cachePos = new BlockPos(x, groundY - BURY_DEPTH, z);
         if (chunk.getBlockState(cachePos.below()).isAir()) {
             cachePos = cachePos.above();
@@ -145,7 +183,7 @@ public final class SkyCaches {
         BlockState cache = SkyloreBlocks.SKY_CACHE.get().defaultBlockState()
                 .setValue(WreckContainerBlock.FACING, FACINGS[random.nextInt(FACINGS.length)]);
         level.setBlock(cachePos, cache, 2);
-        RandomizableContainer.setBlockEntityLootTable(level, random, cachePos, SKY_CACHE_LOOT);
+        RandomizableContainer.setBlockEntityLootTable(level, random, cachePos, loot);
 
         BlockPos post = new BlockPos(x, groundY + 1, z);
         if (chunk.getBlockState(post).canBeReplaced() && chunk.getBlockState(post.above()).canBeReplaced()) {
