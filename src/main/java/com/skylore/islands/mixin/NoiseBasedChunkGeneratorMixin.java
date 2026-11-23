@@ -265,11 +265,13 @@ public abstract class NoiseBasedChunkGeneratorMixin implements IslandLayoutBinde
 
     /**
      * Volcano cones take the volcano biome from Biomes O' Plenty when it is installed. The resolver is wrapped, not
-     * replaced, so every other column still gets whatever the biome source and other mods' wraps decide.
+     * replaced, so every other column still gets whatever the biome source and other mods' wraps decide. The biome is
+     * only looks, so if another mod has replaced the call outright the wrap is skipped rather than stopping the game.
      */
     @WrapOperation(method = "doCreateBiomes",
             at = @At(value = "INVOKE",
-                    target = "Lnet/minecraft/world/level/chunk/ChunkAccess;fillBiomesFromNoise(Lnet/minecraft/world/level/biome/BiomeResolver;Lnet/minecraft/world/level/biome/Climate$Sampler;)V"))
+                    target = "Lnet/minecraft/world/level/chunk/ChunkAccess;fillBiomesFromNoise(Lnet/minecraft/world/level/biome/BiomeResolver;Lnet/minecraft/world/level/biome/Climate$Sampler;)V"),
+            require = 0)
     private void skylore$volcanoBiomes(
             ChunkAccess chunk,
             BiomeResolver resolver,

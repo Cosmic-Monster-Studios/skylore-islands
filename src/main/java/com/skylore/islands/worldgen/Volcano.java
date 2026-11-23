@@ -203,6 +203,29 @@ public final class Volcano {
         return coneNorm(l, x, z) >= 0.0;
     }
 
+    /**
+     * True when block column (x, z) lies on a volcano's main body. One cached layout lookup for any other column.
+     */
+    public static boolean onBodyAt(int x, int z) {
+        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return l != null && onConeBody(l, x, z);
+    }
+
+    /**
+     * Placed features kept off a volcano's body even though its biome brings them: surface lava lakes (Biomes O'
+     * Plenty's volcano biome adds ten tries a chunk) and amethyst geodes, which pit the cone and bare white calcite so
+     * the one crater no longer stands out.
+     */
+    private static final java.util.Set<String> OFF_CONE = java.util.Set.of(
+            "biomesoplenty:lake_lava_surface_extra",
+            "minecraft:lake_lava_surface",
+            "minecraft:amethyst_geode");
+
+    /** Whether the placed feature with this id stays off volcano bodies; null (an unregistered feature) never does. */
+    public static boolean keepsOffCone(net.minecraft.resources.ResourceLocation id) {
+        return id != null && OFF_CONE.contains(id.toString());
+    }
+
     /** Island radius at this angle in warped space: the base radius shaped by the archetype's outline. */
     static double effectiveRadius(IslandLayout l, double angle) {
         double phase1 = ((l.cellHash >> 16) & 0xFF) * 0.025;

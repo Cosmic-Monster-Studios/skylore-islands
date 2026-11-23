@@ -661,6 +661,37 @@ class VolcanoTest {
         }
     }
 
+    /** Surface lava lakes and geodes are the placed features kept off the cone; lakes underground and ores are not. */
+    @Test
+    void pitsKeptOffTheCone() {
+        for (String id : new String[] {"biomesoplenty:lake_lava_surface_extra", "minecraft:lake_lava_surface",
+                "minecraft:amethyst_geode"}) {
+            assertTrue(Volcano.keepsOffCone(net.minecraft.resources.ResourceLocation.parse(id)), id);
+        }
+        for (String id : new String[] {"minecraft:lake_lava_underground", "minecraft:ore_diamond",
+                "biomesoplenty:lake_lava_surface", "minecraft:spring_lava"}) {
+            assertFalse(Volcano.keepsOffCone(net.minecraft.resources.ResourceLocation.parse(id)), id);
+        }
+        assertFalse(Volcano.keepsOffCone(null));
+        // The position test agrees with the cone body, and is false on a plain island.
+        int on = 0;
+        for (IslandLayout l : volcanoes(3)) {
+            long[] mid = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            for (int d = -l.baseRadius * 2; d <= l.baseRadius * 2; d += 7) {
+                int x = (int) mid[0] + d;
+                int z = (int) mid[1] + d / 2;
+                IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                boolean body = at != null && Volcano.onConeBody(at, x, z);
+                assertEquals(body, Volcano.onBodyAt(x, z), x + "," + z);
+                on += body ? 1 : 0;
+            }
+        }
+        assertTrue(on > 20, "body samples " + on);
+        IslandLayout plain = TerrainProbe.findLayout(i -> !Volcano.isVolcano(i), 10);
+        long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(plain.centerX, plain.centerZ);
+        assertFalse(Volcano.onBodyAt((int) c[0], (int) c[1]));
+    }
+
     private static long mask(int chunkX, int chunkZ) {
         long[] out = new long[1];
         boolean any = Volcano.biomeMask(chunkX, chunkZ, out);
