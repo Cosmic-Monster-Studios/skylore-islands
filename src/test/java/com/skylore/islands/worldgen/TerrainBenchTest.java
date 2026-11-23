@@ -28,6 +28,17 @@ class TerrainBenchTest {
         report("normal", normal);
     }
 
+    @Test
+    void benchTypedIslands() {
+        TerrainProbe.useSeed(TerrainProbe.SEED);
+        for (int type = IslandType.SHATTERED; type <= IslandType.FROZEN; type++) {
+            int wanted = type;
+            IslandLayout l = TerrainProbe.findLayout(i -> !i.mega && IslandType.of(i) == wanted, 60);
+            assertNotNull(l, IslandType.name(type));
+            report(IslandType.name(type), l);
+        }
+    }
+
     private static void report(String name, IslandLayout l) {
         int cx0 = (l.centerX >> 4) - CHUNKS / 2;
         int cz0 = (l.centerZ >> 4) - CHUNKS / 2;
