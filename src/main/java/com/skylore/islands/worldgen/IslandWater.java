@@ -186,6 +186,22 @@ public final class IslandWater {
         if (pond != null) {
             return pond;
         }
+        if (Volcano.isLavaBank(layout, normDist, angle)) {
+            // The crater's lava lake, level across the crater. Ground at or over that level is a bank (as a pond's
+            // shore ring is): the floor patch seals the interpolation gaps beside the lava. The bank runs a little
+            // past the rim, because the warp can put a rim column next to a crater column.
+            double baseTop = IslandSurface.baseTop(layout, x, z, wx, wz, normDist, angle, smoothHoriz);
+            int seabedY = (int) Math.floor(altitude + baseTop);
+            int lava = Volcano.lavaLevel(layout);
+            if (seabedY < lava && !Volcano.isLavaColumn(layout, normDist, angle)) {
+                return null;
+            }
+            // The warp can put a deep column beside a shallow one, so every patch here reaches down past the
+            // crater floor: whatever the interpolation leaves open beside the lava gets sealed.
+            int patchBottom = lava - (int) Volcano.CRATER_DEPTH - WaterColumn.FLOOR_PATCH_DEPTH;
+            return new WaterColumn(seabedY, lava, false, Math.min(patchBottom, seabedY - WaterColumn.FLOOR_PATCH_DEPTH),
+                    WaterColumn.NO_SPILL);
+        }
         if (archetype == 4 && normDist < 0.70) {
             double baseTop = IslandSurface.baseTop(layout, x, z, wx, wz, normDist, angle, smoothHoriz);
             int seabedY = (int) Math.floor(altitude + baseTop);

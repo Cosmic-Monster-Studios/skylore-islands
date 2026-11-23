@@ -75,8 +75,9 @@ public final class IslandSurface {
 
         if (Volcano.isVolcano(layout)) {
             // The cone replaces ridge, twin peak and terrace.
-            double cone = Volcano.coneTop(layout, normDist, angle, smoothHoriz, topSurfaceNoise + macroNoise * 0.5);
-            return normDist < Volcano.craterNorm(layout, angle) ? cone : applyVolcanoSteps(x, z, cone, smoothHoriz);
+            double c = Volcano.craterNorm(layout, angle);
+            double cone = Volcano.coneTop(layout, c, normDist, angle, smoothHoriz, topSurfaceNoise + macroNoise * 0.5);
+            return normDist < c ? cone : applyVolcanoSteps(x, z, cone, smoothHoriz, normDist, c);
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;
@@ -115,12 +116,17 @@ public final class IslandSurface {
         return TerrainSteps.apply(top, h, strength);
     }
 
-    /** Faint ledges on a volcano's flanks: the plain step shaping at half strength, never the terrace. */
-    private static double applyVolcanoSteps(int x, int z, double top, double smoothHoriz) {
+    /**
+     * Faint ledges on a volcano's flanks: the plain step shaping at half strength, never the terrace. The strength
+     * ramps from nothing at the crater rim (so the surface does not jump there) to full at 1.15 times the rim radius.
+     */
+    private static double applyVolcanoSteps(int x, int z, double top, double smoothHoriz, double normDist, double c) {
         if (top <= 0.0) {
             return top;
         }
-        double strength = 0.5 * TerrainSteps.strengthAt(x, z, 1.0 - smoothHoriz * smoothHoriz, false);
+        double t = Math.min(1.0, (normDist - c) / (0.15 * c));
+        double ramp = t * t * (3.0 - 2.0 * t);
+        double strength = 0.5 * ramp * TerrainSteps.strengthAt(x, z, 1.0 - smoothHoriz * smoothHoriz, false);
         return TerrainSteps.apply(top, TerrainSteps.stepHeightAt(x, z), strength);
     }
 

@@ -36,6 +36,12 @@ public final class Volcano {
      */
     private static final double RIM_CALM = 1.3;
 
+    /** Angles sampled around the rim to find its lowest point. */
+    private static final int RIM_SAMPLES = 48;
+
+    /** The lava's bank reaches this multiple of the rim radius, wider than the warp can shift a column. */
+    private static final double BANK_REACH = 1.35;
+
     private Volcano() {
     }
 
@@ -68,8 +74,7 @@ public final class Volcano {
      * steepest at the rim, and inside the rim a bowl {@link #CRATER_DEPTH} deep. {@code detail} is the plain
      * top's surface noise, which fades out toward the rim. Only call for layouts where {@link #isVolcano} is true.
      */
-    public static double coneTop(IslandLayout l, double normDist, double angle, double smoothHoriz, double detail) {
-        double c = craterNorm(l, angle);
+    public static double coneTop(IslandLayout l, double c, double normDist, double angle, double smoothHoriz, double detail) {
         double height = IslandSurface.plainIslandHeight(l);
         double rise = riseOf(l);
         if (normDist >= c) {
@@ -83,9 +88,43 @@ public final class Volcano {
             double f = (1.0 - normDist) / (1.0 - c);
             return height * Math.pow(smoothHoriz, 0.7) + detail * damp * smoothHoriz + rise * f * Math.sqrt(f);
         }
-        double rimTop = height * Math.pow(Math.cos(c * (Math.PI / 2.0)), 0.7) + rise;
+        double rimTop = rimTop(l, c);
         double r = normDist / c;
         return rimTop - CRATER_DEPTH * (1.0 - r * r);
+    }
+
+    /** Top thickness at the rim, where surface noise and steps are both off: the plain top there plus the full rise. */
+    private static double rimTop(IslandLayout l, double c) {
+        return IslandSurface.plainIslandHeight(l) * Math.pow(Math.cos(c * (Math.PI / 2.0)), 0.7) + riseOf(l);
+    }
+
+    /** True for columns inside the crater rim of a volcano, where the lava lake sits. */
+    public static boolean isLavaColumn(IslandLayout l, double normDist, double angle) {
+        return isVolcano(l) && normDist < craterNorm(l, angle);
+    }
+
+    /** The crater and a margin past its rim: the columns whose water column {@link #isLavaColumn} and the lava's bank cover. */
+    public static boolean isLavaBank(IslandLayout l, double normDist, double angle) {
+        return isVolcano(l) && normDist < BANK_REACH * craterNorm(l, angle);
+    }
+
+    /**
+     * Absolute Y of the lava surface: three blocks under the lowest rim point, and no more than seven over the
+     * crater's centre. Computed once per layout. Only call for layouts where {@link #isVolcano} is true.
+     */
+    public static int lavaLevel(IslandLayout l) {
+        int level = l.volcanoLavaLevel;
+        if (level == Integer.MIN_VALUE) {
+            double lowestRim = Double.POSITIVE_INFINITY;
+            for (int k = 0; k < RIM_SAMPLES; k++) {
+                double a = -Math.PI + k * (2.0 * Math.PI / RIM_SAMPLES);
+                lowestRim = Math.min(lowestRim, rimTop(l, craterNorm(l, a)));
+            }
+            double centre = rimTop(l, craterNorm(l, 0.0)) - CRATER_DEPTH;
+            level = Math.min((int) Math.floor(l.altitude + lowestRim) - 3, (int) Math.floor(l.altitude + centre) + 7);
+            l.volcanoLavaLevel = level;
+        }
+        return level;
     }
 
     private static boolean compute(IslandLayout l) {

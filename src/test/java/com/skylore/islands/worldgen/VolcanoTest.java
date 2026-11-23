@@ -171,7 +171,6 @@ class VolcanoTest {
             double[] h = highest(l, 1.0);
             double rise = Volcano.rise(l);
             String at = "cell " + l.cellX + "," + l.cellZ + " summit " + h[0] + " plain " + h[1] + " rise " + rise;
-            System.out.println("summit " + at);
             assertTrue(h[0] >= h[1] + rise - 6 && h[0] <= h[1] + rise + 6, at);
         }
     }
@@ -228,7 +227,6 @@ class VolcanoTest {
             double depth = lowestRim - centre;
             String at = "cell " + l.cellX + "," + l.cellZ + " depth " + depth + " rim " + lowestRim + ".." + highestRim
                     + " highest inner " + worstInner + " worst rise toward centre " + worstRise;
-            System.out.println("crater " + at);
             assertTrue(depth >= 8 && depth <= 12, at);
             assertTrue(worstInner < lowestRim, at);
             assertTrue(worstRise <= 0.5, at);
@@ -245,7 +243,6 @@ class VolcanoTest {
             worst = Math.max(worst, peak);
             assertTrue(peak <= 304, "peak " + peak + " at cell " + l.cellX + "," + l.cellZ);
         }
-        System.out.println("highest volcano block " + worst + " over " + list.size());
     }
 
     /** Volcanoes without feature sites; features are kept off volcanoes in a later change. */
@@ -259,12 +256,11 @@ class VolcanoTest {
         assertEquals(5, cones.size());
         for (IslandLayout l : cones) {
             double[] w = IslandSurfaceTest.wallStats(l,
-                    g -> g[2] >= Volcano.craterNorm(l, g[3]) * 1.1 && g[2] <= 0.92,
-                    (x, z, g) -> Volcano.coneTop(l, g[2], g[3], g[4],
+                    g -> g[2] >= Volcano.craterNorm(l, g[3]) && g[2] <= 0.92,
+                    (x, z, g) -> Volcano.coneTop(l, Volcano.craterNorm(l, g[3]), g[2], g[3], g[4],
                             IslandSurface.topSurfaceNoise(x, z) + IslandVolume.surfaceNoise2D(x, z) * 0.5));
             String who = "cell " + l.cellX + "," + l.cellZ + " pairs " + w[0] + " gentle " + w[1] + " added " + w[2]
                     + " any " + w[3];
-            System.out.println("cone walls " + who);
             assertTrue(w[0] > 1000, "too few pairs on " + who);
             assertTrue(w[1] <= 5.0, "wall on gentle ground, " + who);
             assertTrue(w[2] <= 3.0, "steps added too much, " + who);
@@ -322,5 +318,104 @@ class VolcanoTest {
         }
         // Otherwise the comparison above could pass on a cached answer.
         assertFalse(java.util.Arrays.equals(volcanoOn, sampledTops(volcano)), "volcano shape missing");
+    }
+
+    private static final int[][] SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+    private static int fill(int x, int y, int z) {
+        ChunkGenColumnCache.ensureFor(x, z);
+        return ChunkGenColumnCache.basinFill(x, y, z);
+    }
+
+    private static boolean holds(int x, int y, int z) {
+        return TerrainProbe.solid(x, y, z) || fill(x, y, z) != ChunkGenColumnCache.FILL_NONE;
+    }
+
+    /**
+     * True when the island's own body, and no other island's (a mega island's underside can pass through a crater),
+     * fills the column at the crater's centre.
+     */
+    private static boolean craterIsOpenAir(IslandLayout l) {
+        IslandLayout at = com.skylore.islands.worldgen.IslandLayout.findLayoutContainingUncached(l.centerX, l.centerZ,
+                SkyloreConfig.cellSize(), SkyloreConfig.minIslandAltitude(), SkyloreConfig.maxIslandAltitude(),
+                SkyloreConfig.minIslandRadius(), SkyloreConfig.maxIslandRadius());
+        return at != null && at.cellX == l.cellX && at.cellZ == l.cellZ;
+    }
+
+    /** Every crater column that holds lava has the one lava level, and the lava noise fill places stays put. */
+    @Test
+    void craterHoldsLava() {
+        java.util.List<IslandLayout> list = featureFreeVolcanoes(Integer.MAX_VALUE).stream()
+                .filter(VolcanoTest::craterIsOpenAir).limit(8).toList();
+        assertEquals(8, list.size(), "volcanoes with an open crater and no features");
+        for (IslandLayout l : list) {
+            int level = Volcano.lavaLevel(l);
+            String who = "cell " + l.cellX + "," + l.cellZ + " lava level " + level;
+            int open = 0;
+            int columns = 0;
+            for (int x = l.centerX - l.baseRadius / 3; x <= l.centerX + l.baseRadius / 3; x++) {
+                for (int z = l.centerZ - l.baseRadius / 3; z <= l.centerZ + l.baseRadius / 3; z++) {
+                    double[] g = IslandSurfaceTest.geometry(l, x, z);
+                    if (g == null || !Volcano.isLavaColumn(l, g[2], g[3])) {
+                        continue;
+                    }
+                    var w = IslandWater.waterColumnAt(x, z);
+                    if (w == null) {
+                        continue;
+                    }
+                    columns++;
+                    assertEquals(level, w.waterLevel, "one level per crater at " + x + "," + z + ", " + who);
+                    for (int y = w.seabedY + 1; y <= level; y++) {
+                        if (TerrainProbe.solid(x, y, z) || fill(x, y, z) != ChunkGenColumnCache.FILL_FLUID) {
+                            continue;
+                        }
+                        assertTrue(holds(x, y - 1, z), "lava over air at " + x + "," + y + "," + z + ", " + who);
+                        for (int[] d : SIDES) {
+                            assertTrue(holds(x + d[0], y, z + d[1]),
+                                    "lava beside air at " + x + "," + y + "," + z + " toward " + d[0] + "," + d[1] + ", " + who);
+                            var other = IslandWater.waterColumnAt(x + d[0], z + d[1]);
+                            assertTrue(other == null || other.waterLevel == level,
+                                    "lava touches other water at " + x + "," + z + ", " + who);
+                        }
+                        if (y == level && !TerrainProbe.solid(x, y + 1, z) && fill(x, y + 1, z) == ChunkGenColumnCache.FILL_NONE) {
+                            open++;
+                        }
+                    }
+                }
+            }
+            assertTrue(columns > 0, "no lava columns, " + who);
+            assertTrue(open >= 30, "only " + open + " open lava blocks, " + who);
+        }
+    }
+
+
+    @Test
+    void lavaIsLava() {
+        IslandLayout volcano = volcanoes(1).get(0);
+        assertEquals(net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState(),
+                CellularIslandDensityFunction.basinFluidFor(volcano));
+        IslandLayout plain = TerrainProbe.findLayout(i -> !Volcano.isVolcano(i), 10);
+        assertEquals(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(),
+                CellularIslandDensityFunction.basinFluidFor(plain));
+        assertEquals(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(),
+                CellularIslandDensityFunction.basinFluidFor(null));
+    }
+
+    @Test
+    void lavaSitsBelowRim() {
+        for (IslandLayout l : featureFreeVolcanoes(10)) {
+            double lowestRim = Double.POSITIVE_INFINITY;
+            for (int k = 0; k < 48; k++) {
+                double a = -Math.PI + k * (2.0 * Math.PI / 48);
+                lowestRim = Math.min(lowestRim, topOnRay(l, a, Volcano.craterNorm(l, a)));
+            }
+            double centre = topOnRay(l, 0.0, 0.0);
+            int level = Volcano.lavaLevel(l);
+            String who = "cell " + l.cellX + "," + l.cellZ + " level " + level + " rim " + (l.altitude + lowestRim)
+                    + " centre " + (l.altitude + centre);
+            assertTrue(level <= Math.floor(l.altitude + lowestRim) - 3, who);
+            assertTrue(level >= Math.floor(l.altitude + centre) + 3, who);
+            assertEquals(level, Volcano.lavaLevel(l), "cached");
+        }
     }
 }

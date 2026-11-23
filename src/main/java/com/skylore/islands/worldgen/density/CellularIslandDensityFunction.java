@@ -77,6 +77,15 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
     }
 
     /**
+     * The fluid for a basin on this island: lava in a volcano's crater, otherwise {@link #basinFluid}. A null layout
+     * (no island known for the column) gets the plain fluid.
+     */
+    public static BlockState basinFluidFor(IslandLayout layoutOrNull) {
+        return layoutOrNull != null && com.skylore.islands.worldgen.Volcano.isVolcano(layoutOrNull)
+                ? Blocks.LAVA.defaultBlockState() : basinFluid();
+    }
+
+    /**
      * A river spill cell: flowing basin fluid of amount 7, what a tick makes of a cell beside a source with
      * falling fluid under it (lava's drop-off is 1 in the ultra-warm Nether too).
      */
@@ -384,6 +393,8 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
          * copies of a layout on other threads may race on this byte and still agree.
          */
         public byte volcanoState;
+        /** Volcano.lavaLevel's cached answer, Integer.MIN_VALUE until computed. */
+        public int volcanoLavaLevel = Integer.MIN_VALUE;
         /** Polylines for path sites. Written before {@link #features}, so read it only after a non-null features. */
         public double[][] featurePaths;
         /** Bounding boxes of the sites column queries care about. Written before {@link #features}, like the paths. */

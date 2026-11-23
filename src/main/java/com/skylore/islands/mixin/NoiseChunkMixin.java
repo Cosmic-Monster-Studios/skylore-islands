@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.skylore.islands.feature.IslandDecorFeature;
 import com.skylore.islands.worldgen.ChunkGenColumnCache;
 import com.skylore.islands.worldgen.IslandScope;
+import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -35,11 +36,15 @@ public abstract class NoiseChunkMixin {
                     return Blocks.NETHERRACK.defaultBlockState();
                 }
                 // A waterfall's cliff face: mixed rock, so it doesn't read as a uniform stone band.
-                return ChunkGenColumnCache.rockyFloor(this.blockX(), this.blockY(), this.blockZ())
-                        ? IslandDecorFeature.cliffRock(this.blockX(), this.blockY(), this.blockZ())
-                        : Blocks.STONE.defaultBlockState();
+                if (ChunkGenColumnCache.rockyFloor(this.blockX(), this.blockY(), this.blockZ())) {
+                    return IslandDecorFeature.cliffRock(this.blockX(), this.blockY(), this.blockZ());
+                }
+                // A volcano's crater floor is basalt.
+                CellularIslandDensityFunction.IslandLayout floorLayout = ChunkGenColumnCache.layoutAt(this.blockX(), this.blockZ());
+                return floorLayout != null && Volcano.isVolcano(floorLayout)
+                        ? Blocks.BASALT.defaultBlockState() : Blocks.STONE.defaultBlockState();
             case ChunkGenColumnCache.FILL_FLUID:
-                return CellularIslandDensityFunction.basinFluid();
+                return CellularIslandDensityFunction.basinFluidFor(ChunkGenColumnCache.layoutAt(this.blockX(), this.blockZ()));
             case ChunkGenColumnCache.FILL_SPILL:
                 return CellularIslandDensityFunction.basinSpill();
             case ChunkGenColumnCache.FILL_FALL:
