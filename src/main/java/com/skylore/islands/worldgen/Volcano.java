@@ -39,6 +39,18 @@ public final class Volcano {
     /** Angles sampled around the rim to find its lowest point. */
     static final int RIM_SAMPLES = 48;
 
+    /** Vents placed per volcano: VENT_MIN to VENT_MIN + VENT_SPREAD - 1. */
+    private static final int VENT_MIN = 3;
+    private static final int VENT_SPREAD = 4;
+    /** Vents stand on the rim band between these multiples of the rim radius. */
+    private static final double VENT_INNER = 1.05;
+    private static final double VENT_OUTER = 1.5;
+    /** Blocks of dry ground kept between a vent and any lava column, and between two vents. */
+    private static final int VENT_LAVA_GAP = 3;
+    private static final int VENT_SPACING = 4;
+    /** Candidate positions tried per volcano before settling for the vents found. */
+    private static final int VENT_TRIES = 400;
+
     /** The lava's bank reaches this multiple of the rim radius, wider than the warp can shift a column. */
     private static final double BANK_REACH = 1.35;
 
@@ -233,5 +245,121 @@ public final class Volcano {
         int islandHeight = IslandSurface.plainIslandHeight(l);
         double cap = CEILING - l.altitude - islandHeight - NOISE_MARGIN;
         return Math.min(want, cap);
+    }
+
+    /**
+     * Smoke vents of a volcano as packed (x, z) block columns, three to six of them, on the rim band outside the lava
+     * with at least {@link #VENT_LAVA_GAP} blocks of dry ground to every lava column. Chosen from the layout's own hash
+     * and cached on it. Empty for layouts that are not volcanoes.
+     */
+    public static int[] vents(IslandLayout l) {
+        int[] cached = l.volcanoVents;
+        if (cached == null) {
+            cached = isVolcano(l) ? computeVents(l) : new int[0];
+            l.volcanoVents = cached;
+        }
+        return cached;
+    }
+
+    /**
+     * Vent columns of every volcano inside the chunk (packed x, z), empty for a chunk away from all volcanoes.
+     * A chunk away from every volcano costs one cached layout lookup per quart column, like {@link #biomeMask}.
+     */
+    public static int[] ventsInChunk(int chunkX, int chunkZ) {
+        IslandLayout first = null;
+        IslandLayout second = null;
+        for (int j = 0; j < 4; j++) {
+            for (int i = 0; i < 4; i++) {
+                int x = (chunkX * 4 + i) * 4 + 2;
+                int z = (chunkZ * 4 + j) * 4 + 2;
+                IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                if (l != null && l != first && l != second && isVolcano(l)) {
+                    if (first == null) {
+                        first = l;
+                    } else {
+                        second = l;
+                    }
+                }
+            }
+        }
+        if (first == null) {
+            return NO_VENTS;
+        }
+        int[] out = new int[0];
+        for (IslandLayout l : new IslandLayout[] {first, second}) {
+            if (l == null) {
+                continue;
+            }
+            int[] v = vents(l);
+            for (int i = 0; i < v.length; i += 2) {
+                if (Math.floorDiv(v[i], 16) == chunkX && Math.floorDiv(v[i + 1], 16) == chunkZ) {
+                    out = java.util.Arrays.copyOf(out, out.length + 2);
+                    out[out.length - 2] = v[i];
+                    out[out.length - 1] = v[i + 1];
+                }
+            }
+        }
+        return out;
+    }
+
+    private static final int[] NO_VENTS = new int[0];
+
+    private static int[] computeVents(IslandLayout l) {
+        long h = l.cellHash * 0x9E3779B97F4A7C15L + 0x2545F4914F6CDD1DL;
+        h ^= h >>> 31;
+        int want = VENT_MIN + (int) Math.floorMod(h, (long) VENT_SPREAD);
+        int[] found = new int[want * 2];
+        int count = 0;
+        double sector = 2.0 * Math.PI / want;
+        double startAngle = ((h >>> 8) & 0xFFFF) / 65536.0 * 2.0 * Math.PI;
+        for (int t = 0; t < VENT_TRIES && count < want; t++) {
+            h = h * 6364136223846793005L + 1442695040888963407L;
+            // Walk the sectors in turn, each try jittering within its own sector and across the band.
+            int s = (count + t / 25) % want;
+            double angle = startAngle + (s + ((h >>> 20) & 0xFFFF) / 65536.0) * sector;
+            double n = VENT_INNER + ((h >>> 40) & 0xFFFF) / 65536.0 * (VENT_OUTER - VENT_INNER);
+            double r = n * craterNorm(l, angle) * effectiveRadius(l, angle);
+            // The rim band is laid out in warped space; the block column nearest it is then checked as it stands.
+            long[] col = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX + r * Math.cos(angle), l.centerZ + r * Math.sin(angle));
+            int x = (int) col[0];
+            int z = (int) col[1];
+            if (ventFits(l, x, z, found, count)) {
+                found[count * 2] = x;
+                found[count * 2 + 1] = z;
+                count++;
+            }
+        }
+        return count == want ? found : java.util.Arrays.copyOf(found, count * 2);
+    }
+
+    private static boolean ventFits(IslandLayout l, int x, int z, int[] found, int count) {
+        IslandLayout owner = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        if (owner == null || owner.cellX != l.cellX || owner.cellZ != l.cellZ) {
+            return false;
+        }
+        double n = coneNorm(l, x, z);
+        if (n < 0.0) {
+            return false;
+        }
+        double c = craterNorm(l, coneAngle(l, x, z));
+        if (n < c * VENT_INNER || n > c * VENT_OUTER) {
+            return false;
+        }
+        for (int i = 0; i < count; i++) {
+            if (Math.abs(found[i * 2] - x) < VENT_SPACING && Math.abs(found[i * 2 + 1] - z) < VENT_SPACING) {
+                return false;
+            }
+        }
+        for (int dx = -VENT_LAVA_GAP; dx <= VENT_LAVA_GAP; dx++) {
+            for (int dz = -VENT_LAVA_GAP; dz <= VENT_LAVA_GAP; dz++) {
+                if (dx * dx + dz * dz <= VENT_LAVA_GAP * VENT_LAVA_GAP) {
+                    double m = coneNorm(l, x + dx, z + dz);
+                    if (m >= 0.0 && m < craterNorm(l, coneAngle(l, x + dx, z + dz))) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
     }
 }

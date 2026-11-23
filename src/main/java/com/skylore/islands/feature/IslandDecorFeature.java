@@ -4,6 +4,8 @@ import com.mojang.serialization.Codec;
 import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandScope;
+import com.skylore.islands.worldgen.Volcano;
+import com.skylore.islands.worldgen.VolcanoSurface;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -12,6 +14,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BushBlock;
+import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.BlockState;
@@ -67,13 +70,14 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             int chunkMinX = origin.getX() & ~15;
             int chunkMinZ = origin.getZ() & ~15;
             double[] sites = IslandFeatures.sitesTouchingChunk(chunkMinX >> 4, chunkMinZ >> 4);
-            if (sites.length == 0) {
-                return false;
-            }
             boolean nether = Level.NETHER.equals(server.dimension());
+            boolean vents = !nether && placeVents(level, chunkMinX, chunkMinZ);
+            if (sites.length == 0) {
+                return vents;
+            }
             // Each site is placed by its own pass over its own columns; a column two records share (a rim between two
             // pools) gets the same block from both, so the order doesn't matter.
-            boolean placed = false;
+            boolean placed = vents;
             for (int o = 0; o < sites.length; o += IslandFeatures.STRIDE) {
                 placed |= placeSite(level, chunkMinX, chunkMinZ, sites, o, nether);
             }
@@ -91,6 +95,53 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             case SPRING -> placeSpringRim(level, chunkMinX, chunkMinZ, s, o, nether);
             default -> false;
         };
+    }
+
+    // ---- volcano smoke vents --------------------------------------------------------------------------------
+
+    /**
+     * Smoke vents for the volcanoes reaching this chunk: a hay bale two under the top of the ground, a lit signal
+     * campfire one under it and air in the top block, so the smoke rises out of a one-block shaft in the rim. A vent
+     * is skipped where the column isn't rock or ground. Only columns inside the chunk are written.
+     */
+    private static boolean placeVents(WorldGenLevel level, int chunkMinX, int chunkMinZ) {
+        int[] vents = Volcano.ventsInChunk(chunkMinX >> 4, chunkMinZ >> 4);
+        if (vents.length == 0) {
+            return false;
+        }
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        BlockState hay = Blocks.HAY_BLOCK.defaultBlockState();
+        BlockState fire = Blocks.CAMPFIRE.defaultBlockState()
+                .setValue(CampfireBlock.LIT, true).setValue(CampfireBlock.SIGNAL_FIRE, true)
+                .setValue(CampfireBlock.WATERLOGGED, false);
+        boolean placed = false;
+        for (int i = 0; i < vents.length; i += 2) {
+            int x = vents[i];
+            int z = vents[i + 1];
+            int top = groundBelow(level, x, z, pos);
+            if (top == Integer.MIN_VALUE || !isVentGround(level.getBlockState(pos.set(x, top, z)))
+                    || !isVentGround(level.getBlockState(pos.set(x, top - 1, z)))
+                    || !isVentGround(level.getBlockState(pos.set(x, top - 2, z)))) {
+                continue;
+            }
+            // Open sky above: smoke needs a clear column, and a plant or leaf there would block or burn.
+            BlockState above = level.getBlockState(pos.set(x, top + 1, z));
+            if (!above.isAir() && !above.canBeReplaced()) {
+                continue;
+            }
+            level.setBlock(pos.set(x, top - 2, z), hay, 2);
+            level.setBlock(pos.set(x, top - 1, z), fire, 2);
+            level.setBlock(pos.set(x, top, z), Blocks.AIR.defaultBlockState(), 2);
+            placed = true;
+        }
+        return placed;
+    }
+
+    /** Natural rock or ground, including what the volcano's surface paint puts on the cone. */
+    private static boolean isVentGround(BlockState state) {
+        return state.is(BlockTags.DIRT) || state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(Blocks.GRAVEL)
+                || state.is(Blocks.SAND) || state.is(Blocks.BASALT) || state.is(Blocks.SMOOTH_BASALT)
+                || state.is(Blocks.MAGMA_BLOCK) || state.is(Blocks.BLACKSTONE) || state.is(VolcanoSurface.blackSand().getBlock());
     }
 
     // ---- tors ---------------------------------------------------------------------------------------------

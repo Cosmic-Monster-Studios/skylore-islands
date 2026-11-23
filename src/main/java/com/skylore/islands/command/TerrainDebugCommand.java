@@ -7,7 +7,11 @@ import com.skylore.islands.api.IslandsApi;
 import com.skylore.islands.cutscene.ArrivalCutscene;
 import com.skylore.islands.cutscene.TitleCutscene;
 import com.skylore.islands.worldgen.IslandScope;
+import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.IslandFeatures;
+import com.skylore.islands.worldgen.IslandLayout;
+import com.skylore.islands.worldgen.IslandVolume;
+import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -23,6 +27,7 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * {@code /skylore_islands debug feature <type>}: teleports the caller 20 blocks above the nearest island feature
@@ -33,7 +38,14 @@ public final class TerrainDebugCommand {
     /** Blocks above the feature's surface the caller lands. */
     private static final int LIFT = 20;
 
+    /** Not a site type: volcanoes are whole islands, found by {@link Volcano#isVolcano}. */
+    static final String VOLCANO = "volcano";
+
     private TerrainDebugCommand() {}
+
+    static boolean isVolcanoName(String name) {
+        return VOLCANO.equals(name.toLowerCase(Locale.ROOT));
+    }
 
     @SubscribeEvent
     public static void onRegisterCommands(RegisterCommandsEvent event) {
@@ -43,17 +55,20 @@ public final class TerrainDebugCommand {
                         .then(Commands.literal("feature")
                                 .then(Commands.argument("type", StringArgumentType.word())
                                         .suggests((context, builder) -> SharedSuggestionProvider.suggest(
-                                                Arrays.stream(IslandFeatures.Type.values()).map(t -> t.name().toLowerCase(Locale.ROOT)), builder))
+                                                Stream.concat(Stream.of(VOLCANO), Arrays.stream(IslandFeatures.Type.values()).map(t -> t.name().toLowerCase(Locale.ROOT))), builder))
                                         .executes(context -> feature(context.getSource(), StringArgumentType.getString(context, "type")))))));
     }
 
     private static int feature(CommandSourceStack source, String name) throws CommandSyntaxException {
-        IslandFeatures.Type type;
-        try {
-            type = IslandFeatures.Type.valueOf(name.toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
-            source.sendFailure(Component.literal("Unknown feature type " + name + ". Valid types: " + typeNames() + "."));
-            return 0;
+        boolean volcano = isVolcanoName(name);
+        IslandFeatures.Type type = null;
+        if (!volcano) {
+            try {
+                type = IslandFeatures.Type.valueOf(name.toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                source.sendFailure(Component.literal("Unknown feature type " + name + ". Valid types: " + typeNames() + "."));
+                return 0;
+            }
         }
         ServerPlayer player = source.getPlayerOrException();
         ServerLevel level = player.serverLevel();
@@ -71,7 +86,8 @@ public final class TerrainDebugCommand {
         int[] hit;
         try {
             CellularIslandDensityFunction.bindFromLevel(level);
-            hit = IslandFeatures.nearest(type, player.getBlockX(), player.getBlockZ(), cells);
+            hit = volcano ? findVolcano(player.getBlockX(), player.getBlockZ(), cells)
+                    : IslandFeatures.nearest(type, player.getBlockX(), player.getBlockZ(), cells);
         } finally {
             CellularIslandDensityFunction.setLayoutSalt(previous);
         }
@@ -84,6 +100,45 @@ public final class TerrainDebugCommand {
         source.sendSuccess(() -> Component.literal("Teleported above the nearest " + name + " at "
                 + hit[0] + " " + y + " " + hit[2] + "."), false);
         return 1;
+    }
+
+    /**
+     * The crater centre of the volcano nearest (in warped space) to the column, searching {@code cellRadius} cells
+     * around it: {x, top of the ground there, z}, or null when there is none. The layout salt must already be bound.
+     */
+    static int[] findVolcano(int x, int z, int cellRadius) {
+        int cellSize = SkyloreConfig.cellSize();
+        int minAlt = SkyloreConfig.minIslandAltitude();
+        int maxAlt = SkyloreConfig.maxIslandAltitude();
+        int minRad = SkyloreConfig.minIslandRadius();
+        int maxRad = SkyloreConfig.maxIslandRadius();
+        IslandLayout.WarpedPoint from = IslandLayout.warpedPoint(x, z, cellSize);
+        double bestSq = Double.MAX_VALUE;
+        CellularIslandDensityFunction.IslandLayout best = null;
+        for (int ox = -cellRadius; ox <= cellRadius; ox++) {
+            for (int oz = -cellRadius; oz <= cellRadius; oz++) {
+                CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutForCell(from.cellX + ox, from.cellZ + oz,
+                        cellSize, minAlt, maxAlt, minRad, maxRad);
+                if (l == null || !Volcano.isVolcano(l)) {
+                    continue;
+                }
+                double dx = l.centerX - from.wx;
+                double dz = l.centerZ - from.wz;
+                double dSq = dx * dx + dz * dz;
+                if (dSq < bestSq) {
+                    bestSq = dSq;
+                    best = l;
+                }
+            }
+        }
+        if (best == null) {
+            return null;
+        }
+        long[] col = IslandLayout.unwarp(best.centerX, best.centerZ);
+        int top = IslandVolume.solidTopY((int) col[0], (int) col[1]);
+        // The crater floor is the highest ground nearer than the lava; the lava level is a safe surface to hover over.
+        int surface = Math.max(top == Integer.MIN_VALUE ? best.altitude : top, Volcano.lavaLevel(best));
+        return new int[] {(int) col[0], surface, (int) col[1]};
     }
 
     /**
@@ -104,8 +159,9 @@ public final class TerrainDebugCommand {
         return null;
     }
 
-    private static String typeNames() {
-        return Arrays.stream(IslandFeatures.Type.values()).map(t -> t.name().toLowerCase(Locale.ROOT))
+    static String typeNames() {
+        return Stream.concat(Arrays.stream(IslandFeatures.Type.values()).map(t -> t.name().toLowerCase(Locale.ROOT)),
+                        Stream.of(VOLCANO))
                 .collect(Collectors.joining(", "));
     }
 }

@@ -6,6 +6,8 @@ import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.Island
 import com.skylore.islands.worldgen.density.OceanBowlContinentalnessDensityFunction;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -522,10 +524,14 @@ class VolcanoTest {
         long m = mask(Math.floorDiv(qx, 4), Math.floorDiv(qz, 4));
         int x = qx * 4 + 2;
         int z = qz * 4 + 2;
-        // An islet or satellite column is owned by its own layout; only a volcano body may set the bit.
+        // An islet or satellite column is owned by its own layout; only a volcano body may set the bit. The owner is
+        // looked up through the warp, so compare with it rather than with the island the islet orbits.
         IslandLayout owner = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
-        assertEquals(owner != null && Volcano.onConeBody(owner, x, z), bit(m, qx, qz),
-                "outlier at " + p[0] + "," + p[1] + " of cell " + l.cellX + "," + l.cellZ);
+        boolean ownerBody = owner != null && Volcano.onConeBody(owner, x, z);
+        assertEquals(ownerBody, bit(m, qx, qz), "outlier at " + p[0] + "," + p[1] + " of cell " + l.cellX + "," + l.cellZ);
+        if (!ownerBody) {
+            assertFalse(bit(m, qx, qz), "bit set off every volcano body at " + p[0] + "," + p[1]);
+        }
         return 1;
     }
 
@@ -550,5 +556,72 @@ class VolcanoTest {
             }
         }
         assertEquals(50, tested);
+    }
+
+    private static boolean lavaAt(IslandLayout l, int x, int z) {
+        double n = Volcano.coneNorm(l, x, z);
+        return n >= 0.0 && n < Volcano.craterNorm(l, Volcano.coneAngle(l, x, z));
+    }
+
+    @Test
+    void ventsSitOnDryRim() {
+        java.util.List<IslandLayout> list = volcanoes(8);
+        assertEquals(8, list.size());
+        for (IslandLayout l : list) {
+            int[] v = Volcano.vents(l);
+            String who = "cell " + l.cellX + "," + l.cellZ;
+            assertTrue(v.length >= 6 && v.length <= 12 && v.length % 2 == 0, who + " has " + v.length / 2 + " vents");
+            for (int i = 0; i < v.length; i += 2) {
+                int x = v[i];
+                int z = v[i + 1];
+                IslandLayout owner = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                assertTrue(owner != null && owner.cellX == l.cellX && owner.cellZ == l.cellZ, who + " owns " + x + "," + z);
+                double n = Volcano.coneNorm(l, x, z);
+                assertTrue(n >= 0.0, who + " vent off the body");
+                double c = Volcano.craterNorm(l, Volcano.coneAngle(l, x, z));
+                assertTrue(n >= c * 1.05 - 1e-9 && n <= c * 1.5 + 1e-9, who + " vent n " + n + " c " + c);
+                for (int dx = -3; dx <= 3; dx++) {
+                    for (int dz = -3; dz <= 3; dz++) {
+                        if (dx * dx + dz * dz <= 9) {
+                            assertFalse(lavaAt(l, x + dx, z + dz), who + " lava within 3 of " + x + "," + z);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void ventsAreStable() {
+        for (IslandLayout l : volcanoes(4)) {
+            int[] first = Volcano.vents(l);
+            assertSame(first, Volcano.vents(l), "cached");
+            IslandLayout twin = copy(l);
+            assertArrayEquals(first, Volcano.vents(twin), "cell " + l.cellX + "," + l.cellZ);
+        }
+    }
+
+    @Test
+    void ventsInChunkMatchTheLayout() {
+        IslandLayout l = volcanoes(1).get(0);
+        int[] v = Volcano.vents(l);
+        int found = 0;
+        for (int i = 0; i < v.length; i += 2) {
+            int cx = Math.floorDiv(v[i], 16);
+            int cz = Math.floorDiv(v[i + 1], 16);
+            int[] inChunk = Volcano.ventsInChunk(cx, cz);
+            boolean has = false;
+            for (int k = 0; k < inChunk.length; k += 2) {
+                assertEquals(cx, Math.floorDiv(inChunk[k], 16));
+                assertEquals(cz, Math.floorDiv(inChunk[k + 1], 16));
+                has |= inChunk[k] == v[i] && inChunk[k + 1] == v[i + 1];
+            }
+            assertTrue(has, "vent " + v[i] + "," + v[i + 1]);
+            found++;
+        }
+        assertTrue(found >= 3);
+        IslandLayout plain = TerrainProbe.findLayout(i -> !Volcano.isVolcano(i), 10);
+        long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(plain.centerX, plain.centerZ);
+        assertEquals(0, Volcano.ventsInChunk(Math.floorDiv((int) c[0], 16), Math.floorDiv((int) c[1], 16)).length);
     }
 }
