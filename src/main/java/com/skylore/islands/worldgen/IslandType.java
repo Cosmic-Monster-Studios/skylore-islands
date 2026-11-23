@@ -68,6 +68,17 @@ public final class IslandType {
         return reshapesBody(of(l));
     }
 
+    /** True for the types that keep every structure, vanilla and modded, off the island: shattered, spire and geode. */
+    public static boolean keepsStructuresOff(IslandLayout l) {
+        return reshapesBody(of(l));
+    }
+
+    /** True when the island holding this block column keeps structures off (false over open void). */
+    public static boolean structureBlockedAt(int x, int z) {
+        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return l != null && keepsStructuresOff(l);
+    }
+
     /** The type's lower-case name ("shattered", "spire", "geode", "frozen"), "none" for {@link #NONE}. */
     public static String name(int type) {
         return NAMES[type];

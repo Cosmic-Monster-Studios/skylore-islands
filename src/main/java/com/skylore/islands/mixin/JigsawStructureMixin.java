@@ -1,6 +1,7 @@
 package com.skylore.islands.mixin;
 
 import com.skylore.islands.worldgen.IslandScope;
+import com.skylore.islands.worldgen.IslandType;
 import com.skylore.islands.worldgen.LandSurfacePlacement;
 import com.skylore.islands.worldgen.StructureIslandPolicy;
 import com.skylore.islands.worldgen.StructureStubMover;
@@ -89,6 +90,11 @@ public abstract class JigsawStructureMixin extends Structure {
         if (!isVoidCraft && StructureIslandPolicy.rejectHugeHere(
                 poolName, this.maxDistanceFromCenter, blockX, blockZ,
                 (JigsawStructure) (Object) this, context.registryAccess())) {
+            cir.setReturnValue(Optional.empty());
+            return;
+        }
+
+        if (!isVoidCraft && IslandType.structureBlockedAt(blockX, blockZ)) {
             cir.setReturnValue(Optional.empty());
             return;
         }

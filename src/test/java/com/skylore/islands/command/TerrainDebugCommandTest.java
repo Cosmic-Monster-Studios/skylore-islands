@@ -62,4 +62,29 @@ class TerrainDebugCommandTest {
             SkyloreConfig.clearTestOverride();
         }
     }
+
+    @Test
+    void islandTypesAreKnownNames() {
+        for (String name : new String[] {"shattered", "spire", "geode", "frozen"}) {
+            assertTrue(TerrainDebugCommand.typeNames().contains(name), TerrainDebugCommand.typeNames());
+            assertEquals(name, com.skylore.islands.worldgen.IslandType.name(TerrainDebugCommand.islandTypeOf(name.toUpperCase())));
+        }
+        assertEquals(com.skylore.islands.worldgen.IslandType.NONE, TerrainDebugCommand.islandTypeOf("tor"));
+    }
+
+    @Test
+    void findsEachIslandType() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        try {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+            for (int type = com.skylore.islands.worldgen.IslandType.SHATTERED; type <= com.skylore.islands.worldgen.IslandType.FROZEN; type++) {
+                int[] hit = TerrainDebugCommand.findIslandOfType(type, 0, 0, TerrainDebugCommand.TYPE_SEARCH_CELLS);
+                String name = com.skylore.islands.worldgen.IslandType.name(type);
+                assertNotNull(hit, "a " + name + " island within " + TerrainDebugCommand.TYPE_SEARCH_CELLS + " cells");
+                assertTrue(hit[1] > 60, name + " lands above the sea of void: " + hit[1]);
+            }
+        } finally {
+            SkyloreConfig.clearTestOverride();
+        }
+    }
 }

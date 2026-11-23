@@ -139,7 +139,7 @@ class StructureFeatureTest {
                     long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
                     int x = (int) c[0];
                     int z = (int) c[1];
-                    if (com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z) == l
+                    if (com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z) == l && !IslandType.keepsStructuresOff(l)
                             && !IslandFeatures.featureNear(x, z, 12.0) && !IslandFeatures.torNear(x, z, 12.0)
                             && !Volcano.craterNear(x, z, 12.0)) {
                         List<StructurePiece> ok = List.of(piece(x - 3, 97, z - 3, x + 3, 104, z + 3));

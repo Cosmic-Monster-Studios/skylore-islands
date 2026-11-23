@@ -10,6 +10,7 @@ import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandLayout;
 import com.skylore.islands.worldgen.IslandScope;
+import com.skylore.islands.worldgen.IslandType;
 import com.skylore.islands.worldgen.IslandVolume;
 import com.skylore.islands.worldgen.IslandWater;
 import com.skylore.islands.worldgen.Volcano;
@@ -28,6 +29,7 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -39,10 +41,24 @@ public final class TerrainDebugCommand {
     /** Blocks above the feature's surface the caller lands. */
     private static final int LIFT = 20;
 
+    /** Cells searched around the caller for a typed island, which are rarer than a feature site. */
+    static final int TYPE_SEARCH_CELLS = 40;
+
     /** Not a site type: volcanoes are whole islands, found by {@link Volcano#isVolcano}. */
     static final String VOLCANO = "volcano";
 
     private TerrainDebugCommand() {}
+
+    /** The island type a name stands for ("shattered", "spire", "geode", "frozen"), or {@link IslandType#NONE}. */
+    static int islandTypeOf(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (int type = IslandType.SHATTERED; type <= IslandType.FROZEN; type++) {
+            if (IslandType.name(type).equals(lower)) {
+                return type;
+            }
+        }
+        return IslandType.NONE;
+    }
 
     static boolean isVolcanoName(String name) {
         return VOLCANO.equals(name.toLowerCase(Locale.ROOT));
@@ -56,14 +72,16 @@ public final class TerrainDebugCommand {
                         .then(Commands.literal("feature")
                                 .then(Commands.argument("type", StringArgumentType.word())
                                         .suggests((context, builder) -> SharedSuggestionProvider.suggest(
-                                                Stream.concat(Stream.of(VOLCANO), Arrays.stream(IslandFeatures.Type.values()).map(t -> t.name().toLowerCase(Locale.ROOT))), builder))
+                                                Stream.concat(Stream.of(VOLCANO), Stream.concat(islandTypeNames(), Arrays.stream(IslandFeatures.Type.values()).map(t -> t.name().toLowerCase(Locale.ROOT)))), builder))
                                         .executes(context -> feature(context.getSource(), StringArgumentType.getString(context, "type")))))));
     }
 
     private static int feature(CommandSourceStack source, String name) throws CommandSyntaxException {
         boolean volcano = isVolcanoName(name);
+        int islandType = islandTypeOf(name);
+        boolean wholeIsland = volcano || islandType != IslandType.NONE;
         IslandFeatures.Type type = null;
-        if (!volcano) {
+        if (!wholeIsland) {
             try {
                 type = IslandFeatures.Type.valueOf(name.toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException e) {
@@ -88,12 +106,13 @@ public final class TerrainDebugCommand {
         try {
             CellularIslandDensityFunction.bindFromLevel(level);
             hit = volcano ? findVolcano(player.getBlockX(), player.getBlockZ(), cells)
+                    : islandType != IslandType.NONE ? findIslandOfType(islandType, player.getBlockX(), player.getBlockZ(), TYPE_SEARCH_CELLS)
                     : IslandFeatures.nearest(type, player.getBlockX(), player.getBlockZ(), cells);
         } finally {
             CellularIslandDensityFunction.setLayoutSalt(previous);
         }
         if (hit == null) {
-            source.sendFailure(Component.literal("No " + name + " within " + cells + " cells."));
+            source.sendFailure(Component.literal("No " + name + " within " + (islandType != IslandType.NONE ? TYPE_SEARCH_CELLS : cells) + " cells."));
             return 0;
         }
         int y = hit[1] + LIFT;
@@ -101,6 +120,46 @@ public final class TerrainDebugCommand {
         source.sendSuccess(() -> Component.literal("Teleported above the nearest " + name + " at "
                 + hit[0] + " " + y + " " + hit[2] + "."), false);
         return 1;
+    }
+
+    /**
+     * The centre column of the island of this type nearest (in warped space) to the column, searching
+     * {@code cellRadius} cells around it: {x, the highest block there, z}, or null when there is none. The layout
+     * salt must already be bound.
+     */
+    static int[] findIslandOfType(int islandType, int x, int z, int cellRadius) {
+        int cellSize = SkyloreConfig.cellSize();
+        int minAlt = SkyloreConfig.minIslandAltitude();
+        int maxAlt = SkyloreConfig.maxIslandAltitude();
+        int minRad = SkyloreConfig.minIslandRadius();
+        int maxRad = SkyloreConfig.maxIslandRadius();
+        IslandLayout.WarpedPoint from = IslandLayout.warpedPoint(x, z, cellSize);
+        double bestSq = Double.MAX_VALUE;
+        CellularIslandDensityFunction.IslandLayout best = null;
+        for (int ox = -cellRadius; ox <= cellRadius; ox++) {
+            for (int oz = -cellRadius; oz <= cellRadius; oz++) {
+                CellularIslandDensityFunction.IslandLayout l = IslandLayout.layoutForCell(from.cellX + ox, from.cellZ + oz,
+                        cellSize, minAlt, maxAlt, minRad, maxRad);
+                if (l == null || IslandType.of(l) != islandType) {
+                    continue;
+                }
+                double dx = l.centerX - from.wx;
+                double dz = l.centerZ - from.wz;
+                double dSq = dx * dx + dz * dz;
+                if (dSq < bestSq) {
+                    bestSq = dSq;
+                    best = l;
+                }
+            }
+        }
+        if (best == null) {
+            return null;
+        }
+        long[] col = IslandLayout.unwarp(best.centerX, best.centerZ);
+        int cx = (int) col[0];
+        int cz = (int) col[1];
+        int top = IslandVolume.solidTopY(cx, cz);
+        return new int[] {cx, top == Integer.MIN_VALUE ? best.altitude : top, cz};
     }
 
     /**
@@ -178,9 +237,13 @@ public final class TerrainDebugCommand {
         return null;
     }
 
+    private static Stream<String> islandTypeNames() {
+        return IntStream.rangeClosed(IslandType.SHATTERED, IslandType.FROZEN).mapToObj(IslandType::name);
+    }
+
     static String typeNames() {
         return Stream.concat(Arrays.stream(IslandFeatures.Type.values()).map(t -> t.name().toLowerCase(Locale.ROOT)),
-                        Stream.of(VOLCANO))
+                        Stream.concat(Stream.of(VOLCANO), islandTypeNames()))
                 .collect(Collectors.joining(", "));
     }
 }

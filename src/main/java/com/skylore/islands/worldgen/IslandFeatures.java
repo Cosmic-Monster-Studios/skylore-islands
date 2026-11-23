@@ -960,7 +960,12 @@ public final class IslandFeatures {
 
     /** Whether a layout may carry this type at all; the per-type rates are measured over these layouts. */
     public static boolean eligible(Type t, CellularIslandDensityFunction.IslandLayout l) {
-        if (l == null || l.archetype < 0 || IslandLayout.isBowlArchetype(l.archetype) || Volcano.isVolcano(l)) {
+        if (l == null || l.archetype < 0 || IslandLayout.isBowlArchetype(l.archetype) || Volcano.isVolcano(l)
+                || IslandType.keepsFeaturesOff(l)) {
+            return false;
+        }
+        // A frozen island keeps its ponds and rivers but has no hot springs.
+        if (t == Type.SPRING && IslandType.isFrozen(l)) {
             return false;
         }
         return switch (t) {
@@ -973,8 +978,9 @@ public final class IslandFeatures {
     }
 
     private static void build(CellularIslandDensityFunction.IslandLayout l) {
-        // A volcano's crater holds lava, and its flanks are left bare.
-        if (l.archetype < 0 || IslandLayout.isBowlArchetype(l.archetype) || Volcano.isVolcano(l)) {
+        // A volcano's crater holds lava, and its flanks are left bare; shattered, spire and geode islands carry no features.
+        if (l.archetype < 0 || IslandLayout.isBowlArchetype(l.archetype) || Volcano.isVolcano(l)
+                || IslandType.keepsFeaturesOff(l)) {
             publish(l, NO_SITES, NO_PATHS);
             return;
         }
@@ -998,7 +1004,9 @@ public final class IslandFeatures {
         placeRivers(p, riverRng, waterfallRng);
         placeSinkholes(p, sinkholeRng);
         placePonds(p, pondRng);
-        placeSprings(p, springRng);
+        if (!IslandType.isFrozen(l)) {
+            placeSprings(p, springRng);
+        }
         placeTors(p, torRng);
 
         publish(l, p.sites(), p.paths());

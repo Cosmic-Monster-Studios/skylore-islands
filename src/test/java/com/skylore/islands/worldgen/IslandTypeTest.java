@@ -4,6 +4,7 @@ import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
 import com.skylore.islands.worldgen.density.OceanBowlContinentalnessDensityFunction;
+import net.minecraft.world.level.ChunkPos;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -243,5 +244,164 @@ class IslandTypeTest {
         assertEquals("spire", IslandType.name(IslandType.SPIRE));
         assertEquals("geode", IslandType.name(IslandType.GEODE));
         assertEquals("frozen", IslandType.name(IslandType.FROZEN));
+    }
+
+    private static boolean body(int type) {
+        return type == IslandType.SHATTERED || type == IslandType.SPIRE || type == IslandType.GEODE;
+    }
+
+    @Test
+    void noFeaturesOnBodyTypes() {
+        int checked = 0;
+        for (IslandLayout l : regularLayouts()) {
+            if (!body(IslandType.of(l))) {
+                continue;
+            }
+            checked++;
+            for (IslandFeatures.Type t : IslandFeatures.Type.values()) {
+                assertFalse(IslandFeatures.hasSite(l, t), t + " site on " + IslandType.name(IslandType.of(l)) + " cell " + l.cellX + "," + l.cellZ);
+                assertFalse(IslandFeatures.eligible(t, l), t + " eligible on cell " + l.cellX + "," + l.cellZ);
+            }
+        }
+        assertTrue(checked > 50, "body islands " + checked);
+    }
+
+    @Test
+    void frozenHasNoHotSprings() {
+        int frozen = 0;
+        int ponds = 0;
+        int rivers = 0;
+        for (IslandLayout l : regularLayouts()) {
+            if (!IslandType.isFrozen(l)) {
+                continue;
+            }
+            frozen++;
+            assertFalse(IslandFeatures.hasSite(l, IslandFeatures.Type.SPRING), "spring on frozen cell " + l.cellX + "," + l.cellZ);
+            assertFalse(IslandFeatures.eligible(IslandFeatures.Type.SPRING, l));
+            ponds += IslandFeatures.hasSite(l, IslandFeatures.Type.POND) ? 1 : 0;
+            rivers += IslandFeatures.hasSite(l, IslandFeatures.Type.RIVER) ? 1 : 0;
+        }
+        assertTrue(frozen > 50, "frozen islands " + frozen);
+        assertTrue(ponds > 0, "no pond on any frozen island");
+        assertTrue(rivers > 0, "no river on any frozen island");
+    }
+
+    @Test
+    void crashSitesSkipTypedIslands() {
+        int[] seen = new int[5];
+        int ordinary = 0;
+        for (IslandLayout l : regularLayouts()) {
+            int type = IslandType.of(l);
+            if (type == IslandType.NONE) {
+                ordinary += Volcano.isVolcano(l) || com.skylore.islands.worldgen.IslandLayout.isBowlArchetype(l.archetype) ? 0 : 1;
+                continue;
+            }
+            seen[type]++;
+            assertTrue(com.skylore.islands.event.CrashIslandHandler.unsuitableForCrash(l), IslandType.name(type) + " takes a crash site");
+        }
+        for (int type : TYPES) {
+            assertTrue(seen[type] > 0, IslandType.name(type) + " never seen");
+        }
+        assertTrue(ordinary > 100);
+    }
+
+    /** The block column that holds the island's centre, or null when another island's body owns that column. */
+    private static int[] centreColumn(IslandLayout l) {
+        long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+        int x = (int) c[0];
+        int z = (int) c[1];
+        IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return at != null && at.cellX == l.cellX && at.cellZ == l.cellZ ? new int[] {x, z} : null;
+    }
+
+    @Test
+    void relocationAvoidsBodyTypes() {
+        StructureRelocation.bindOverworldForTests(true);
+        try {
+            int asked = 0;
+            int moved = 0;
+            int onBody = 0;
+            for (IslandLayout l : regularLayouts()) {
+                if (!body(IslandType.of(l))) {
+                    continue;
+                }
+                int[] c = centreColumn(l);
+                if (c == null) {
+                    continue;
+                }
+                onBody++;
+                for (int spacing : new int[] {16, 32}) {
+                    ChunkPos candidate = new ChunkPos(c[0] >> 4, c[1] >> 4);
+                    ChunkPos result = StructureRelocation.relocate(candidate, spacing, 1234, false);
+                    asked++;
+                    moved += result.equals(candidate) ? 0 : 1;
+                    // A candidate left where it was (nothing better in its region) is turned away by the start check.
+                    assertTrue(result.equals(candidate)
+                                    || !IslandType.structureBlockedAt(result.getMiddleBlockX(), result.getMiddleBlockZ()),
+                            "relocated onto a body island: " + result + " from " + candidate + " spacing " + spacing);
+                }
+            }
+            // A grid of candidates over the whole square, wherever they fall.
+            for (int cx = -300; cx < 300; cx += 7) {
+                for (int cz = -300; cz < 300; cz += 7) {
+                    ChunkPos result = StructureRelocation.relocate(new ChunkPos(cx, cz), 32, 99, false);
+                    if (!result.equals(new ChunkPos(cx, cz))) {
+                        assertFalse(IslandType.structureBlockedAt(result.getMiddleBlockX(), result.getMiddleBlockZ()),
+                                "relocated onto a body island: " + result);
+                    }
+                }
+            }
+            assertTrue(onBody > 20, "body islands with their centre " + onBody);
+            assertTrue(moved > 0, "no candidate on a body island was moved off it (" + asked + " asked)");
+        } finally {
+            StructureRelocation.bindOverworldForTests(false);
+        }
+    }
+
+    @Test
+    void structureStartRejectedOnBodyTypes() {
+        int body = 0;
+        int frozen = 0;
+        for (IslandLayout l : regularLayouts()) {
+            int type = IslandType.of(l);
+            if (type == IslandType.NONE) {
+                continue;
+            }
+            int[] c = centreColumn(l);
+            if (c == null) {
+                continue;
+            }
+            boolean rejected = StructureIslandPolicy.boxOnBlockedIsland(c[0] - 2, c[1] - 2, c[0] + 2, c[1] + 2);
+            boolean meets = StructureIslandPolicy.boxMeetsFeature(c[0] - 2, c[1] - 2, c[0] + 2, c[1] + 2);
+            if (body(type)) {
+                body++;
+                assertTrue(rejected, IslandType.name(type) + " box accepted at cell " + l.cellX + "," + l.cellZ);
+                assertTrue(meets);
+                assertTrue(StructureIslandPolicy.piecesMeetFeature(java.util.List.of(piece(c[0] - 2, c[1] - 2, c[0] + 2, c[1] + 2)),
+                        (px, pz) -> 100, -64), "pieces accepted on " + IslandType.name(type));
+            } else {
+                frozen++;
+                assertFalse(rejected, "frozen box rejected at cell " + l.cellX + "," + l.cellZ);
+            }
+        }
+        assertTrue(body > 20, "body islands " + body);
+        assertTrue(frozen > 20, "frozen islands " + frozen);
+    }
+
+    private static net.minecraft.world.level.levelgen.structure.StructurePiece piece(int minX, int minZ, int maxX, int maxZ) {
+        return new net.minecraft.world.level.levelgen.structure.StructurePiece(
+                net.minecraft.world.level.levelgen.structure.pieces.StructurePieceType.MINE_SHAFT_ROOM, 0,
+                new net.minecraft.world.level.levelgen.structure.BoundingBox(minX, 90, minZ, maxX, 104, maxZ)) {
+            @Override
+            protected void addAdditionalSaveData(net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext context,
+                    net.minecraft.nbt.CompoundTag tag) {
+            }
+
+            @Override
+            public void postProcess(net.minecraft.world.level.WorldGenLevel level, net.minecraft.world.level.StructureManager structures,
+                    net.minecraft.world.level.chunk.ChunkGenerator generator, net.minecraft.util.RandomSource random,
+                    net.minecraft.world.level.levelgen.structure.BoundingBox box, ChunkPos chunk, net.minecraft.core.BlockPos pivot) {
+            }
+        };
     }
 }

@@ -177,7 +177,7 @@ public final class StructureRelocation {
         int tail = 0;
         for (int i = 0; i < n; i++) {
             for (int j = 0; j < n; j++) {
-                if (isLand(regionX + (i - maxDepth) * step, regionZ + (j - maxDepth) * step) != sky) {
+                if (isLand(regionX + (i - maxDepth) * step, regionZ + (j - maxDepth) * step, sky) != sky) {
                     depth[i * n + j] = (byte) maxDepth;
                 } else {
                     queue[tail++] = i * n + j;
@@ -226,7 +226,7 @@ public final class StructureRelocation {
         int step = map.step();
         int ci = Math.floorDiv(candidate.x - map.regionX(), step) + map.maxDepth();
         int cj = Math.floorDiv(candidate.z - map.regionZ(), step) + map.maxDepth();
-        int candidateDepth = isLand(candidate.x, candidate.z) != map.sky() ? map.depthAt(ci, cj) : 0;
+        int candidateDepth = isLand(candidate.x, candidate.z, map.sky()) != map.sky() ? map.depthAt(ci, cj) : 0;
         if (candidateDepth >= map.deepest()) {
             return NO_MOVE;
         }
@@ -254,7 +254,18 @@ public final class StructureRelocation {
         return best;
     }
 
-    private static boolean isLand(int chunkX, int chunkZ) {
-        return CellularIslandDensityFunction.hasIslandColumn((chunkX << 4) + 8, (chunkZ << 4) + 8);
+    /**
+     * Whether the chunk's centre column counts as land. On a land map an island that keeps structures off reads as
+     * void, so no start is moved onto it; a sky map still sees it, so floating starts stay clear of it.
+     */
+    private static boolean isLand(int chunkX, int chunkZ, boolean sky) {
+        int x = (chunkX << 4) + 8;
+        int z = (chunkZ << 4) + 8;
+        return CellularIslandDensityFunction.hasIslandColumn(x, z) && (sky || !IslandType.structureBlockedAt(x, z));
+    }
+
+    /** Binds the Overworld layout mode without a generator, so tests can ask for relocated chunks. */
+    static void bindOverworldForTests(boolean on) {
+        MODE.get()[0] = on ? MODE_OVERWORLD : MODE_OFF;
     }
 }

@@ -12,6 +12,7 @@ import com.skylore.islands.worldgen.CrashSiteBuilder;
 import com.skylore.islands.worldgen.CrashSiteSearch;
 import com.skylore.islands.worldgen.IslandLayout;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
+import com.skylore.islands.worldgen.IslandType;
 import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.ChatFormatting;
@@ -263,8 +264,7 @@ public class CrashIslandHandler {
                 }
                 CellularIslandDensityFunction.IslandLayout layout = CellularIslandDensityFunction.layoutForCell(
                         cellX, cellZ, cellSize, minAlt, maxAlt, minRad, maxRad);
-                if (layout == null || IslandLayout.isBowlArchetype(layout.archetype) || Volcano.isVolcano(layout)
-                        || layout.baseRadius < SkyloreConfig.crashMinIslandRadius()) {
+                if (unsuitableForCrash(layout) || layout.baseRadius < SkyloreConfig.crashMinIslandRadius()) {
                     continue;
                 }
                 double fromSpawn = Math.hypot(layout.centerX - spawn.getX(), layout.centerZ - spawn.getZ());
@@ -288,6 +288,12 @@ public class CrashIslandHandler {
             }
             return next;
         };
+    }
+
+    /** Bowl islands, volcanoes and the shattered, spire, geode and frozen types never take a crash site. */
+    public static boolean unsuitableForCrash(CellularIslandDensityFunction.IslandLayout layout) {
+        return layout == null || IslandLayout.isBowlArchetype(layout.archetype) || Volcano.isVolcano(layout)
+                || IslandType.of(layout) != IslandType.NONE;
     }
 
     /** Whether a player is on this island right now, or respawns on it: nobody's home gets a crater. */

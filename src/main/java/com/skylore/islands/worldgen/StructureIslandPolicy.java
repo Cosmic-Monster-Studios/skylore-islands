@@ -409,6 +409,9 @@ public final class StructureIslandPolicy {
     public static boolean piecesMeetFeature(List<StructurePiece> pieces, SurfaceSampler surface, int floorY) {
         for (StructurePiece piece : pieces) {
             BoundingBox box = piece.getBoundingBox();
+            if (boxOnBlockedIsland(box.minX(), box.minZ(), box.maxX(), box.maxZ())) {
+                return true;
+            }
             double reach = boxReach(box.minX(), box.minZ(), box.maxX(), box.maxZ());
             int cx = (box.minX() + box.maxX()) >> 1;
             int cz = (box.minZ() + box.maxZ()) >> 1;
@@ -449,7 +452,17 @@ public final class StructureIslandPolicy {
         int cx = (minX + maxX) >> 1;
         int cz = (minZ + maxZ) >> 1;
         return IslandFeatures.featureNear(cx, cz, reach) || IslandFeatures.torNear(cx, cz, reach)
-                || Volcano.craterNear(cx, cz, reach);
+                || Volcano.craterNear(cx, cz, reach) || boxOnBlockedIsland(minX, minZ, maxX, maxZ);
+    }
+
+    /**
+     * True when the box's centre or any corner column sits on a shattered, spire or geode island, which keep every
+     * structure off.
+     */
+    public static boolean boxOnBlockedIsland(int minX, int minZ, int maxX, int maxZ) {
+        return IslandType.structureBlockedAt((minX + maxX) >> 1, (minZ + maxZ) >> 1)
+                || IslandType.structureBlockedAt(minX, minZ) || IslandType.structureBlockedAt(maxX, minZ)
+                || IslandType.structureBlockedAt(minX, maxZ) || IslandType.structureBlockedAt(maxX, maxZ);
     }
 
     /** Half the box's diagonal plus {@link #FEATURE_MARGIN}: the reach of a circle around the box from its centre column. */
