@@ -86,7 +86,7 @@ class VolcanoTest {
                 if (l == null || l.archetype < 0 || !Volcano.isVolcano(l)) {
                     continue;
                 }
-                int height = 34 + (int) ((l.cellHash >> 3) & 15);
+                int height = IslandSurface.plainIslandHeight(l);
                 assertTrue(l.altitude + height + Volcano.rise(l) + 8 <= 304 + 1e-9, "too tall at cell " + cx + "," + cz);
             }
         }
@@ -129,5 +129,198 @@ class VolcanoTest {
                 assertEquals(0.0, Volcano.rise(l), 0.0);
             }
         }
+    }
+
+    /** Volcanoes in the test square, in scan order. */
+    private static java.util.List<IslandLayout> volcanoes(int max) {
+        java.util.List<IslandLayout> out = new java.util.ArrayList<>();
+        for (int cx = -HALF; cx < HALF && out.size() < max; cx++) {
+            for (int cz = -HALF; cz < HALF && out.size() < max; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l != null && l.archetype >= 0 && Volcano.isVolcano(l)) {
+                    out.add(l);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** {highest top, highest plain top} over the body columns with normDist at most maxNorm. */
+    private static double[] highest(IslandLayout l, double maxNorm) {
+        double top = Double.NEGATIVE_INFINITY;
+        double plain = Double.NEGATIVE_INFINITY;
+        int height = IslandSurface.plainIslandHeight(l);
+        for (int x = l.centerX - l.baseRadius; x <= l.centerX + l.baseRadius; x++) {
+            for (int z = l.centerZ - l.baseRadius; z <= l.centerZ + l.baseRadius; z++) {
+                double[] g = IslandSurfaceTest.geometry(l, x, z);
+                if (g == null || g[2] > maxNorm) {
+                    continue;
+                }
+                top = Math.max(top, IslandSurface.top(l, x, z, g[0], g[1], g[2], g[3], g[4]));
+                plain = Math.max(plain, height * Math.pow(g[4], 0.7));
+            }
+        }
+        return new double[] {top, plain};
+    }
+
+    @Test
+    void summitRisesByRise() {
+        java.util.List<IslandLayout> list = volcanoes(10);
+        assertEquals(10, list.size());
+        for (IslandLayout l : list) {
+            double[] h = highest(l, 1.0);
+            double rise = Volcano.rise(l);
+            String at = "cell " + l.cellX + "," + l.cellZ + " summit " + h[0] + " plain " + h[1] + " rise " + rise;
+            System.out.println("summit " + at);
+            assertTrue(h[0] >= h[1] + rise - 6 && h[0] <= h[1] + rise + 6, at);
+        }
+    }
+
+    /** Surface top where the geometry puts normDist n on the ray at this angle from the island centre. */
+    private static double topOnRay(IslandLayout l, double angle, double n) {
+        double phase1 = ((l.cellHash >> 16) & 0xFF) * 0.025;
+        double phase2 = ((l.cellHash >> 24) & 0xFF) * 0.025;
+        double eff = l.baseRadius * CellularIslandDensityFunction.getShapeMod(l.archetype, angle, phase1, phase2);
+        double wx = l.centerX + Math.cos(angle) * n * eff;
+        double wz = l.centerZ + Math.sin(angle) * n * eff;
+        return IslandSurface.top(l, (int) Math.floor(wx), (int) Math.floor(wz), wx, wz, n, angle,
+                Math.cos(n * (Math.PI / 2.0)));
+    }
+
+    /**
+     * The centre sits 8..12 below the lowest rim point, the inner crater (n below 0.7 of the rim) is below the
+     * lowest rim point, and along every ray the top falls from the rim to the centre, so each column inside is
+     * below its own rim point. Just inside a high stretch of rim the ground may stand above the lowest rim point.
+     */
+    @Test
+    void craterIsABowl() {
+        java.util.List<IslandLayout> list = featureFreeVolcanoes(10);
+        assertTrue(list.size() >= 5, "feature-free volcanoes " + list.size());
+        for (IslandLayout l : list) {
+            double lowestRim = Double.POSITIVE_INFINITY;
+            double highestRim = Double.NEGATIVE_INFINITY;
+            double worstRise = Double.NEGATIVE_INFINITY;
+            for (int k = 0; k < 48; k++) {
+                double a = -Math.PI + k * (2.0 * Math.PI / 48);
+                double c = Volcano.craterNorm(l, a);
+                double rim = topOnRay(l, a, c);
+                lowestRim = Math.min(lowestRim, rim);
+                highestRim = Math.max(highestRim, rim);
+                int samples = (int) Math.ceil(c * l.baseRadius);
+                double previous = rim;
+                for (int s = 1; s <= samples; s++) {
+                    double t = topOnRay(l, a, c * (1.0 - s / (double) samples));
+                    worstRise = Math.max(worstRise, t - previous);
+                    previous = t;
+                }
+            }
+            double centre = topOnRay(l, 0.0, 0.0);
+            double worstInner = Double.NEGATIVE_INFINITY;
+            for (int x = l.centerX - l.baseRadius / 3; x <= l.centerX + l.baseRadius / 3; x++) {
+                for (int z = l.centerZ - l.baseRadius / 3; z <= l.centerZ + l.baseRadius / 3; z++) {
+                    double[] g = IslandSurfaceTest.geometry(l, x, z);
+                    if (g == null || g[2] >= 0.7 * Volcano.craterNorm(l, g[3])) {
+                        continue;
+                    }
+                    worstInner = Math.max(worstInner, IslandSurface.top(l, x, z, g[0], g[1], g[2], g[3], g[4]));
+                }
+            }
+            double depth = lowestRim - centre;
+            String at = "cell " + l.cellX + "," + l.cellZ + " depth " + depth + " rim " + lowestRim + ".." + highestRim
+                    + " highest inner " + worstInner + " worst rise toward centre " + worstRise;
+            System.out.println("crater " + at);
+            assertTrue(depth >= 8 && depth <= 12, at);
+            assertTrue(worstInner < lowestRim, at);
+            assertTrue(worstRise <= 0.5, at);
+        }
+    }
+
+    @Test
+    void summitStaysUnderBuildLimit() {
+        java.util.List<IslandLayout> list = volcanoes(Integer.MAX_VALUE);
+        assertTrue(list.size() >= 25, "volcanoes " + list.size());
+        double worst = Double.NEGATIVE_INFINITY;
+        for (IslandLayout l : list) {
+            double peak = l.altitude + highest(l, 0.6)[0];
+            worst = Math.max(worst, peak);
+            assertTrue(peak <= 304, "peak " + peak + " at cell " + l.cellX + "," + l.cellZ);
+        }
+        System.out.println("highest volcano block " + worst + " over " + list.size());
+    }
+
+    /** Volcanoes without feature sites; features are kept off volcanoes in a later change. */
+    private static java.util.List<IslandLayout> featureFreeVolcanoes(int max) {
+        return volcanoes(Integer.MAX_VALUE).stream().filter(l -> IslandFeatures.sites(l).length == 0).limit(max).toList();
+    }
+
+    @Test
+    void noWallsOnCone() {
+        java.util.List<IslandLayout> cones = featureFreeVolcanoes(5);
+        assertEquals(5, cones.size());
+        for (IslandLayout l : cones) {
+            double[] w = IslandSurfaceTest.wallStats(l,
+                    g -> g[2] >= Volcano.craterNorm(l, g[3]) * 1.1 && g[2] <= 0.92,
+                    (x, z, g) -> Volcano.coneTop(l, g[2], g[3], g[4],
+                            IslandSurface.topSurfaceNoise(x, z) + IslandVolume.surfaceNoise2D(x, z) * 0.5));
+            String who = "cell " + l.cellX + "," + l.cellZ + " pairs " + w[0] + " gentle " + w[1] + " added " + w[2]
+                    + " any " + w[3];
+            System.out.println("cone walls " + who);
+            assertTrue(w[0] > 1000, "too few pairs on " + who);
+            assertTrue(w[1] <= 5.0, "wall on gentle ground, " + who);
+            assertTrue(w[2] <= 3.0, "steps added too much, " + who);
+        }
+    }
+
+    private static IslandLayout copy(IslandLayout a) {
+        return new IslandLayout(a.cellX, a.cellZ, a.centerX, a.centerZ, a.altitude, a.baseRadius, a.archetype, a.mega,
+                a.cellHash);
+    }
+
+    /** Tops at up to 200 body columns, on a fresh copy of the layout so no cached volcano answer carries over. */
+    private static double[] sampledTops(IslandLayout original) {
+        IslandLayout l = copy(original);
+        double[] out = new double[200];
+        int n = 0;
+        int step = Math.max(1, l.baseRadius / 7);
+        for (int dx = -l.baseRadius; dx <= l.baseRadius && n < out.length; dx += step) {
+            for (int dz = -l.baseRadius; dz <= l.baseRadius && n < out.length; dz += step) {
+                int x = l.centerX + dx;
+                int z = l.centerZ + dz;
+                double[] g = IslandSurfaceTest.geometry(l, x, z);
+                if (g != null) {
+                    out[n++] = IslandSurface.top(l, x, z, g[0], g[1], g[2], g[3], g[4]);
+                }
+            }
+        }
+        return java.util.Arrays.copyOf(out, n);
+    }
+
+    @Test
+    void nonVolcanoTopsUnchanged() {
+        java.util.List<IslandLayout> plain = new java.util.ArrayList<>();
+        for (int cx = -HALF; cx < HALF && plain.size() < 20; cx++) {
+            for (int cz = -HALF; cz < HALF && plain.size() < 20; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l != null && l.archetype >= 0 && !Volcano.isVolcano(copy(l))) {
+                    plain.add(l);
+                }
+            }
+        }
+        IslandLayout volcano = volcanoes(1).get(0);
+        java.util.List<double[]> withVolcanoes = new java.util.ArrayList<>();
+        for (IslandLayout l : plain) {
+            withVolcanoes.add(sampledTops(l));
+        }
+        double[] volcanoOn = sampledTops(volcano);
+
+        SkyloreConfig.setVolcanoChanceOverride(0);
+        for (int i = 0; i < plain.size(); i++) {
+            IslandLayout l = plain.get(i);
+            double[] off = sampledTops(l);
+            assertTrue(off.length >= 100, "few samples at cell " + l.cellX + "," + l.cellZ);
+            assertTrue(java.util.Arrays.equals(withVolcanoes.get(i), off), "tops changed at cell " + l.cellX + "," + l.cellZ);
+        }
+        // Otherwise the comparison above could pass on a cached answer.
+        assertFalse(java.util.Arrays.equals(volcanoOn, sampledTops(volcano)), "volcano shape missing");
     }
 }

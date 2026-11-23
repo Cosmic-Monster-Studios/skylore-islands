@@ -69,8 +69,8 @@ class IslandSurfaceTest {
             for (int cx = -12; cx <= 12; cx++) {
                 for (int cz = -12; cz <= 12; cz++) {
                     IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
-                    if (l == null || l.archetype < 0 || l.archetype > 5) {
-                        continue;
+                    if (l == null || l.archetype < 0 || l.archetype > 5 || Volcano.isVolcano(l)) {
+                        continue; // the frozen old formula has no cone, so a volcano differs by design (VolcanoTest covers it)
                     }
                     seen[l.archetype] = true;
                     for (int dx = -l.baseRadius; dx <= l.baseRadius; dx += 7) {
@@ -126,56 +126,74 @@ class IslandSurfaceTest {
         assertNotNull(megaIsland);
         islands.add(megaIsland);
         for (IslandLayout l : islands) {
-            int r = l.baseRadius;
-            int w = 2 * r + 1;
-            double[][] top = new double[w][w];
-            double[][] raw = new double[w][w];
-            boolean[][] ok = new boolean[w][w];
-            for (int i = 0; i < w; i++) {
-                for (int j = 0; j < w; j++) {
-                    int x = l.centerX - r + i;
-                    int z = l.centerZ - r + j;
-                    double[] g = geometry(l, x, z);
-                    if (g != null && g[2] < 0.92) {
-                        top[i][j] = IslandSurface.top(l, x, z, g[0], g[1], g[2], g[3], g[4]);
-                        raw[i][j] = unsteppedTop(l, g[0], g[1], x, z, g[3], ((l.cellHash >> 16) & 0xFF) * 0.025, g[2], g[4]);
-                        ok[i][j] = true;
-                    }
-                }
-            }
-            int checked = 0;
-            double worstOnGentle = 0;
-            double worstAdded = 0;
-            for (int i = 0; i < w - 1; i++) {
-                for (int j = 0; j < w - 1; j++) {
-                    if (!ok[i][j]) {
-                        continue;
-                    }
-                    for (int[] d : new int[][] {{1, 0}, {0, 1}}) {
-                        int i2 = i + d[0];
-                        int j2 = j + d[1];
-                        if (!ok[i2][j2]) {
-                            continue;
-                        }
-                        double stepped = Math.abs(top[i2][j2] - top[i][j]);
-                        double before = Math.abs(raw[i2][j2] - raw[i][j]);
-                        if (before <= 2.2) {
-                            worstOnGentle = Math.max(worstOnGentle, stepped);
-                        }
-                        worstAdded = Math.max(worstAdded, stepped - before);
-                        checked++;
-                    }
-                }
-            }
+            double[] w = wallStats(l, g -> g[2] < 0.92,
+                    (x, z, g) -> unsteppedTop(l, g[0], g[1], x, z, g[3], ((l.cellHash >> 16) & 0xFF) * 0.025, g[2], g[4]));
             String who = "archetype " + l.archetype + " mega=" + l.mega;
-            assertTrue(checked > 1000, "too few pairs on " + who + ": " + checked);
-            assertTrue(worstOnGentle <= 5.0, "wall of " + worstOnGentle + " on gentle ground, " + who);
-            assertTrue(worstAdded <= 3.0, "steps added " + worstAdded + " to a neighbour difference, " + who);
+            assertTrue(w[0] > 1000, "too few pairs on " + who + ": " + w[0]);
+            assertTrue(w[1] <= 5.0, "wall of " + w[1] + " on gentle ground, " + who);
+            assertTrue(w[2] <= 3.0, "steps added " + w[2] + " to a neighbour difference, " + who);
         }
     }
 
+    /** The surface a column would have without step shaping, given its {@link #geometry(IslandLayout, int, int)}. */
+    interface RawTop {
+        double at(int x, int z, double[] g);
+    }
+
+    /**
+     * The wall metric over every neighbour pair of kept columns on an island: {pairs checked, worst stepped
+     * difference where the raw difference is at most 2.2, worst amount steps added to a raw difference, worst
+     * stepped difference anywhere}. {@code keep} sees the column's {@link #geometry(IslandLayout, int, int)}.
+     */
+    static double[] wallStats(IslandLayout l, java.util.function.Predicate<double[]> keep, RawTop rawTop) {
+        int r = l.baseRadius;
+        int w = 2 * r + 1;
+        double[][] top = new double[w][w];
+        double[][] raw = new double[w][w];
+        boolean[][] ok = new boolean[w][w];
+        for (int i = 0; i < w; i++) {
+            for (int j = 0; j < w; j++) {
+                int x = l.centerX - r + i;
+                int z = l.centerZ - r + j;
+                double[] g = geometry(l, x, z);
+                if (g != null && keep.test(g)) {
+                    top[i][j] = IslandSurface.top(l, x, z, g[0], g[1], g[2], g[3], g[4]);
+                    raw[i][j] = rawTop.at(x, z, g);
+                    ok[i][j] = true;
+                }
+            }
+        }
+        int checked = 0;
+        double worstOnGentle = 0;
+        double worstAdded = 0;
+        double worstAny = 0;
+        for (int i = 0; i < w - 1; i++) {
+            for (int j = 0; j < w - 1; j++) {
+                if (!ok[i][j]) {
+                    continue;
+                }
+                for (int[] d : new int[][] {{1, 0}, {0, 1}}) {
+                    int i2 = i + d[0];
+                    int j2 = j + d[1];
+                    if (!ok[i2][j2]) {
+                        continue;
+                    }
+                    double stepped = Math.abs(top[i2][j2] - top[i][j]);
+                    double before = Math.abs(raw[i2][j2] - raw[i][j]);
+                    if (before <= 2.2) {
+                        worstOnGentle = Math.max(worstOnGentle, stepped);
+                    }
+                    worstAdded = Math.max(worstAdded, stepped - before);
+                    worstAny = Math.max(worstAny, stepped);
+                    checked++;
+                }
+            }
+        }
+        return new double[] {checked, worstOnGentle, worstAdded, worstAny};
+    }
+
     /** Returns {wx, wz, normDist, angle, smoothHoriz} or null off the body. */
-    private static double[] geometry(IslandLayout l, int x, int z) {
+    static double[] geometry(IslandLayout l, int x, int z) {
         com.skylore.islands.worldgen.IslandLayout.WarpedPoint wp = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z,
                 com.skylore.islands.config.SkyloreConfig.cellSize());
         double[] g = geometry(l, x, z, wp.wx, wp.wz);

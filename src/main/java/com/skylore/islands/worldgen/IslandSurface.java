@@ -16,6 +16,11 @@ public final class IslandSurface {
         return FastNoise.noise2D(x * 0.035, z * 0.035, 401) * 6.5;
     }
 
+    /** Peak top thickness of a regular island (not mega, not an ocean bowl), before noise and modifiers. */
+    public static int plainIslandHeight(CellularIslandDensityFunction.IslandLayout layout) {
+        return 34 + (int) ((layout.cellHash >> 3) & 15);
+    }
+
     /**
      * Top thickness with every archetype modifier (basins, ridge, twin peak, spine, terrace, ash plateau),
      * but without the swamp-pool carving and feature shaping (ponds, rivers) that {@link #top} adds.
@@ -30,7 +35,7 @@ public final class IslandSurface {
             double smoothHoriz, double macroNoise, double topSurfaceNoise, int x, int z) {
         int archetype = layout.archetype;
         long cellHash = layout.cellHash;
-        double islandHeight = layout.mega ? 80.0 : (archetype == 4 ? 48.0 : 34.0 + ((cellHash >> 3) & 15));
+        double islandHeight = layout.mega ? 80.0 : (archetype == 4 ? 48.0 : plainIslandHeight(layout));
         double detail = topSurfaceNoise + macroNoise * 0.3;
 
         if (archetype == 4) {
@@ -68,6 +73,12 @@ public final class IslandSurface {
                     smoothHoriz);
         }
 
+        if (Volcano.isVolcano(layout)) {
+            // The cone replaces ridge, twin peak and terrace.
+            double cone = Volcano.coneTop(layout, normDist, angle, smoothHoriz, topSurfaceNoise + macroNoise * 0.5);
+            return normDist < Volcano.craterNorm(layout, angle) ? cone : applyVolcanoSteps(x, z, cone, smoothHoriz);
+        }
+
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;
         double baseTop = islandHeight * Math.pow(smoothHoriz, 0.7) + (topSurfaceNoise + macroNoise * 0.5) * smoothHoriz;
         if (archetype == 2 && IslandVolume.hasRidge(layout)) {
@@ -102,6 +113,15 @@ public final class IslandSurface {
         }
         double strength = TerrainSteps.strengthAt(x, z, 1.0 - smoothHoriz * smoothHoriz, terraced);
         return TerrainSteps.apply(top, h, strength);
+    }
+
+    /** Faint ledges on a volcano's flanks: the plain step shaping at half strength, never the terrace. */
+    private static double applyVolcanoSteps(int x, int z, double top, double smoothHoriz) {
+        if (top <= 0.0) {
+            return top;
+        }
+        double strength = 0.5 * TerrainSteps.strengthAt(x, z, 1.0 - smoothHoriz * smoothHoriz, false);
+        return TerrainSteps.apply(top, TerrainSteps.stepHeightAt(x, z), strength);
     }
 
     /** {@link #baseTop} plus swamp-pool carving, then the feature shaping (ponds, rivers). */
