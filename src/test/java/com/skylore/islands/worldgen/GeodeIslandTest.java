@@ -1,0 +1,780 @@
+package com.skylore.islands.worldgen;
+
+import com.skylore.islands.config.SkyloreConfig;
+import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
+import net.minecraft.SharedConstants;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class GeodeIslandTest {
+    private static final int HALF = 100;
+    /** Geodes whose chamber is flood-filled at block level. */
+    private static final int SEALED_SAMPLE = 12;
+
+    @BeforeAll
+    static void bootstrap() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
+    @BeforeEach
+    void pack() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        TerrainProbe.useSeed(TerrainProbe.SEED);
+    }
+
+    @AfterEach
+    void reset() {
+        SkyloreConfig.clearTestOverride();
+        TerrainProbe.useSeed(TerrainProbe.SEED);
+    }
+
+    private static List<IslandLayout> geodes(int max) {
+        List<IslandLayout> out = new ArrayList<>();
+        for (int cx = -HALF; cx < HALF && out.size() < max; cx++) {
+            for (int cz = -HALF; cz < HALF && out.size() < max; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l != null && l.archetype >= 0 && IslandType.isGeode(l)) {
+                    out.add(l);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The geodes the block-level tests walk: spread over the radius range, smallest and largest included. */
+    private static List<IslandLayout> sample() {
+        List<IslandLayout> all = new ArrayList<>(geodes(Integer.MAX_VALUE));
+        all.sort((a, b) -> Integer.compare(a.baseRadius, b.baseRadius));
+        List<IslandLayout> out = new ArrayList<>();
+        for (int i = 0; i < SEALED_SAMPLE && i < all.size(); i++) {
+            out.add(all.get(i * (all.size() - 1) / Math.max(1, SEALED_SAMPLE - 1)));
+        }
+        return out;
+    }
+
+    // ---- block-level terrain of one island, with corner densities computed once --------------------------------
+
+    /** The interpolated terrain over a box round one island, as TerrainProbe reads it but from cached corners. */
+    static final class Terrain {
+        final IslandLayout l;
+        final int minX;
+        final int minZ;
+        final int minY;
+        final int sizeX;
+        final int sizeZ;
+        final int sizeY;
+        private final int cx0;
+        private final int cz0;
+        private final int cy0;
+        private final int ncx;
+        private final int ncz;
+        private final int ncy;
+        private final double[] corners;
+        private final int[] tops;
+
+        Terrain(IslandLayout l) {
+            this.l = l;
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            int half = l.baseRadius + 32;
+            minX = (int) c[0] - half;
+            minZ = (int) c[1] - half;
+            minY = l.altitude - 32;
+            sizeX = half * 2;
+            sizeZ = half * 2;
+            sizeY = Math.min(TerrainProbe.MAX_Y - 1, l.altitude + 140) - minY;
+            cx0 = Math.floorDiv(minX, TerrainProbe.CELL_H) * TerrainProbe.CELL_H;
+            cz0 = Math.floorDiv(minZ, TerrainProbe.CELL_H) * TerrainProbe.CELL_H;
+            cy0 = TerrainProbe.MIN_Y + Math.floorDiv(minY - TerrainProbe.MIN_Y, TerrainProbe.CELL_V) * TerrainProbe.CELL_V;
+            ncx = (minX + sizeX - cx0) / TerrainProbe.CELL_H + 2;
+            ncz = (minZ + sizeZ - cz0) / TerrainProbe.CELL_H + 2;
+            ncy = (minY + sizeY - cy0) / TerrainProbe.CELL_V + 2;
+            corners = new double[ncx * ncz * ncy];
+            for (int i = 0; i < ncx; i++) {
+                for (int k = 0; k < ncz; k++) {
+                    for (int j = 0; j < ncy; j++) {
+                        corners[(i * ncz + k) * ncy + j] = TerrainProbe.corner(cx0 + i * TerrainProbe.CELL_H,
+                                cy0 + j * TerrainProbe.CELL_V, cz0 + k * TerrainProbe.CELL_H);
+                    }
+                }
+            }
+            tops = new int[sizeX * sizeZ];
+            java.util.Arrays.fill(tops, Integer.MAX_VALUE);
+        }
+
+        boolean inside(int x, int y, int z) {
+            return x >= minX && x < minX + sizeX && z >= minZ && z < minZ + sizeZ && y >= minY && y < minY + sizeY;
+        }
+
+        private double corner(int i, int j, int k) {
+            return corners[(i * ncz + k) * ncy + j];
+        }
+
+        double density(int x, int y, int z) {
+            int i = Math.floorDiv(x - cx0, TerrainProbe.CELL_H);
+            int k = Math.floorDiv(z - cz0, TerrainProbe.CELL_H);
+            int j = Math.floorDiv(y - cy0, TerrainProbe.CELL_V);
+            double tx = (x - cx0 - i * TerrainProbe.CELL_H) / (double) TerrainProbe.CELL_H;
+            double tz = (z - cz0 - k * TerrainProbe.CELL_H) / (double) TerrainProbe.CELL_H;
+            double ty = (y - cy0 - j * TerrainProbe.CELL_V) / (double) TerrainProbe.CELL_V;
+            double bottom = lerp(tz, lerp(tx, corner(i, j, k), corner(i + 1, j, k)), lerp(tx, corner(i, j, k + 1), corner(i + 1, j, k + 1)));
+            double top = lerp(tz, lerp(tx, corner(i, j + 1, k), corner(i + 1, j + 1, k)),
+                    lerp(tx, corner(i, j + 1, k + 1), corner(i + 1, j + 1, k + 1)));
+            return lerp(ty, bottom, top);
+        }
+
+        private static double lerp(double t, double a, double b) {
+            return a + t * (b - a);
+        }
+
+        boolean solid(int x, int y, int z) {
+            return density(x, y, z) > 0;
+        }
+
+        /** Highest solid y of the column inside the box, Integer.MIN_VALUE if none. */
+        int top(int x, int z) {
+            int idx = (x - minX) * sizeZ + (z - minZ);
+            int t = tops[idx];
+            if (t == Integer.MAX_VALUE) {
+                t = Integer.MIN_VALUE;
+                for (int y = minY + sizeY - 1; y >= minY; y--) {
+                    if (solid(x, y, z)) {
+                        t = y;
+                        break;
+                    }
+                }
+                tops[idx] = t;
+            }
+            return t;
+        }
+
+        int index(int x, int y, int z) {
+            return ((x - minX) * sizeZ + (z - minZ)) * sizeY + (y - minY);
+        }
+    }
+
+    /** The air reachable from the chamber's middle, stopping at open sky (air over its column's top block). */
+    static final class Flood {
+        final Terrain t;
+        final BitSet air = new BitSet();
+        /** Air cells over their column's top block that the fill reached; it goes no further from them. */
+        final BitSet sky = new BitSet();
+        final List<String> leaks = new ArrayList<>();
+        int skyColumns;
+        int crackSky;
+        int startX;
+        int startY;
+        int startZ;
+
+        Flood(Terrain t) {
+            this.t = t;
+            IslandLayout l = t.l;
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            startX = (int) c[0];
+            startZ = (int) c[1];
+            startY = l.altitude + GeodeIsland.FLOOR_DY + 4;
+            ArrayDeque<int[]> queue = new ArrayDeque<>();
+            if (t.solid(startX, startY, startZ)) {
+                leaks.add("chamber middle " + startX + "," + startY + "," + startZ + " is solid");
+                return;
+            }
+            air.set(t.index(startX, startY, startZ));
+            queue.add(new int[] {startX, startY, startZ});
+            java.util.Set<Long> skyCols = new java.util.HashSet<>();
+            int[][] steps = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+            while (!queue.isEmpty() && leaks.size() < 20) {
+                int[] p = queue.poll();
+                // Open sky: over the column's top block, or anywhere in a crack's trench outside the chamber (it runs
+                // out to the open air, where another island overhead may hide the sky).
+                if (p[1] > t.top(p[0], p[2]) || outsideInCrack(l, p[0], p[2])) {
+                    sky.set(t.index(p[0], p[1], p[2]));
+                    if (skyCols.add(((long) p[0] << 32) ^ (p[2] & 0xFFFFFFFFL))) {
+                        skyColumns++;
+                        if (GeodeIsland.isCrack(l, p[0], p[2])) {
+                            crackSky++;
+                        } else {
+                            leaks.add("open sky off the cracks at " + p[0] + "," + p[1] + "," + p[2]);
+                        }
+                    }
+                    continue;
+                }
+                if (p[1] <= l.altitude) {
+                    leaks.add("down to the underside at " + p[0] + "," + p[1] + "," + p[2]);
+                    continue;
+                }
+                for (int[] s : steps) {
+                    int x = p[0] + s[0];
+                    int y = p[1] + s[1];
+                    int z = p[2] + s[2];
+                    if (!t.inside(x, y, z)) {
+                        leaks.add("out of the box at " + x + "," + y + "," + z);
+                        continue;
+                    }
+                    int idx = t.index(x, y, z);
+                    if (air.get(idx) || t.solid(x, y, z)) {
+                        continue;
+                    }
+                    air.set(idx);
+                    queue.add(new int[] {x, y, z});
+                }
+            }
+        }
+
+        private static boolean outsideInCrack(IslandLayout l, int x, int z) {
+            if (!GeodeIsland.isCrack(l, x, z)) {
+                return false;
+            }
+            GeodeIsland.Chamber c = new GeodeIsland.Chamber();
+            return !GeodeIsland.chamber(l, x, z, c) || c.carveHoriz > 0.0;
+        }
+
+        /** True for a chamber air cell the fill expanded from (not open sky). */
+        boolean inner(int x, int y, int z) {
+            if (!t.inside(x, y, z)) {
+                return false;
+            }
+            int idx = t.index(x, y, z);
+            return air.get(idx) && !sky.get(idx);
+        }
+    }
+
+    private static final Map<Long, Flood> FLOODS = new HashMap<>();
+
+    private static Flood flood(IslandLayout l) {
+        return FLOODS.computeIfAbsent(((long) l.cellX << 32) ^ (l.cellZ & 0xFFFFFFFFL), k -> new Flood(new Terrain(l)));
+    }
+
+    private static final int[][] FACES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+
+    private interface Exposed {
+        /** A solid block at (x, y, z) with chamber air on face (fx, fy, fz). */
+        void at(int x, int y, int z, int fx, int fy, int fz);
+    }
+
+    /** Every solid block next to chamber air, once per block (with the first air face found). */
+    private static void forExposed(Flood f, Exposed each) {
+        Terrain t = f.t;
+        BitSet seen = new BitSet();
+        for (int idx = f.air.nextSetBit(0); idx >= 0; idx = f.air.nextSetBit(idx + 1)) {
+            if (f.sky.get(idx)) {
+                continue;
+            }
+            int y = idx % t.sizeY + t.minY;
+            int col = idx / t.sizeY;
+            int x = col / t.sizeZ + t.minX;
+            int z = col % t.sizeZ + t.minZ;
+            for (int[] s : FACES) {
+                int bx = x + s[0];
+                int by = y + s[1];
+                int bz = z + s[2];
+                if (!t.inside(bx, by, bz) || !t.solid(bx, by, bz)) {
+                    continue;
+                }
+                int b = t.index(bx, by, bz);
+                if (!seen.get(b)) {
+                    seen.set(b);
+                    each.at(bx, by, bz, -s[0], -s[1], -s[2]);
+                }
+            }
+        }
+    }
+
+    // ---- tests -----------------------------------------------------------------------------------------------
+
+    @Test
+    void domeUnderCeiling() {
+        List<IslandLayout> all = geodes(Integer.MAX_VALUE);
+        assertTrue(all.size() >= 20, "geodes " + all.size());
+        IslandLayout highest = null;
+        double highestTop = Double.NEGATIVE_INFINITY;
+        for (IslandLayout l : all) {
+            double peak = Double.NEGATIVE_INFINITY;
+            for (int x = l.centerX - l.baseRadius; x <= l.centerX + l.baseRadius; x += 2) {
+                for (int z = l.centerZ - l.baseRadius; z <= l.centerZ + l.baseRadius; z += 2) {
+                    double[] g = IslandSurfaceTest.geometry(l, x, z);
+                    if (g != null) {
+                        peak = Math.max(peak, IslandSurface.top(l, x, z, g[0], g[1], g[2], g[3], g[4]));
+                    }
+                }
+            }
+            assertTrue(l.altitude + peak <= 304, "peak " + (l.altitude + peak) + " at cell " + l.cellX + "," + l.cellZ);
+            // The dome really stands over the ring: its middle is well above the plain top.
+            assertTrue(peak >= IslandSurface.plainIslandHeight(l) + GeodeIsland.domeHeight(l) * 0.6,
+                    "flat dome at cell " + l.cellX + "," + l.cellZ);
+            if (l.altitude + peak > highestTop) {
+                highestTop = l.altitude + peak;
+                highest = l;
+            }
+        }
+        // At block level too, over the highest dome's middle.
+        long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(highest.centerX, highest.centerZ);
+        for (int d = -12; d <= 12; d += 3) {
+            for (int e = -12; e <= 12; e += 3) {
+                assertTrue(TerrainProbe.surfaceY((int) c[0] + d, (int) c[1] + e) <= 304, "block over 304 on the highest dome");
+            }
+        }
+        // fits turns away every island whose dome would pass the world top, and only those.
+        int rejected = 0;
+        for (int cx = -HALF; cx < HALF; cx++) {
+            for (int cz = -HALF; cz < HALF; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l == null || l.archetype < 0 || l.mega || l.baseRadius < 60 || l.baseRadius > 120) {
+                    continue;
+                }
+                double peak = l.altitude + IslandSurface.plainIslandHeight(l) + GeodeIsland.domeHeight(l);
+                boolean room = peak + 8 <= 304;
+                assertEquals(room, GeodeIsland.fits(l), "cell " + cx + "," + cz);
+                if (!room) {
+                    rejected++;
+                    assertFalse(IslandType.isGeode(l), "geode too high at cell " + cx + "," + cz);
+                }
+            }
+        }
+        assertTrue(rejected > 0, "no island too high for a dome");
+    }
+
+    @Test
+    void chamberSealedExceptCracks() {
+        List<IslandLayout> list = sample();
+        assertEquals(SEALED_SAMPLE, list.size());
+        StringBuilder bad = new StringBuilder();
+        for (IslandLayout l : list) {
+            Flood f = flood(l);
+            String who = "cell " + l.cellX + "," + l.cellZ + " radius " + l.baseRadius + " archetype " + l.archetype;
+            if (!f.leaks.isEmpty()) {
+                bad.append(who).append(": ").append(f.leaks.size()).append(" leaks, first ").append(f.leaks.get(0)).append('\n');
+                continue;
+            }
+            if (f.crackSky == 0) {
+                bad.append(who).append(": no crack opens to the sky\n");
+            }
+            if (f.air.cardinality() < 2000) {
+                bad.append(who).append(": chamber only ").append(f.air.cardinality()).append(" blocks\n");
+            }
+        }
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
+    @Test
+    void chamberFloorWalkable() {
+        for (IslandLayout l : sample()) {
+            Flood f = flood(l);
+            Terrain t = f.t;
+            int floorY = l.altitude + GeodeIsland.FLOOR_DY;
+            int columns = 0;
+            int flat = 0;
+            GeodeIsland.Chamber c = new GeodeIsland.Chamber();
+            for (int x = t.minX; x < t.minX + t.sizeX; x++) {
+                for (int z = t.minZ; z < t.minZ + t.sizeZ; z++) {
+                    if (!GeodeIsland.chamber(l, x, z, c) || c.carveHoriz >= 0.0 || GeodeIsland.isCrack(l, x, z)) {
+                        continue;
+                    }
+                    columns++;
+                    int y = floorY + 6;
+                    while (y > floorY - 10 && !t.solid(x, y, z)) {
+                        y--;
+                    }
+                    flat += Math.abs(y - floorY) <= 1 ? 1 : 0;
+                }
+            }
+            assertTrue(columns > 200, "floor columns " + columns);
+            assertTrue(flat >= 0.6 * columns, "flat " + flat + " of " + columns + " on cell " + l.cellX + "," + l.cellZ);
+        }
+    }
+
+    private static int rank(BlockState s) {
+        if (s == null) {
+            return 3;
+        }
+        if (s.is(Blocks.AMETHYST_BLOCK) || s.is(Blocks.BUDDING_AMETHYST) || isOre(s)) {
+            return 0;
+        }
+        if (s.is(Blocks.CALCITE)) {
+            return 1;
+        }
+        if (s.is(Blocks.SMOOTH_BASALT) || s.is(Blocks.TUFF)) {
+            return 2;
+        }
+        return 4;
+    }
+
+    private static boolean isOre(BlockState s) {
+        return s.is(Blocks.COAL_ORE) || s.is(Blocks.IRON_ORE) || s.is(Blocks.COPPER_ORE) || s.is(Blocks.GOLD_ORE)
+                || s.is(Blocks.REDSTONE_ORE) || s.is(Blocks.LAPIS_ORE) || s.is(Blocks.DIAMOND_ORE);
+    }
+
+    /**
+     * Every face of the chamber is amethyst, and climbing out of it into the rock come calcite, then smooth basalt or
+     * tuff. Both are judged at block level, on the faces the interpolated terrain shows, against the designed shell;
+     * where the warp folds the island a few faces in ten thousand land a layer deeper, so each island is allowed 1 face
+     * in 200 and 1 climb in 50 off.
+     */
+    @Test
+    void shellLayers() {
+        for (IslandLayout l : sample()) {
+            Flood f = flood(l);
+            Terrain t = f.t;
+            // faces, faces not amethyst, rays walked, rays with calcite then basalt, rays going back a layer
+            int[] n = new int[5];
+            List<String> seen = new ArrayList<>();
+            Map<Long, GeodeIsland.Column> columns = new HashMap<>();
+            java.util.function.BiFunction<Integer, Integer, GeodeIsland.Column> column = (cx, cz) ->
+                    columns.computeIfAbsent(((long) cx << 32) ^ (cz & 0xFFFFFFFFL), k -> GeodeIsland.column(l, cx, cz));
+            forExposed(f, (x, y, z, fx, fy, fz) -> {
+                if (GeodeIsland.isCrack(l, x, z) || GeodeIsland.isCrack(l, x + fx, z + fz)) {
+                    // A crack's sides show the shell cut across.
+                    return;
+                }
+                n[0]++;
+                BlockState first = column.apply(x, z).blockAt(x, y, z);
+                if (rank(first) != 0) {
+                    n[1]++;
+                    if (seen.size() < 3) {
+                        seen.add("face " + first + " at " + x + "," + y + "," + z);
+                    }
+                    return;
+                }
+                // Climb out of the face block by block towards the deepest rock, to the end of the shell (the first
+                // block left as it is) or as far as the rock goes.
+                int last = 0;
+                boolean calcite = false;
+                boolean basalt = false;
+                boolean back = false;
+                boolean through = false;
+                int px = x;
+                int py = y;
+                int pz = z;
+                double pd = column.apply(x, z).depthIntoShell(y);
+                for (int i = 0; i < 16 && !through; i++) {
+                    int bx = 0;
+                    int by = 0;
+                    int bz = 0;
+                    double best = pd;
+                    for (int[] s : FACES) {
+                        int qx = px + s[0];
+                        int qy = py + s[1];
+                        int qz = pz + s[2];
+                        if (!t.inside(qx, qy, qz) || !t.solid(qx, qy, qz)) {
+                            continue;
+                        }
+                        GeodeIsland.Column qc = column.apply(qx, qz);
+                        double qd = qc == null ? Double.NEGATIVE_INFINITY : qc.depthIntoShell(qy);
+                        if (qd > best) {
+                            best = qd;
+                            bx = qx;
+                            by = qy;
+                            bz = qz;
+                        }
+                    }
+                    if (best == pd) {
+                        break;
+                    }
+                    px = bx;
+                    py = by;
+                    pz = bz;
+                    pd = best;
+                    int r = rank(column.apply(px, pz).blockAt(px, py, pz));
+                    if (r == 3) {
+                        through = true;
+                        break;
+                    }
+                    back |= r < last;
+                    last = Math.max(last, r);
+                    calcite |= r == 1;
+                    basalt |= r == 2 && calcite;
+                    through = basalt && pd > 7.5;
+                }
+                if (through) {
+                    n[2]++;
+                    n[3] += calcite && basalt ? 1 : 0;
+                    n[4] += back ? 1 : 0;
+                }
+            });
+            String who = "cell " + l.cellX + "," + l.cellZ + " faces " + n[0] + " off " + n[1] + " rays " + n[2]
+                    + " layered " + n[3] + " back " + n[4] + " " + seen;
+            assertTrue(n[0] > 1000, who);
+            assertTrue(n[2] > 1000, who);
+            assertTrue(n[1] <= n[0] / 200, who);
+            assertTrue(n[2] - n[3] <= n[2] / 50, who);
+            assertTrue(n[4] <= n[2] / 50, who);
+        }
+    }
+
+    @Test
+    void buddingInBand() {
+        List<IslandLayout> list = geodes(Integer.MAX_VALUE);
+        assertTrue(list.size() >= 10, "geodes " + list.size());
+        BlockState budding = Blocks.BUDDING_AMETHYST.defaultBlockState();
+        for (IslandLayout l : list) {
+            int count = GeodeIsland.buddingCount(l);
+            String who = "cell " + l.cellX + "," + l.cellZ + " radius " + l.baseRadius;
+            assertTrue(count >= 6 && count <= 16, "budding " + count + " on " + who);
+            int[] s = GeodeIsland.buddingSites(l);
+            for (int i = 0; i < s.length; i += 3) {
+                String at = s[i] + "," + s[i + 1] + "," + s[i + 2] + " on " + who;
+                assertEquals(budding, GeodeIsland.blockFor(l, s[i], s[i + 1], s[i + 2]), at);
+                assertEquals(0, rank(GeodeIsland.blockFor(l, s[i], s[i + 1] - 1, s[i + 2])), "amethyst layer under " + at);
+                assertTrue(TerrainProbe.solid(s[i], s[i + 1], s[i + 2]), "budding in the air at " + at);
+                assertFalse(TerrainProbe.solid(s[i], s[i + 1] + 1, s[i + 2]), "budding buried at " + at);
+            }
+        }
+    }
+
+    @Test
+    void wallOresCapped() {
+        int totalWall = 0;
+        int totalOre = 0;
+        for (IslandLayout l : sample()) {
+            Flood f = flood(l);
+            Terrain t = f.t;
+            int[] n = new int[2];
+            List<String> bad = new ArrayList<>();
+            forExposed(f, (x, y, z, fx, fy, fz) -> {
+                n[0]++;
+                BlockState s = GeodeIsland.blockFor(l, x, y, z);
+                if (s == null || !isOre(s)) {
+                    return;
+                }
+                n[1]++;
+                if (GeodeIsland.isCrack(l, x, z)) {
+                    return;
+                }
+                int depth = t.top(x, z) - y;
+                if (s.is(Blocks.DIAMOND_ORE)
+                        || s.is(Blocks.GOLD_ORE) && depth < 15
+                        || (s.is(Blocks.REDSTONE_ORE) || s.is(Blocks.LAPIS_ORE)) && depth < 25) {
+                    bad.add(s + " at depth " + depth + " at " + x + "," + y + "," + z);
+                }
+            });
+            assertTrue(bad.isEmpty(), "cell " + l.cellX + "," + l.cellZ + ": " + bad);
+            double share = n[1] / (double) n[0];
+            assertTrue(share <= 1.0 / 40 + 0.005, "ore share " + share + " on cell " + l.cellX + "," + l.cellZ);
+            totalWall += n[0];
+            totalOre += n[1];
+        }
+        assertTrue(totalOre > 50, "ores " + totalOre + " in " + totalWall + " wall blocks");
+    }
+
+    @Test
+    void paintIsPerBlock() {
+        for (IslandLayout l : geodes(3)) {
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            int checked = 0;
+            for (int d = -l.baseRadius; d <= l.baseRadius; d += 5) {
+                int x = (int) c[0] + d;
+                int z = (int) c[1] + d / 3;
+                for (int y = l.altitude - 10; y < l.altitude + 100; y += 3) {
+                    BlockState first = GeodeIsland.blockFor(l, x, y, z);
+                    // Asking other blocks and columns first changes nothing.
+                    GeodeIsland.blockFor(l, x + 1, y, z - 1);
+                    GeodeIsland.surfaceBlock(l, x - 1, y + 1, z, 0);
+                    assertEquals(first, GeodeIsland.blockFor(l, x, y, z), x + "," + y + "," + z);
+                    assertEquals(GeodeIsland.surfaceBlock(l, x, y, z, 1), GeodeIsland.surfaceBlock(l, x, y, z, 1));
+                    checked++;
+                }
+                assertEquals(GeodeIsland.coverFor(l, x, z), GeodeIsland.coverFor(l, x, z));
+            }
+            assertTrue(checked > 100);
+        }
+    }
+
+    /** The dome's outside is rock with moss carpet, never a block plants or trees can root in. */
+    @Test
+    void domeOutsideHasNoDirt() {
+        for (IslandLayout l : geodes(4)) {
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            int dome = 0;
+            int moss = 0;
+            for (int x = (int) c[0] - l.baseRadius; x <= c[0] + l.baseRadius; x += 2) {
+                for (int z = (int) c[1] - l.baseRadius; z <= c[1] + l.baseRadius; z += 2) {
+                    GeodeIsland.Column col = GeodeIsland.column(l, x, z);
+                    if (col == null || col.normDist > GeodeIsland.DOME_SHARE - 0.05 || GeodeIsland.isCrack(l, x, z)) {
+                        continue;
+                    }
+                    int y = l.altitude + (int) Math.floor(col.top);
+                    for (int depth = 0; depth < GeodeIsland.TOP_LAYERS; depth++) {
+                        BlockState s = GeodeIsland.surfaceBlock(l, x, y - depth, z, depth);
+                        assertNotNull(s, "unpainted dome at " + x + "," + (y - depth) + "," + z);
+                        assertTrue(s.is(Blocks.SMOOTH_BASALT) || s.is(Blocks.TUFF), s + " on the dome at " + x + "," + z);
+                    }
+                    BlockState cover = GeodeIsland.coverFor(l, x, z);
+                    if (cover != null) {
+                        assertEquals(Blocks.MOSS_CARPET.defaultBlockState(), cover);
+                        moss++;
+                    }
+                    dome++;
+                }
+            }
+            assertTrue(dome > 200, "dome columns " + dome);
+            assertTrue(moss > dome / 30 && moss < dome / 2, "moss " + moss + " of " + dome);
+        }
+    }
+
+    /** A one-biome registry: enough for a ProtoChunk's biome containers. */
+    private static net.minecraft.core.Registry<net.minecraft.world.level.biome.Biome> plainsOnly() {
+        net.minecraft.core.MappedRegistry<net.minecraft.world.level.biome.Biome> biomes = new net.minecraft.core.MappedRegistry<>(
+                net.minecraft.core.registries.Registries.BIOME, com.mojang.serialization.Lifecycle.stable());
+        net.minecraft.world.level.biome.Biome plains = new net.minecraft.world.level.biome.Biome.BiomeBuilder()
+                .hasPrecipitation(false).temperature(0.8F).downfall(0.4F)
+                .specialEffects(new net.minecraft.world.level.biome.BiomeSpecialEffects.Builder()
+                        .fogColor(0).waterColor(0).waterFogColor(0).skyColor(0).build())
+                .mobSpawnSettings(net.minecraft.world.level.biome.MobSpawnSettings.EMPTY)
+                .generationSettings(net.minecraft.world.level.biome.BiomeGenerationSettings.EMPTY)
+                .build();
+        net.minecraft.core.Registry.register(biomes, net.minecraft.world.level.biome.Biomes.PLAINS, plains);
+        return biomes;
+    }
+
+    /**
+     * paint on a chunk built from the real terrain (stone, grass on top) over a geode's budding block: the dome's top
+     * layers become its rock, the chamber's rock its lining, the budding block appears, and nothing else changes.
+     */
+    @Test
+    void paintLinesTheChamberOfAChunk() {
+        IslandLayout l = sample().get(SEALED_SAMPLE / 2);
+        int[] site = GeodeIsland.buddingSites(l);
+        net.minecraft.world.level.ChunkPos pos = new net.minecraft.world.level.ChunkPos(Math.floorDiv(site[0], 16), Math.floorDiv(site[2], 16));
+        net.minecraft.world.level.chunk.ProtoChunk chunk = new net.minecraft.world.level.chunk.ProtoChunk(pos,
+                net.minecraft.world.level.chunk.UpgradeData.EMPTY,
+                net.minecraft.world.level.LevelHeightAccessor.create(TerrainProbe.MIN_Y, TerrainProbe.HEIGHT), plainsOnly(), null);
+        net.minecraft.core.BlockPos.MutableBlockPos p = new net.minecraft.core.BlockPos.MutableBlockPos();
+        int minY = l.altitude - 20;
+        int maxY = Math.min(TerrainProbe.MAX_Y - 2, l.altitude + 130);
+        int[] tops = new int[256];
+        for (int dx = 0; dx < 16; dx++) {
+            for (int dz = 0; dz < 16; dz++) {
+                int x = pos.getMinBlockX() + dx;
+                int z = pos.getMinBlockZ() + dz;
+                int top = Integer.MIN_VALUE;
+                for (int y = minY; y <= maxY; y++) {
+                    if (TerrainProbe.solid(x, y, z)) {
+                        chunk.setBlockState(p.set(x, y, z), Blocks.STONE.defaultBlockState(), false);
+                        top = y;
+                    }
+                }
+                if (top > minY) {
+                    chunk.setBlockState(p.set(x, top, z), Blocks.GRASS_BLOCK.defaultBlockState(), false);
+                }
+                tops[dx * 16 + dz] = top;
+            }
+        }
+        net.minecraft.world.level.levelgen.Heightmap.primeHeightmaps(chunk,
+                java.util.EnumSet.of(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG));
+        @SuppressWarnings("unchecked")
+        net.minecraft.core.MappedRegistry<net.minecraft.world.level.block.Block> blocks =
+                (net.minecraft.core.MappedRegistry<net.minecraft.world.level.block.Block>) net.minecraft.core.registries.BuiltInRegistries.BLOCK;
+        blocks.bindTags(Map.of(
+                net.minecraft.tags.BlockTags.DIRT, List.of(Blocks.GRASS_BLOCK.builtInRegistryHolder(), Blocks.DIRT.builtInRegistryHolder()),
+                net.minecraft.tags.BlockTags.BASE_STONE_OVERWORLD, List.of(Blocks.STONE.builtInRegistryHolder(), Blocks.TUFF.builtInRegistryHolder())));
+        try {
+            IslandTypeSurface.paint(chunk);
+        } finally {
+            blocks.resetTags();
+        }
+        assertEquals(Blocks.BUDDING_AMETHYST.defaultBlockState(), chunk.getBlockState(p.set(site[0], site[1], site[2])));
+        int lining = 0;
+        int dome = 0;
+        for (int dx = 0; dx < 16; dx++) {
+            for (int dz = 0; dz < 16; dz++) {
+                int x = pos.getMinBlockX() + dx;
+                int z = pos.getMinBlockZ() + dz;
+                int top = tops[dx * 16 + dz];
+                IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                if (top <= minY || at == null || at.cellX != l.cellX || at.cellZ != l.cellZ) {
+                    continue;
+                }
+                GeodeIsland.Column c = GeodeIsland.column(l, x, z);
+                String where = x + "," + z;
+                for (int depth = 0; depth < GeodeIsland.TOP_LAYERS; depth++) {
+                    BlockState want = GeodeIsland.surfaceBlock(l, x, top - depth, z, depth);
+                    BlockState had = depth == 0 ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.STONE.defaultBlockState();
+                    if (!TerrainProbe.solid(x, top - depth, z)) {
+                        continue;
+                    }
+                    assertEquals(want != null ? want : had, chunk.getBlockState(p.set(x, top - depth, z)), "depth " + depth + " at " + where);
+                }
+                dome += GeodeIsland.surfaceBlock(l, x, top, z, 0) != null ? 1 : 0;
+                for (int y = minY; y <= top - GeodeIsland.TOP_LAYERS; y++) {
+                    if (!TerrainProbe.solid(x, y, z)) {
+                        assertTrue(chunk.getBlockState(p.set(x, y, z)).isAir(), "air filled at " + where + "," + y);
+                        continue;
+                    }
+                    BlockState want = c.blockAt(x, y, z);
+                    assertEquals(want != null ? want : Blocks.STONE.defaultBlockState(), chunk.getBlockState(p.set(x, y, z)),
+                            "y " + y + " at " + where);
+                    lining += want != null && want.is(Blocks.AMETHYST_BLOCK) ? 1 : 0;
+                }
+            }
+        }
+        assertTrue(lining > 100, "amethyst " + lining);
+        assertTrue(dome > 50, "dome columns " + dome);
+    }
+
+    @Test
+    void springsSkippedOnGeodeAndShattered() {
+        String[] skipped = {"minecraft:spring_water", "minecraft:spring_lava", "minecraft:lake_lava_underground",
+                "minecraft:lake_lava_surface", "minecraft:amethyst_geode"};
+        for (String id : skipped) {
+            ResourceLocation rl = ResourceLocation.parse(id);
+            assertTrue(IslandType.keepsOffBody(rl, IslandType.GEODE), id);
+            assertTrue(IslandType.keepsOffBody(rl, IslandType.SHATTERED), id);
+            assertFalse(IslandType.keepsOffBody(rl, IslandType.FROZEN), id);
+            assertFalse(IslandType.keepsOffBody(rl, IslandType.SPIRE), id);
+            assertFalse(IslandType.keepsOffBody(rl, IslandType.NONE), id);
+        }
+        for (String id : new String[] {"minecraft:ore_diamond", "minecraft:trees_plains", "minecraft:lake_water"}) {
+            assertFalse(IslandType.keepsOffBody(ResourceLocation.parse(id), IslandType.GEODE), id);
+        }
+        assertFalse(IslandType.keepsOffBody(null, IslandType.GEODE));
+        // The position lookup names the type of the body holding the column, and NONE over open void.
+        IslandLayout geode = geodes(1).get(0);
+        long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(geode.centerX, geode.centerZ);
+        assertEquals(IslandType.GEODE, IslandType.bodyTypeAt((int) c[0], (int) c[1]));
+        assertEquals(IslandType.NONE, IslandType.bodyTypeAt((int) c[0] + 3 * SkyloreConfig.cellSize() / 2 + 7, (int) c[1] + 100000));
+        IslandLayout plain = TerrainProbe.findLayout(i -> IslandType.of(i) == IslandType.NONE && !Volcano.isVolcano(i), 10);
+        long[] p = com.skylore.islands.worldgen.IslandLayout.unwarp(plain.centerX, plain.centerZ);
+        assertEquals(IslandType.NONE, IslandType.bodyTypeAt((int) p[0], (int) p[1]));
+    }
+
+    @Test
+    void clustersOnlyBesideBudding() {
+        int clusters = 0;
+        for (IslandLayout l : geodes(6)) {
+            int[] s = GeodeIsland.buddingSites(l);
+            for (int i = 0; i < s.length; i += 3) {
+                for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
+                    BlockState cl = GeodeIsland.clusterFor(l, s[i], s[i + 1], s[i + 2], d);
+                    assertEquals(cl, GeodeIsland.clusterFor(l, s[i], s[i + 1], s[i + 2], d));
+                    if (cl != null) {
+                        assertTrue(cl.is(Blocks.AMETHYST_CLUSTER) || cl.is(Blocks.LARGE_AMETHYST_BUD)
+                                || cl.is(Blocks.MEDIUM_AMETHYST_BUD) || cl.is(Blocks.SMALL_AMETHYST_BUD), cl.toString());
+                        assertEquals(d, cl.getValue(net.minecraft.world.level.block.AmethystClusterBlock.FACING));
+                        clusters++;
+                    }
+                }
+                // Not beside a budding block: nothing.
+                assertNull(GeodeIsland.clusterFor(l, s[i] + 1, s[i + 1] + 5, s[i + 2], net.minecraft.core.Direction.UP));
+            }
+        }
+        assertTrue(clusters > 20, "clusters " + clusters);
+    }
+}

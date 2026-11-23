@@ -1,6 +1,7 @@
 package com.skylore.islands.feature;
 
 import com.mojang.serialization.Codec;
+import com.skylore.islands.worldgen.GeodeIsland;
 import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandScope;
@@ -8,6 +9,7 @@ import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.VolcanoSurface;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
@@ -72,6 +74,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             double[] sites = IslandFeatures.sitesTouchingChunk(chunkMinX >> 4, chunkMinZ >> 4);
             boolean nether = Level.NETHER.equals(server.dimension());
             boolean vents = !nether && placeVents(level, chunkMinX, chunkMinZ);
+            vents |= !nether && placeGeodeClusters(level, chunkMinX, chunkMinZ);
             if (sites.length == 0) {
                 return vents;
             }
@@ -95,6 +98,44 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             case SPRING -> placeSpringRim(level, chunkMinX, chunkMinZ, s, o, nether);
             default -> false;
         };
+    }
+
+    // ---- geode clusters --------------------------------------------------------------------------------------
+
+    /**
+     * Amethyst clusters and buds on the open faces of the budding amethyst in the geodes reaching this chunk, as
+     * {@link GeodeIsland#clusterFor} picks them. A budding block just outside the chunk still gets the clusters that
+     * fall inside it, and a cluster only goes where the budding block really is one and the face is open.
+     */
+    private static boolean placeGeodeClusters(WorldGenLevel level, int chunkMinX, int chunkMinZ) {
+        int[] budding = GeodeIsland.buddingNearChunk(chunkMinX >> 4, chunkMinZ >> 4);
+        if (budding.length == 0) {
+            return false;
+        }
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = false;
+        for (int i = 0; i < budding.length; i += 3) {
+            int x = budding[i];
+            int y = budding[i + 1];
+            int z = budding[i + 2];
+            CellularIslandDensityFunction.IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+            if (l == null || !level.getBlockState(pos.set(x, y, z)).is(Blocks.BUDDING_AMETHYST)) {
+                continue;
+            }
+            for (Direction face : Direction.values()) {
+                int cx = x + face.getStepX();
+                int cz = z + face.getStepZ();
+                if ((cx & ~15) != chunkMinX || (cz & ~15) != chunkMinZ) {
+                    continue;
+                }
+                BlockState cluster = GeodeIsland.clusterFor(l, x, y, z, face);
+                if (cluster != null && level.getBlockState(pos.set(cx, y + face.getStepY(), cz)).isAir()) {
+                    level.setBlock(pos, cluster, 2);
+                    placed = true;
+                }
+            }
+        }
+        return placed;
     }
 
     // ---- volcano smoke vents --------------------------------------------------------------------------------

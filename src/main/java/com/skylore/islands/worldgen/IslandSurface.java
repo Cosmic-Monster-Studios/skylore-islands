@@ -79,6 +79,10 @@ public final class IslandSurface {
             double cone = Volcano.coneTop(layout, c, normDist, angle, smoothHoriz, topSurfaceNoise + macroNoise * 0.5);
             return Volcano.underCeiling(layout, normDist < c ? cone : applyVolcanoSteps(x, z, cone, smoothHoriz, normDist, c));
         }
+        if (IslandType.isGeode(layout)) {
+            // The dome replaces ridge, twin peak and terrace; the ring round it keeps the plain top with steps.
+            return GeodeIsland.top(layout, normDist, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+        }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;
         double baseTop = islandHeight * Math.pow(smoothHoriz, 0.7) + (topSurfaceNoise + macroNoise * 0.5) * smoothHoriz;
@@ -103,7 +107,13 @@ public final class IslandSurface {
      */
     static double applySteps(CellularIslandDensityFunction.IslandLayout layout, int x, int z, double top,
             double smoothHoriz) {
-        if (top <= 0.0) {
+        return applySteps(layout, x, z, top, smoothHoriz, 1.0);
+    }
+
+    /** {@link #applySteps} with the step strength scaled by {@code scale} (0 leaves the top as it is). */
+    static double applySteps(CellularIslandDensityFunction.IslandLayout layout, int x, int z, double top,
+            double smoothHoriz, double scale) {
+        if (top <= 0.0 || scale <= 0.0) {
             return top;
         }
         boolean terraced = layout.archetype == 3;
@@ -112,7 +122,7 @@ public final class IslandSurface {
             double t = (h - TerrainSteps.MIN_STEP) / (TerrainSteps.MAX_STEP - TerrainSteps.MIN_STEP);
             h = IslandVolume.hasStrongTerrace(layout) ? 3.0 + t : 4.0 + 2.0 * t;
         }
-        double strength = TerrainSteps.strengthAt(x, z, 1.0 - smoothHoriz * smoothHoriz, terraced);
+        double strength = scale * TerrainSteps.strengthAt(x, z, 1.0 - smoothHoriz * smoothHoriz, terraced);
         return TerrainSteps.apply(top, h, strength);
     }
 

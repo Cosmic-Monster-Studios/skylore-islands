@@ -79,6 +79,42 @@ public final class IslandType {
         return l != null && keepsStructuresOff(l);
     }
 
+    /**
+     * Placed features kept off shattered and geode bodies: springs and lava lakes would pour into cracks and chambers,
+     * and a vanilla geode would hollow the shell.
+     */
+    private static final java.util.Set<String> OFF_BROKEN_BODY = java.util.Set.of(
+            "minecraft:spring_water",
+            "minecraft:spring_lava",
+            "minecraft:lake_lava_underground",
+            "minecraft:lake_lava_surface",
+            "minecraft:amethyst_geode");
+
+    /** Whether the placed feature with this id is one ever kept off a typed body; null (unregistered) never is. */
+    public static boolean listedOffBody(net.minecraft.resources.ResourceLocation id) {
+        return id != null && OFF_BROKEN_BODY.contains(id.toString());
+    }
+
+    /** True for the types whose bodies keep every {@link #listedOffBody} feature off: shattered and geode. */
+    public static boolean keepsListedFeaturesOff(int type) {
+        return type == SHATTERED || type == GEODE;
+    }
+
+    /** Whether the placed feature with this id stays off the main body of an island of this type. */
+    public static boolean keepsOffBody(net.minecraft.resources.ResourceLocation id, int type) {
+        return keepsListedFeaturesOff(type) && listedOffBody(id);
+    }
+
+    /** The type of the island whose main body holds block column (x, z); NONE over open void, islets and satellites. */
+    public static int bodyTypeAt(int x, int z) {
+        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        if (l == null) {
+            return NONE;
+        }
+        int type = of(l);
+        return type != NONE && FrozenIsland.onBody(l, x, z) ? type : NONE;
+    }
+
     /** The type's lower-case name ("shattered", "spire", "geode", "frozen"), "none" for {@link #NONE}. */
     public static String name(int type) {
         return NAMES[type];

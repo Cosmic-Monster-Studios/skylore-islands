@@ -10,24 +10,37 @@ import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
  * Paints the blocks of the typed islands (see {@link IslandType}) over a freshly surfaced chunk: the top layers from
- * the top block down and the lowest blocks of each column. Which blocks a type wants is that type's own pure
- * {@code blockFor}, dispatched in {@link #blockFor}; this class only finds the columns and the blocks to replace.
+ * the top block down, a geode's chamber lining and the lowest blocks of each column. Which blocks a type wants is that
+ * type's own pure {@code blockFor}, dispatched in {@link #blockFor}; this class only finds the columns and the blocks to
+ * replace.
  */
 public final class IslandTypeSurface {
     /** Layers painted down from the top block, the most any type asks for. */
-    private static final int DEPTHS = FrozenIsland.TOP_LAYERS;
+    private static final int DEPTHS = Math.max(FrozenIsland.TOP_LAYERS, GeodeIsland.TOP_LAYERS);
     /** Blocks painted up from the lowest block of a column, the most any type asks for. */
     private static final int UNDERSIDE = FrozenIsland.ICICLE_HEIGHT;
 
     private IslandTypeSurface() {
     }
 
-    /** The type's block for a column of {@code l}: top layers by {@code depth}, underside by {@code height}; null leaves the block. */
-    private static BlockState blockFor(int type, IslandLayout l, int x, int z, int depth, int height) {
+    /**
+     * The type's block for block (x, y, z) of a column of {@code l}, or null to leave the block. Three kinds of ask:
+     * a top layer ({@code depth} 0 for the top block, {@code height} -1), the underside ({@code height} 0 for the
+     * lowest block, {@code depth} -1) and the body between them (both -1). A type that paints no underside answers null
+     * for {@code height} 0, which is what {@link #paintUnderside} checks before it looks for the bottom.
+     */
+    private static BlockState blockFor(int type, IslandLayout l, int x, int y, int z, int depth, int height) {
         return switch (type) {
             case IslandType.FROZEN -> FrozenIsland.blockFor(l, x, z, depth, height);
+            case IslandType.GEODE -> height >= 0 ? null
+                    : depth >= 0 ? GeodeIsland.surfaceBlock(l, x, y, z, depth) : GeodeIsland.blockFor(l, x, y, z);
             default -> null;
         };
+    }
+
+    /** What the type lays on top of a painted top block (a carpet), or null. */
+    private static BlockState coverFor(int type, IslandLayout l, int x, int z) {
+        return type == IslandType.GEODE ? GeodeIsland.coverFor(l, x, z) : null;
     }
 
     /** Paints every typed-island column of a freshly surfaced chunk. Returns at once for chunks nowhere near a typed island. */
@@ -57,6 +70,9 @@ public final class IslandTypeSurface {
                     continue;
                 }
                 paintTop(chunk, pos, type, l, x, z, top, minY);
+                if (type == IslandType.GEODE) {
+                    paintChamber(chunk, pos, l, x, z, top, minY);
+                }
                 paintUnderside(chunk, pos, type, l, x, z, top, minY);
             }
         }
@@ -73,7 +89,36 @@ public final class IslandTypeSurface {
                 }
                 continue;
             }
-            BlockState paint = blockFor(type, l, x, z, depth, -1);
+            BlockState paint = blockFor(type, l, x, top - depth, z, depth, -1);
+            if (paint != null) {
+                chunk.setBlockState(pos, paint, false);
+            }
+        }
+        BlockState cover = coverFor(type, l, x, z);
+        if (cover != null && top + 1 < chunk.getMaxBuildHeight() && chunk.getBlockState(pos.set(x, top + 1, z)).isAir()) {
+            BlockState ground = chunk.getBlockState(pos.set(x, top, z));
+            if (ground.is(Blocks.SMOOTH_BASALT) || ground.is(Blocks.TUFF)) {
+                chunk.setBlockState(pos.set(x, top + 1, z), cover, false);
+            }
+        }
+    }
+
+    /**
+     * A geode column's chamber lining, from under the chamber floor up to the top layers: every natural block gets the
+     * shell's block for its position. Columns away from the chamber return after one check.
+     */
+    private static void paintChamber(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
+            int top, int minY) {
+        GeodeIsland.Column column = GeodeIsland.column(l, x, z);
+        if (column == null || !column.lined()) {
+            return;
+        }
+        for (int y = Math.max(minY, column.liningBottomY()); y <= top - DEPTHS; y++) {
+            pos.set(x, y, z);
+            if (!isNaturalGround(chunk.getBlockState(pos))) {
+                continue;
+            }
+            BlockState paint = column.blockAt(x, y, z);
             if (paint != null) {
                 chunk.setBlockState(pos, paint, false);
             }
@@ -83,7 +128,7 @@ public final class IslandTypeSurface {
     private static void paintUnderside(ChunkAccess chunk, BlockPos.MutableBlockPos pos, int type, IslandLayout l, int x, int z,
             int top, int minY) {
         // Most columns of a type have nothing under them, so ask before looking for the bottom.
-        if (blockFor(type, l, x, z, -1, 0) == null) {
+        if (blockFor(type, l, x, top, z, -1, 0) == null) {
             return;
         }
         int y = top;
@@ -96,7 +141,7 @@ public final class IslandTypeSurface {
             if (!isNaturalGround(chunk.getBlockState(pos))) {
                 continue;
             }
-            BlockState paint = blockFor(type, l, x, z, -1, height);
+            BlockState paint = blockFor(type, l, x, bottom + height, z, -1, height);
             if (paint != null) {
                 chunk.setBlockState(pos, paint, false);
             }

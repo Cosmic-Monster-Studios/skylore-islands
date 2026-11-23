@@ -5,10 +5,12 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.skylore.islands.worldgen.ChunkOccupancy;
 import com.skylore.islands.worldgen.IslandScope;
+import com.skylore.islands.worldgen.IslandType;
 import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
@@ -28,12 +30,20 @@ import java.util.stream.Stream;
 @Mixin(PlacedFeature.class)
 public abstract class PlacedFeatureMixin {
 
+    /** {@link #skylore$offBodies} bits: looked up, kept off volcano cones, kept off shattered and geode bodies. */
+    @Unique
+    private static final byte SKYLORE$LOOKED_UP = 1;
+    @Unique
+    private static final byte SKYLORE$OFF_CONE = 2;
+    @Unique
+    private static final byte SKYLORE$OFF_TYPED = 4;
+
     /**
-     * Whether this placed feature is one {@link Volcano#keepsOffCone} names: 0 not looked up yet, 1 no, 2 yes. Placed
-     * features are rebuilt with each world's registries, so the answer never outlives the registry it came from.
+     * Which island bodies this placed feature is kept off, as the bits above (0 not looked up yet). Placed features are
+     * rebuilt with each world's registries, so the answer never outlives the registry it came from.
      */
     @Unique
-    private byte skylore$offCone;
+    private byte skylore$offBodies;
 
     @Inject(method = "placeWithContext", at = @At("HEAD"), cancellable = true)
     private void skylore$skipVoidBiomeFeatures(
@@ -48,30 +58,35 @@ public abstract class PlacedFeatureMixin {
     }
 
     /**
-     * Surface lava lakes and geodes whose final position lies on a volcano's body are dropped there; every other
-     * placed feature pays one byte read. The wrap sees the positions after every placement modifier has run.
+     * Surface lava lakes and geodes whose final position lies on a volcano's body are dropped there, and springs, lava
+     * lakes and geodes on a shattered or geode island's body; every other placed feature pays one byte read. The wrap
+     * sees the positions after every placement modifier has run.
      */
     @WrapOperation(method = "placeWithContext",
             at = @At(value = "INVOKE", target = "Ljava/util/stream/Stream;forEach(Ljava/util/function/Consumer;)V"),
             require = 0)
-    private void skylore$keepPitsOffVolcanoes(
+    private void skylore$keepPitsOffBodies(
             Stream<BlockPos> positions,
             Consumer<? super BlockPos> place,
             Operation<Void> original,
             @Local(argsOnly = true) PlacementContext context
     ) {
-        byte offCone = this.skylore$offCone;
-        if (offCone == 0) {
-            offCone = context.getLevel().registryAccess().registry(Registries.PLACED_FEATURE)
-                    .map(r -> Volcano.keepsOffCone(r.getKey((PlacedFeature) (Object) this)))
-                    .orElse(false) ? (byte) 2 : (byte) 1;
-            this.skylore$offCone = offCone;
+        byte off = this.skylore$offBodies;
+        if (off == 0) {
+            ResourceLocation id = context.getLevel().registryAccess().registry(Registries.PLACED_FEATURE)
+                    .map(r -> r.getKey((PlacedFeature) (Object) this)).orElse(null);
+            off = (byte) (SKYLORE$LOOKED_UP | (Volcano.keepsOffCone(id) ? SKYLORE$OFF_CONE : 0)
+                    | (IslandType.listedOffBody(id) ? SKYLORE$OFF_TYPED : 0));
+            this.skylore$offBodies = off;
         }
-        if (offCone == 2) {
+        if (off != SKYLORE$LOOKED_UP) {
             ServerLevel level = context.getLevel().getLevel();
             if (IslandScope.isIslandLevel(level)) {
                 CellularIslandDensityFunction.bindFromLevel(level);
-                positions = positions.filter(p -> !Volcano.onBodyAt(p.getX(), p.getZ()));
+                boolean cone = (off & SKYLORE$OFF_CONE) != 0;
+                boolean typed = (off & SKYLORE$OFF_TYPED) != 0;
+                positions = positions.filter(p -> !(cone && Volcano.onBodyAt(p.getX(), p.getZ()))
+                        && !(typed && IslandType.keepsListedFeaturesOff(IslandType.bodyTypeAt(p.getX(), p.getZ()))));
             }
         }
         original.call(positions, place);

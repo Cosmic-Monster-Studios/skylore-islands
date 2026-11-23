@@ -124,6 +124,14 @@ public final class IslandVolume {
                 contrib.setNoiseScale(IslandFeatures.noiseDamping(layout, x, z, wx, wz));
                 contrib.deepRamp = Math.max(rimDeepRamp(normDist), IslandFeatures.deepRamp(layout, x, z));
                 IslandFeatures.carve(layout, x, z, contrib.topThickness, contrib);
+                if (IslandType.isGeode(layout)) {
+                    contrib.chamber = GeodeIsland.chamberFor(layout, x, z, normDist, effectiveRadius, contrib.topThickness);
+                    if (contrib.chamber != null) {
+                        // Full density through the middle of the column, as at the rim: the plain profile thins to
+                        // about 0.1 a few blocks under a tall top, where noise alone would hole the chamber's roof.
+                        contrib.deepRamp = 1.0;
+                    }
+                }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
                 contrib.bowlRim4 = layout.archetype == 4 && normDist >= 0.68 && normDist <= 0.90;
                 contrib.bowlDeep4 = layout.archetype == 4 && normDist < 0.72;
@@ -450,6 +458,11 @@ public final class IslandVolume {
                         }
                         body = Math.min(body, Math.max(wall, (c.carveBottomDy - dy) * (1.0 / IslandFeatures.SINKHOLE_FLOOR_SOFT)));
                     }
+                    // A geode's chamber and cracks: one compare for every other column (chamber is null there).
+                    GeodeIsland.Chamber room = c.chamber;
+                    if (room != null && dy <= room.reachTopDy && dy >= room.reachBottomDy) {
+                        body = Math.min(body, GeodeIsland.carve(room, dy));
+                    }
                     bestDensity = Math.max(bestDensity, body);
                 }
                 if (c.bowlRim4 && dy >= -32 && dy <= 4) {
@@ -513,16 +526,18 @@ public final class IslandVolume {
         if (!IslandLayout.isLargeLand(layout)) {
             return false;
         }
-        return Math.floorMod(layout.cellHash >> 13, 7) == 0
-                || Math.floorMod(layout.cellHash >> 28, 15) == 0;
+        // A geode's dome takes the middle of the island, where the arch would cut through its chamber.
+        return (Math.floorMod(layout.cellHash >> 13, 7) == 0
+                || Math.floorMod(layout.cellHash >> 28, 15) == 0) && !IslandType.isGeode(layout);
     }
 
     public static boolean hasHangingShelf(CellularIslandDensityFunction.IslandLayout layout) {
         if (!IslandLayout.isLargeLand(layout)) {
             return false;
         }
-        return Math.floorMod(layout.cellHash >> 15, 8) == 0
-                || Math.floorMod(layout.cellHash >> 27, 15) == 0;
+        // The shelf's gap would hollow the floor under a geode's chamber.
+        return (Math.floorMod(layout.cellHash >> 15, 8) == 0
+                || Math.floorMod(layout.cellHash >> 27, 15) == 0) && !IslandType.isGeode(layout);
     }
 
     public static boolean hasTwinPeak(CellularIslandDensityFunction.IslandLayout layout) {
@@ -666,6 +681,8 @@ public final class IslandVolume {
         double maxBottom;
         double shelfAlt;
         double shelfSmooth;
+        /** The geode chamber reaching this column, null on every other column. */
+        GeodeIsland.Chamber chamber;
         /** Scale on the body's 3D noise, 1 for full noise; damped near ponds. Set through {@link #setNoiseScale}. */
         double noiseScale = 1.0;
         /** 0.14 and 5.5 times noiseScale, kept ready so a sample pays no extra multiply. */
