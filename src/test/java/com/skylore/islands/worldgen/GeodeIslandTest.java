@@ -947,17 +947,19 @@ class GeodeIslandTest {
                 "spectrum:topaz_geode", "spectrum:citrine_geode"};
         for (String id : skipped) {
             ResourceLocation rl = ResourceLocation.parse(id);
-            assertTrue(IslandType.keepsOffBody(rl, IslandType.GEODE), id);
-            assertTrue(IslandType.keepsOffBody(rl, IslandType.SHATTERED), id);
-            assertFalse(IslandType.keepsOffBody(rl, IslandType.FROZEN), id);
-            assertFalse(IslandType.keepsOffBody(rl, IslandType.SPIRE), id);
-            assertFalse(IslandType.keepsOffBody(rl, IslandType.NONE), id);
+            assertTrue(IslandType.listedOffBody(rl), id);
         }
         for (String id : new String[] {"minecraft:ore_diamond", "minecraft:trees_plains", "minecraft:lake_water",
                 "spectrum:topaz_ore", "minecraft:ice_spike"}) {
-            assertFalse(IslandType.keepsOffBody(ResourceLocation.parse(id), IslandType.GEODE), id);
+            assertFalse(IslandType.listedOffBody(ResourceLocation.parse(id)), id);
         }
-        assertFalse(IslandType.keepsOffBody(null, IslandType.GEODE));
+        assertFalse(IslandType.listedOffBody(null));
+        // The listed features stay off geode and shattered bodies only; the type alone decides, with no id to read.
+        assertTrue(IslandType.keepsListedFeaturesOff(IslandType.GEODE));
+        assertTrue(IslandType.keepsListedFeaturesOff(IslandType.SHATTERED));
+        assertFalse(IslandType.keepsListedFeaturesOff(IslandType.FROZEN));
+        assertFalse(IslandType.keepsListedFeaturesOff(IslandType.SPIRE));
+        assertFalse(IslandType.keepsListedFeaturesOff(IslandType.NONE));
         // The position lookup names the type of the body holding the column, and NONE over open void.
         IslandLayout geode = geodes(1).get(0);
         long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(geode.centerX, geode.centerZ);

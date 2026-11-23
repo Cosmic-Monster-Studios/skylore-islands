@@ -92,6 +92,62 @@ public final class IslandType {
             "minecraft:lake_lava_surface",
             "minecraft:amethyst_geode");
 
+    /**
+     * How far past its chunk {@link #typesNearChunk} looks: placement modifiers spread a feature's positions up to a
+     * couple of chunks from the origin they are given, and nested placed features pass on positions of their own.
+     */
+    public static final int NEAR_CHUNK_PAD = 32;
+
+    /** The last chunk {@link #typesNearChunk} answered on this thread: its key and its mask. */
+    private static final ThreadLocal<long[]> NEAR_CHUNK = ThreadLocal.withInitial(() -> new long[]{Long.MIN_VALUE, 0L});
+
+    /**
+     * Bit {@code 1 << type} set for the type of every typed island that may hold a column within
+     * {@link #NEAR_CHUNK_PAD} of chunk (chunkX, chunkZ), its islets and satellites included; 0 for chunks away from
+     * every typed island. Placed features use it to skip their per-position lookups there. The last chunk's answer is
+     * kept, so every placement in a chunk but the first pays one compare.
+     */
+    public static int typesNearChunk(int chunkX, int chunkZ) {
+        long key = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt()
+                ^ com.skylore.islands.worldgen.IslandLayout.packedXZ(chunkX, chunkZ)
+                ^ SkyloreConfig.generation() * 0x9E3779B97F4A7C15L;
+        long[] slot = NEAR_CHUNK.get();
+        if (slot[0] == key) {
+            return (int) slot[1];
+        }
+        int mask = computeTypesNearChunk(chunkX, chunkZ);
+        slot[0] = key;
+        slot[1] = mask;
+        return mask;
+    }
+
+    private static int computeTypesNearChunk(int chunkX, int chunkZ) {
+        int cellSize = SkyloreConfig.cellSize();
+        int minAlt = SkyloreConfig.minIslandAltitude();
+        int maxAlt = SkyloreConfig.maxIslandAltitude();
+        int minRad = SkyloreConfig.minIslandRadius();
+        int maxRad = SkyloreConfig.maxIslandRadius();
+        int minX = (chunkX << 4) - NEAR_CHUNK_PAD;
+        int minZ = (chunkZ << 4) - NEAR_CHUNK_PAD;
+        int maxX = (chunkX << 4) + 15 + NEAR_CHUNK_PAD;
+        int maxZ = (chunkZ << 4) + 15 + NEAR_CHUNK_PAD;
+        int reach = com.skylore.islands.worldgen.IslandLayout.maxHorizontalReach(maxRad);
+        int mask = 0;
+        for (int cx = Math.floorDiv(minX - reach, cellSize) - 1; cx <= Math.floorDiv(maxX + reach, cellSize) + 1; cx++) {
+            for (int cz = Math.floorDiv(minZ - reach, cellSize) - 1; cz <= Math.floorDiv(maxZ + reach, cellSize) + 1; cz++) {
+                IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutForCell(cx, cz, cellSize, minAlt, maxAlt, minRad, maxRad);
+                if (l == null) {
+                    continue;
+                }
+                int type = of(l);
+                if (type != NONE && com.skylore.islands.worldgen.IslandLayout.chunkHitsLayout(l, minX, minZ, maxX, maxZ)) {
+                    mask |= 1 << type;
+                }
+            }
+        }
+        return mask;
+    }
+
     /** Whether the placed feature with this id is one ever kept off a typed body; null (unregistered) never is. */
     public static boolean listedOffBody(net.minecraft.resources.ResourceLocation id) {
         if (id == null) {
@@ -101,14 +157,12 @@ public final class IslandType {
         return OFF_BROKEN_BODY.contains(id.toString()) || path.contains("spring") || path.contains("geode");
     }
 
-    /** True for the types whose bodies keep every {@link #listedOffBody} feature off: shattered and geode. */
-    private static boolean keepsListedFeaturesOff(int type) {
-        return type == SHATTERED || type == GEODE;
-    }
+    /** Bit {@code 1 << type} for each type {@link #keepsListedFeaturesOff}. */
+    public static final int LISTED_OFF_TYPES = 1 << SHATTERED | 1 << GEODE;
 
-    /** Whether the placed feature with this id stays off the main body of an island of this type. */
-    public static boolean keepsOffBody(net.minecraft.resources.ResourceLocation id, int type) {
-        return keepsListedFeaturesOff(type) && listedOffBody(id);
+    /** True for the types whose bodies keep every {@link #listedOffBody} feature off: shattered and geode. */
+    public static boolean keepsListedFeaturesOff(int type) {
+        return type == SHATTERED || type == GEODE;
     }
 
     /**

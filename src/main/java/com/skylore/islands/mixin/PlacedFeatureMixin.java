@@ -45,14 +45,11 @@ public abstract class PlacedFeatureMixin {
 
     /**
      * Which island bodies this placed feature is kept off, as the bits above (0 not looked up yet). Placed features are
-     * rebuilt with each world's registries, so the answer never outlives the registry it came from.
+     * rebuilt with each world's registries, so the answer never outlives the registry it came from. The byte is the
+     * whole answer: a thread that reads it non-zero needs nothing else from this object, and a byte write is atomic.
      */
     @Unique
     private byte skylore$offBodies;
-
-    /** This placed feature's id, kept with {@link #skylore$offBodies} when it is kept off typed bodies. */
-    @Unique
-    private ResourceLocation skylore$id;
 
     @Inject(method = "placeWithContext", at = @At("HEAD"), cancellable = true)
     private void skylore$skipVoidBiomeFeatures(
@@ -69,7 +66,8 @@ public abstract class PlacedFeatureMixin {
     /**
      * Surface lava lakes and geodes whose final position lies on a volcano's body are dropped there, and springs, lava
      * lakes and geodes on a shattered or geode island's body, and ice spikes on a frozen island's rim; every other placed
-     * feature pays one byte read. The wrap sees the positions after every placement modifier has run.
+     * feature pays one byte read. The wrap sees the positions after every placement modifier has run. Springs and the
+     * rest kept off typed islands look positions up only in chunks near such an island.
      */
     @WrapOperation(method = "placeWithContext",
             at = @At(value = "INVOKE", target = "Ljava/util/stream/Stream;forEach(Ljava/util/function/Consumer;)V"),
@@ -78,7 +76,8 @@ public abstract class PlacedFeatureMixin {
             Stream<BlockPos> positions,
             Consumer<? super BlockPos> place,
             Operation<Void> original,
-            @Local(argsOnly = true) PlacementContext context
+            @Local(argsOnly = true) PlacementContext context,
+            @Local(argsOnly = true) BlockPos origin
     ) {
         byte off = this.skylore$offBodies;
         if (off == 0) {
@@ -87,7 +86,6 @@ public abstract class PlacedFeatureMixin {
             off = (byte) (SKYLORE$LOOKED_UP | (Volcano.keepsOffCone(id) ? SKYLORE$OFF_CONE : 0)
                     | (IslandType.listedOffBody(id) ? SKYLORE$OFF_TYPED : 0)
                     | (IslandType.keptOffFrozenRim(id) ? SKYLORE$OFF_RIM : 0));
-            this.skylore$id = id;
             this.skylore$offBodies = off;
         }
         if (off != SKYLORE$LOOKED_UP) {
@@ -97,10 +95,19 @@ public abstract class PlacedFeatureMixin {
                 boolean cone = (off & SKYLORE$OFF_CONE) != 0;
                 boolean typed = (off & SKYLORE$OFF_TYPED) != 0;
                 boolean rim = (off & SKYLORE$OFF_RIM) != 0;
-                ResourceLocation id = this.skylore$id;
-                positions = positions.filter(p -> !(cone && Volcano.onBodyAt(p.getX(), p.getZ()))
-                        && !(typed && IslandType.keepsOffBody(id, IslandType.bodyTypeAt(p.getX(), p.getZ())))
-                        && !(rim && IslandType.frozenRimAt(p.getX(), p.getZ())));
+                if (typed || rim) {
+                    int near = IslandType.typesNearChunk(origin.getX() >> 4, origin.getZ() >> 4);
+                    typed &= (near & IslandType.LISTED_OFF_TYPES) != 0;
+                    rim &= (near & 1 << IslandType.FROZEN) != 0;
+                }
+                if (cone || typed || rim) {
+                    boolean offCone = cone;
+                    boolean offTyped = typed;
+                    boolean offRim = rim;
+                    positions = positions.filter(p -> !(offCone && Volcano.onBodyAt(p.getX(), p.getZ()))
+                            && !(offTyped && IslandType.keepsListedFeaturesOff(IslandType.bodyTypeAt(p.getX(), p.getZ())))
+                            && !(offRim && IslandType.frozenRimAt(p.getX(), p.getZ())));
+                }
             }
         }
         original.call(positions, place);

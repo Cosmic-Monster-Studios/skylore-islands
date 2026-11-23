@@ -246,6 +246,57 @@ class IslandTypeTest {
         assertEquals("frozen", IslandType.name(IslandType.FROZEN));
     }
 
+    /**
+     * The per-chunk mask that lets placed features skip the per-position lookups names the type of every island that
+     * holds a column within {@link IslandType#NEAR_CHUNK_PAD} of the chunk, and chunks on ordinary islands away from
+     * every typed one answer 0.
+     */
+    @Test
+    void typesNearChunkCoversEveryTypedColumn() {
+        int pad = IslandType.NEAR_CHUNK_PAD;
+        int[] seen = new int[5];
+        for (int type : TYPES) {
+            int islands = 0;
+            for (IslandLayout l : regularLayouts()) {
+                if (IslandType.of(l) != type || islands++ >= 2) {
+                    continue;
+                }
+                long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+                int reach = (int) (l.baseRadius * 1.6) + 80;
+                for (int cx = Math.floorDiv((int) c[0] - reach, 16); cx <= Math.floorDiv((int) c[0] + reach, 16); cx += 2) {
+                    for (int cz = Math.floorDiv((int) c[1] - reach, 16); cz <= Math.floorDiv((int) c[1] + reach, 16); cz += 2) {
+                        int mask = IslandType.typesNearChunk(cx, cz);
+                        for (int x = cx * 16 - pad; x <= cx * 16 + 15 + pad; x += 8) {
+                            for (int z = cz * 16 - pad; z <= cz * 16 + 15 + pad; z += 8) {
+                                IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                                int t = at == null ? IslandType.NONE : IslandType.of(at);
+                                if (t != IslandType.NONE) {
+                                    assertTrue((mask >>> t & 1) != 0, IslandType.name(t) + " column " + x + "," + z
+                                            + " missing from chunk " + cx + "," + cz + " mask " + mask);
+                                    seen[t]++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (int type : TYPES) {
+            assertTrue(seen[type] > 100, IslandType.name(type) + " columns checked " + seen[type]);
+        }
+        int empty = 0;
+        int plain = 0;
+        for (IslandLayout l : regularLayouts()) {
+            if (IslandType.of(l) != IslandType.NONE || plain >= 60) {
+                continue;
+            }
+            plain++;
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            empty += IslandType.typesNearChunk(Math.floorDiv((int) c[0], 16), Math.floorDiv((int) c[1], 16)) == 0 ? 1 : 0;
+        }
+        assertTrue(empty >= 50, "ordinary island centres with an empty mask " + empty + " of " + plain);
+    }
+
     private static boolean body(int type) {
         return type == IslandType.SHATTERED || type == IslandType.SPIRE || type == IslandType.GEODE;
     }
