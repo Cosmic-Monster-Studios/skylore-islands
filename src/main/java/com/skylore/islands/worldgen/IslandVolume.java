@@ -127,26 +127,31 @@ public final class IslandVolume {
                 contrib.deepRamp = Math.max(rimDeepRamp(normDist), IslandFeatures.deepRamp(layout, x, z));
                 IslandFeatures.carve(layout, x, z, contrib.topThickness, contrib);
                 int type = IslandType.of(layout);
-                if (type == IslandType.GEODE) {
-                    contrib.chamber = GeodeIsland.chamberFor(layout, x, z, normDist, effectiveRadius, contrib.topThickness);
-                    if (contrib.chamber != null) {
-                        // Full density through the middle of the column, as at the rim: the plain profile thins to
-                        // about 0.1 a few blocks under a tall top, where noise alone would hole the chamber's roof.
-                        contrib.deepRamp = 1.0;
+                // One compare for ordinary islands.
+                if (type != IslandType.NONE) {
+                    if (type == IslandType.GEODE) {
+                        contrib.chamber = GeodeIsland.chamberFor(layout, x, z, normDist, effectiveRadius,
+                                contrib.topThickness);
+                        if (contrib.chamber != null) {
+                            // Full density through the middle of the column, as at the rim: the plain profile thins to
+                            // about 0.1 a few blocks under a tall top, where noise alone would hole the chamber's roof.
+                            contrib.deepRamp = 1.0;
+                        }
+                    } else if (type == IslandType.SPIRE) {
+                        // The column stands far over the usual pad; its ledge and fade must stay inside the contrib's
+                        // band.
+                        contrib.maxY = Math.max(contrib.maxY, SpireIsland.reachTopY(layout));
+                        maxY = Math.max(maxY, contrib.maxY);
+                        if (SpireIsland.inColumn(layout, x, z)) {
+                            // Full density through the column's middle: under a top this tall the plain profile is about
+                            // 0.06 halfway up, where noise alone would hole the walls.
+                            contrib.deepRamp = 1.0;
+                            contrib.setNoiseScale(Math.min(contrib.noiseScale, SpireIsland.noiseScale(layout, x, z)));
+                            SpireIsland.fillLedges(contrib, layout, x, z);
+                        }
+                    } else if (type == IslandType.SHATTERED) {
+                        ShatteredIsland.shapeColumn(contrib, layout, x, z);
                     }
-                } else if (type == IslandType.SPIRE) {
-                    // The column stands far over the usual pad; its ledge and fade must stay inside the contrib's band.
-                    contrib.maxY = Math.max(contrib.maxY, SpireIsland.reachTopY(layout));
-                    maxY = Math.max(maxY, contrib.maxY);
-                    if (SpireIsland.inColumn(layout, x, z)) {
-                        // Full density through the column's middle: under a top this tall the plain profile is about
-                        // 0.06 halfway up, where noise alone would hole the walls.
-                        contrib.deepRamp = 1.0;
-                        contrib.setNoiseScale(Math.min(contrib.noiseScale, SpireIsland.noiseScale(layout, x, z)));
-                        SpireIsland.fillLedges(contrib, layout, x, z);
-                    }
-                } else if (type == IslandType.SHATTERED) {
-                    ShatteredIsland.shapeColumn(contrib, layout, x, z);
                 }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
                 contrib.bowlRim4 = layout.archetype == 4 && normDist >= 0.68 && normDist <= 0.90;
@@ -413,14 +418,21 @@ public final class IslandVolume {
                     continue;
                 }
                 double satNoise = FastNoise.noise3D(x * 0.05, y * 0.05, z * 0.05, 521) * 0.10;
+                double satDensity;
                 if (sdy > sat.top) {
-                    bestDensity = Math.max(bestDensity, satNoise - (sdy - sat.top) * (1.0 / FADE_BLOCKS));
+                    satDensity = satNoise - (sdy - sat.top) * (1.0 / FADE_BLOCKS);
                 } else if (sdy < -sat.bot) {
-                    bestDensity = Math.max(bestDensity, satNoise - (-sdy - sat.bot) * (1.0 / FADE_BLOCKS));
+                    satDensity = satNoise - (-sdy - sat.bot) * (1.0 / FADE_BLOCKS);
                 } else {
                     double vert = sdy > 0.0 ? 1.0 - sdy / Math.max(1.0, sat.top) : 1.0 - (-sdy) / Math.max(1.0, sat.bot);
-                    bestDensity = Math.max(bestDensity, edgeRamp(sat.smooth * vert + satNoise, satNoise, sat.top - sdy, sdy + sat.bot));
+                    satDensity = edgeRamp(sat.smooth * vert + satNoise, satNoise, sat.top - sdy, sdy + sat.bot);
                 }
+                // A geode's crack or a shattered island's crack cuts through a satellite or islet over the body too.
+                GeodeIsland.Chamber room = c.chamber;
+                if (room != null && dy <= room.reachTopDy && dy >= room.reachBottomDy) {
+                    satDensity = Math.min(satDensity, GeodeIsland.carve(room, dy));
+                }
+                bestDensity = Math.max(bestDensity, satDensity);
             }
             if (c.shelfHoriz) {
                 double shelfDy = y - c.shelfAlt;

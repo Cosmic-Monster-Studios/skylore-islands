@@ -174,46 +174,68 @@ class ShatteredIslandTest {
         }
     }
 
+    /** Kinds of crack point the block-level crack test takes on every island. */
+    private static final int INLAND = 0;
+    private static final int NARROW = 1;
+    private static final int RIM = 2;
+    private static final int JUNCTION = 3;
+    private static final String[] KIND = {"inland", "narrow", "rim", "junction"};
+    private static final int[] PER_ISLAND = {3, 2, 3, 2};
+
     /**
-     * Across every sampled crack the terrain is open, at least 3 columns wide, from over the higher wall's top to under
-     * the lower belly. Points are taken in the middle of a crack, with the island alone round them.
+     * Across every sampled crack the terrain is open, at least 3 columns wide, from over the highest wall's top to under
+     * the lowest belly. Every shattered island of the test area gives a few points of each kind: inland, where the crack
+     * is narrowest, near the rim and at junctions. Only other islands (not this island's satellites and islets) rule a
+     * point out.
      */
     @Test
     void cracksOpenToSkyAtBlockLevel() {
-        int points = 0;
-        int narrow = 0;
+        int[] points = new int[4];
+        int islands = 0;
         List<String> bad = new ArrayList<>();
-        for (IslandLayout l : sample()) {
-            List<int[]> sites = new ArrayList<>();
-            int[] narrowSites = new int[1];
-            // In the middle of a crack, inland (so both walls are on the body), away from junctions (so a wall is near
-            // along one axis) and with the island alone round it; besides 30 anywhere, up to 15 where the crack is
-            // at its narrowest.
-            forBody(l, 3, (x, z) -> {
+        for (IslandLayout l : shattered()) {
+            islands++;
+            int[] taken = new int[4];
+            forBody(l, 5, (x, z) -> {
                 double edge = ShatteredIsland.crackEdge(l, x, z);
-                double half = ShatteredIsland.halfWidthAt(x, z);
-                boolean thin = half < ShatteredIsland.HALF_MIN + 0.25 && edge < -half + 0.75;
-                boolean any = edge < -1.0 && Math.floorMod(x + z, 7) == 0;
-                if (!(thin && narrowSites[0] < 15 || any && sites.size() - narrowSites[0] < 30)
-                        || normDist(l, x, z) >= 0.8
-                        || sides(l, x, z, 1, 0) == null && sides(l, x, z, 0, 1) == null || !alone(l, x, z)) {
+                if (edge >= -1.0) {
                     return;
                 }
-                sites.add(new int[] {x, z});
-                narrowSites[0] += thin ? 1 : 0;
-            });
-            assertTrue(sites.size() >= 10, "crack points " + sites.size() + " on " + who(l));
-            narrow += narrowSites[0];
-            for (int[] s : sites) {
-                points++;
-                String fail = openAcross(l, s[0], s[1]);
-                if (fail != null) {
-                    bad.add(who(l) + " at " + s[0] + "," + s[1] + ": " + fail);
+                double nd = normDist(l, x, z);
+                double half = ShatteredIsland.halfWidthAt(x, z);
+                int kind = nd >= 0.8 && nd < 0.95 ? RIM
+                        : nd >= 0.8 ? -1
+                        : junction(l, x, z) ? JUNCTION
+                        : half < ShatteredIsland.HALF_MIN + 0.25 && edge < -half + 0.75 ? NARROW
+                        : INLAND;
+                if (kind < 0 || taken[kind] >= PER_ISLAND[kind] || Math.floorMod(x * 31 + z * 17, 3) != 0
+                        || !alone(l, x, z)) {
+                    return;
                 }
-            }
+                taken[kind]++;
+                points[kind]++;
+                String fail = openAcross(l, x, z);
+                if (fail != null) {
+                    bad.add(KIND[kind] + " " + who(l) + " at " + x + "," + z + ": " + fail);
+                }
+            });
         }
-        assertTrue(narrow >= 20, "narrow crack points " + narrow);
-        assertTrue(bad.isEmpty(), bad.size() + " of " + points + " closed: " + bad.subList(0, Math.min(8, bad.size())));
+        String counts = islands + " islands, inland " + points[INLAND] + " narrow " + points[NARROW] + " rim " + points[RIM]
+                + " junction " + points[JUNCTION];
+        assertTrue(islands >= 40 && points[INLAND] >= 100 && points[NARROW] >= 30 && points[RIM] >= 100
+                && points[JUNCTION] >= 50, counts);
+        assertTrue(bad.isEmpty(), bad.size() + " closed of " + counts + ": " + bad.subList(0, Math.min(8, bad.size())));
+    }
+
+    /** True when the columns 10 blocks round (x, z) belong to three or more pieces. */
+    private static boolean junction(IslandLayout l, int x, int z) {
+        Set<Integer> pieces = new HashSet<>();
+        for (int a = 0; a < 8; a++) {
+            double t = a * Math.PI / 4.0;
+            pieces.add(ShatteredIsland.pieceAt(l, x + (int) Math.round(10 * Math.cos(t)), z + (int) Math.round(10 * Math.sin(t))));
+        }
+        pieces.remove(-1);
+        return pieces.size() >= 3;
     }
 
     /** True when every column within 16 blocks of (x, z) belongs to {@code l} or to no island. */
@@ -229,84 +251,204 @@ class ShatteredIslandTest {
         return true;
     }
 
+    private static final int[][] AXES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
     /** Null when the crack through (x, z) is open; otherwise what is wrong. */
     private static String openAcross(IslandLayout l, int x, int z) {
-        // Cross along whichever axis leaves the crack on both sides sooner.
-        int[] ax = sides(l, x, z, 1, 0);
-        int[] az = sides(l, x, z, 0, 1);
-        boolean useX = ax != null && (az == null || ax[1] - ax[0] <= az[1] - az[0]);
-        int[] span = useX ? ax : az;
-        if (span == null) {
-            return "no wall within 16 blocks";
+        // The walls: the first non-crack body column each way along both axes, within 24 blocks.
+        int low = Integer.MAX_VALUE;
+        int high = Integer.MIN_VALUE;
+        int walls = 0;
+        boolean rock = false;
+        for (int[] u : AXES) {
+            int d = 1;
+            while (d <= 24 && ShatteredIsland.isCrack(l, x + u[0] * d, z + u[1] * d)) {
+                d++;
+            }
+            ShatteredIsland.Column w = d > 24 ? null : ShatteredIsland.wallColumn(l, x + u[0] * d, z + u[1] * d);
+            if (w == null) {
+                continue;
+            }
+            walls++;
+            low = Math.min(low, w.bottomY());
+            high = Math.max(high, w.topY());
+            // The walls are real rock, looked for away from the crack only: on from the wall, up to 24 blocks.
+            for (int k = d; k <= d + 24 && !rock; k++) {
+                for (int y = w.bottomY(); y <= w.topY() && !rock; y += 2) {
+                    rock = TerrainProbe.solid(x + u[0] * k, y, z + u[1] * k);
+                }
+            }
         }
-        int ux = useX ? 1 : 0;
-        int uz = useX ? 0 : 1;
-        ShatteredIsland.Column a = wall(l, x + ux * span[0], z + uz * span[0]);
-        ShatteredIsland.Column b = wall(l, x + ux * span[1], z + uz * span[1]);
-        if (a == null || b == null) {
-            return "wall off the body";
+        if (walls == 0) {
+            return "no wall within 24 blocks";
         }
-        int high = Math.max(a.topY(), b.topY());
-        int low = Math.min(a.bottomY(), b.bottomY());
+        if (!rock) {
+            return "no wall rock past any wall";
+        }
         for (int y = low; y <= high; y++) {
-            int run = 1;
             if (TerrainProbe.solid(x, y, z)) {
                 return "solid at y " + y + " (" + low + ".." + high + ")";
             }
-            for (int d = 1; d <= 3 && !TerrainProbe.solid(x + ux * d, y, z + uz * d); d++) {
-                run++;
-            }
-            for (int d = 1; d <= 3 && !TerrainProbe.solid(x - ux * d, y, z - uz * d); d++) {
-                run++;
-            }
+            int run = Math.max(run(x, y, z, 1, 0), run(x, y, z, 0, 1));
             if (run < 3) {
                 return "only " + run + " open at y " + y;
-            }
-        }
-        // The walls are real rock: the crack cuts an island, not the open air. The tip of a piece at a junction can be
-        // too thin to keep its rock, so the rock is looked for up to 16 blocks past each side, along either axis.
-        for (int side : span) {
-            ShatteredIsland.Column w = side < 0 ? a : b;
-            if (!rockNear(x + ux * side, z + uz * side, side < 0 ? -1 : 1, w)) {
-                return "no wall rock within 16 blocks past " + side;
             }
         }
         return null;
     }
 
-    private static boolean rockNear(int x, int z, int sign, ShatteredIsland.Column w) {
-        int[][] dirs = {{sign, 0}, {0, sign}, {0, -sign}, {-sign, 0}};
-        for (int[] d : dirs) {
-            for (int k = 0; k <= 16; k++) {
-                for (int y = w.bottomY(); y <= w.topY(); y += 2) {
-                    if (TerrainProbe.solid(x + d[0] * k, y, z + d[1] * k)) {
-                        return true;
+    /** Open blocks in a row through (x, y, z) along (ux, uz), counting up to 3 each way. */
+    private static int run(int x, int y, int z, int ux, int uz) {
+        int run = 1;
+        for (int d = 1; d <= 3 && !TerrainProbe.solid(x + ux * d, y, z + uz * d); d++) {
+            run++;
+        }
+        for (int d = 1; d <= 3 && !TerrainProbe.solid(x - ux * d, y, z - uz * d); d++) {
+            run++;
+        }
+        return run;
+    }
+
+    /**
+     * A piece moves as one: inside it, away from the cracks, the terrain's top and belly both follow the designed ones
+     * moved by the piece's offset, and the rock is solid from half way down the belly to the top. The belly's detail
+     * noise and the interpolation move a real belly by several blocks either way, so the belly is judged by how its
+     * error goes with the offset: the same for raised and sunk pieces, where an unmoved belly would differ by their
+     * whole offset.
+     */
+    @Test
+    void piecesMoveAsOne() {
+        // columns, sum of top error, sum of belly error on raised (offset >= 6) and sunk (<= -6) columns, and their counts
+        double[] sum = new double[6];
+        List<String> bad = new ArrayList<>();
+        for (IslandLayout l : sample()) {
+            forBody(l, 7, (x, z) -> {
+                double[] g = IslandSurfaceTest.geometry(l, x, z);
+                if (g == null || g[2] >= 0.7 || ShatteredIsland.crackEdge(l, x, z) < 8.0 || !alone(l, x, z)) {
+                    return;
+                }
+                double off = ShatteredIsland.offsetAt(l, x, z);
+                double top = l.altitude + IslandSurface.top(l, x, z, g[0], g[1], g[2], g[3], g[4]);
+                double belly = IslandVolume.bottomBase(l, g[4], IslandVolume.surfaceNoise2D(x, z));
+                if (com.skylore.islands.worldgen.IslandLayout.isLargeLand(l)) {
+                    belly += IslandVolume.spireDepth(x, z, g[4], belly);
+                }
+                double bottom = l.altitude + off
+                        - Math.min(belly, com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW - 12.0 + off);
+                int surface = Integer.MIN_VALUE;
+                for (int y = (int) top + 8; y > bottom - 30 && surface == Integer.MIN_VALUE; y--) {
+                    if (TerrainProbe.solid(x, y, z)) {
+                        surface = y;
                     }
                 }
-            }
+                int lowest = Integer.MIN_VALUE;
+                for (int y = (int) bottom - 30; y < surface; y++) {
+                    if (TerrainProbe.solid(x, y, z)) {
+                        lowest = y;
+                        break;
+                    }
+                }
+                String at = x + "," + z + " offset " + String.format("%.1f", off) + " on " + who(l);
+                if (surface == Integer.MIN_VALUE || Math.abs(surface - top) > 5) {
+                    bad.add("top " + surface + " designed " + String.format("%.1f", top) + " at " + at);
+                    return;
+                }
+                // The belly's lower half is ragged on any island (hanging spires, detail noise), so the check runs from
+                // half way down the moved belly to the top.
+                for (int y = (int) Math.ceil(l.altitude + off - 0.5 * belly); y <= surface - 4; y++) {
+                    if (!TerrainProbe.solid(x, y, z)) {
+                        bad.add("hollow at y " + y + " between " + lowest + " and " + surface + " at " + at);
+                        return;
+                    }
+                }
+                sum[0]++;
+                sum[1] += Math.abs(surface - top);
+                if (off >= 6.0) {
+                    sum[2] += lowest - bottom;
+                    sum[4]++;
+                } else if (off <= -6.0) {
+                    sum[3] += lowest - bottom;
+                    sum[5]++;
+                }
+            });
         }
-        return false;
+        assertTrue(bad.isEmpty(), bad.size() + " off: " + bad.subList(0, Math.min(8, bad.size())));
+        String stats = "columns " + (int) sum[0] + ", raised " + (int) sum[4] + ", sunk " + (int) sum[5];
+        assertTrue(sum[0] > 300 && sum[4] > 30 && sum[5] > 30, stats);
+        assertTrue(sum[1] / sum[0] <= 1.5, "mean top error " + sum[1] / sum[0] + ", " + stats);
+        double raised = sum[2] / sum[4];
+        double sunk = sum[3] / sum[5];
+        assertTrue(Math.abs(raised - sunk) <= 3.0, "belly error raised " + raised + " sunk " + sunk + ", " + stats);
     }
 
-    /** Offsets {lo, hi} along (ux, uz) of the first non-crack column each way from (x, z), or null past 16 blocks. */
-    private static int[] sides(IslandLayout l, int x, int z, int ux, int uz) {
-        int lo = 0;
-        while (ShatteredIsland.isCrack(l, x + ux * lo, z + uz * lo)) {
-            if (--lo < -16) {
-                return null;
+    /** Threads meeting a new island at once build its pieces once and all get that build. */
+    @Test
+    void piecesBuiltOncePerIsland() throws Exception {
+        IslandLayout l = shattered().get(0);
+        ShatteredIsland.forgetSharedPieces();
+        int before = ShatteredIsland.BUILDS.get();
+        int threads = 8;
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        List<java.util.concurrent.Future<double[]>> got = new ArrayList<>();
+        try {
+            for (int t = 0; t < threads; t++) {
+                got.add(pool.submit(() -> {
+                    SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+                    TerrainProbe.useSeed(TerrainProbe.SEED);
+                    // Each thread has its own layout object for the island, as each worker's layout cache does.
+                    IslandLayout mine = new IslandLayout(l.cellX, l.cellZ, l.centerX, l.centerZ, l.altitude, l.baseRadius,
+                            l.archetype, l.mega, l.cellHash);
+                    start.await();
+                    return ShatteredIsland.pieces(mine);
+                }));
             }
-        }
-        int hi = 0;
-        while (ShatteredIsland.isCrack(l, x + ux * hi, z + uz * hi)) {
-            if (++hi > 16) {
-                return null;
+            start.countDown();
+            double[] first = got.get(0).get();
+            for (java.util.concurrent.Future<double[]> f : got) {
+                assertTrue(f.get() == first, "a thread got another build");
             }
+        } finally {
+            pool.shutdownNow();
         }
-        return new int[] {lo, hi};
+        assertEquals(1, ShatteredIsland.BUILDS.get() - before, "builds");
     }
 
-    private static ShatteredIsland.Column wall(IslandLayout l, int x, int z) {
-        return ShatteredIsland.wallColumn(l, x, z);
+    /** An island too small or lobed for the seeds' discs still gets MIN_PIECES pieces, from the ring. */
+    @Test
+    void smallIslandStillBreaksIntoFive() {
+        for (int r : new int[] {20, 30, 45}) {
+            for (int archetype : new int[] {0, 2}) {
+                IslandLayout l = new IslandLayout(90001 + r, 90001 + archetype, 4_608_000 + r * 1000, 4_608_000, 150, r,
+                        archetype, false, 0x5DEECE66DL * r + archetype);
+                int count = ShatteredIsland.pieceCount(l);
+                assertTrue(count >= 5 && count <= 12, count + " pieces at radius " + r + " archetype " + archetype);
+                // Every piece's seed is its own point, so the cracks are well defined.
+                Set<Integer> seen = new HashSet<>();
+                long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+                for (int dx = -2 * r - 20; dx <= 2 * r + 20; dx++) {
+                    for (int dz = -2 * r - 20; dz <= 2 * r + 20; dz++) {
+                        seen.add(ShatteredIsland.pieceAt(l, (int) c[0] + dx, (int) c[1] + dz));
+                    }
+                }
+                seen.remove(-1);
+                assertEquals(count, seen.size(), "pieces seen at radius " + r);
+            }
+        }
+        // The ring itself: from one seed up to five, all distinct and inside the outline.
+        IslandLayout l = new IslandLayout(90100, 90100, 4_620_000, 4_620_000, 150, 25, 0, false, 77L);
+        double[] seeds = new double[10];
+        seeds[0] = l.centerX;
+        seeds[1] = l.centerZ;
+        assertEquals(5, ShatteredIsland.fillRing(l, seeds, 1, 99L));
+        for (int i = 0; i < 5; i++) {
+            double dx = seeds[2 * i] - l.centerX;
+            double dz = seeds[2 * i + 1] - l.centerZ;
+            assertTrue(Math.hypot(dx, dz) < Volcano.effectiveRadius(l, Math.atan2(dz, dx)), "seed " + i + " outside");
+            for (int k = 0; k < i; k++) {
+                assertTrue(Math.hypot(seeds[2 * i] - seeds[2 * k], seeds[2 * i + 1] - seeds[2 * k + 1]) > 1.0, "seeds " + k + "," + i);
+            }
+        }
     }
 
     @Test

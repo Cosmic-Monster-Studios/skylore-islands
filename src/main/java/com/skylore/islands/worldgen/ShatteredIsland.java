@@ -28,7 +28,7 @@ public final class ShatteredIsland {
     /** The interpolated top stands up to about 1.2 blocks over the designed one. */
     private static final int TOP_MARGIN = 2;
 
-    /** Seeds per island: MIN_PIECES to MIN_PIECES + PIECE_SPREAD - 1, each a piece unless a sliver merges away. */
+    /** Pieces per island, one per seed: MIN_PIECES to MIN_PIECES + PIECE_SPREAD - 1. */
     static final int MIN_PIECES = 5;
     private static final int PIECE_SPREAD = 8;
     /**
@@ -42,10 +42,8 @@ public final class ShatteredIsland {
     private static final double SPACING_SHRINK = 0.85;
     /** Every piece covers at least this many block columns. */
     static final double MIN_PIECE_COLUMNS = Math.PI * 36.0;
-    /** A piece estimated under this many columns (twice the floor, for the estimate's coarseness) merges into a neighbour. */
-    private static final double MERGE_BELOW = 2.0 * MIN_PIECE_COLUMNS;
-    /** Grid step of the area estimate, in blocks. */
-    private static final int AREA_STEP = 3;
+    /** Points on the ring that tops up the seeds of an island with too little room for MIN_PIECES. */
+    private static final int RING_POINTS = 2 * MIN_PIECES;
 
     /** Half width of a crack in blocks, varying along it with a slow noise. */
     static final double HALF_MIN = 2.25;
@@ -157,27 +155,66 @@ public final class ShatteredIsland {
         }
         long stamp = com.skylore.islands.worldgen.IslandLayout.columnStamp();
         int slot = sharedSlot(stamp, l.cellX, l.cellZ);
-        SharedPieces e = SHARED.get(slot);
-        if (e != null && e.matches(stamp, l)) {
-            l.shatteredCrumbs = e.crumbs;
-            l.shatteredPieces = e.pieces;
-            return e.pieces;
+        while (true) {
+            SharedPieces e = SHARED.get(slot);
+            if (e != null && e.matches(stamp, l)) {
+                return publish(l, e.built.join());
+            }
+            SharedPieces mine = new SharedPieces(stamp, l);
+            if (!SHARED.compareAndSet(slot, e, mine)) {
+                continue;
+            }
+            Built b;
+            try {
+                b = build(l);
+            } catch (RuntimeException | Error t) {
+                mine.built.completeExceptionally(t);
+                SHARED.compareAndSet(slot, mine, null);
+                throw t;
+            }
+            mine.built.complete(b);
+            return publish(l, b);
         }
-        p = computePieces(l);
-        l.shatteredCrumbs = NO_CRUMBS;
-        l.shatteredPieces = p;
-        long[] crumbs = crumbs(l);
-        forget(l);
-        l.shatteredCrumbs = crumbs;
-        SHARED.set(slot, new SharedPieces(stamp, l));
-        return p;
+    }
+
+    /** Puts a finished build on the layout, crumbs first: a reader that sees the pieces sees their crumbs too. */
+    private static double[] publish(IslandLayout l, Built b) {
+        l.shatteredCrumbs = b.crumbs;
+        l.shatteredPieces = b.pieces;
+        return b.pieces;
+    }
+
+    /** One island's seeds and pieces with their crumbs; never written after it is built. */
+    private record Built(double[] pieces, long[] crumbs) {
+    }
+
+    /** Builds started since the class loaded (test hook). */
+    static final java.util.concurrent.atomic.AtomicInteger BUILDS = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** Drops every shared build, so the next {@link #pieces} call on a layout without pieces builds them (test hook). */
+    static void forgetSharedPieces() {
+        for (int i = 0; i < SHARED_SLOTS; i++) {
+            SHARED.set(i, null);
+        }
+    }
+
+    private static Built build(IslandLayout l) {
+        BUILDS.incrementAndGet();
+        double[] p = computePieces(l);
+        if (p[P_SEEDS] < MIN_PIECES) {
+            // fillRing never leaves fewer; a column lookup with no seed would read past the pieces.
+            throw new IllegalStateException("shattered island at cell " + l.cellX + "," + l.cellZ + " has too few seeds");
+        }
+        return new Built(p, crumbs(l, p));
     }
 
     /**
-     * Built pieces shared by every thread, as {@link IslandFeatures} shares its sites: layouts live in each worker
-     * thread's own cache, which a switch of dimension empties, and building an island's pieces takes 10 to 70 ms. A
-     * build is deterministic in the layout and the layout stamp, so a thread whose layout matches an entry takes its
-     * arrays, which are never written after publication. Direct-mapped: a collision overwrites the slot.
+     * Builds shared by every thread, as {@link IslandFeatures} shares its sites: layouts live in each worker thread's
+     * own cache, which a switch of dimension empties, and building an island's pieces takes 10 to 70 ms. A build is
+     * deterministic in the layout and the layout stamp. The first thread to need one claims the slot and builds; any
+     * other thread needing the same island meanwhile waits for that build rather than repeating it. A build reads only
+     * its own layout, never another build, so no wait can come back round to the waiting thread. Direct-mapped: a
+     * collision overwrites the slot, and threads already waiting keep the build they were waiting for.
      */
     private static final int SHARED_SLOTS = 256;
     private static final java.util.concurrent.atomic.AtomicReferenceArray<SharedPieces> SHARED =
@@ -189,7 +226,7 @@ public final class ShatteredIsland {
         return (int) h & (SHARED_SLOTS - 1);
     }
 
-    /** One layout's published pieces and crumbs, with everything that identifies the layout they were built for. */
+    /** One layout's build, finished or under way, with everything that identifies the layout it is for. */
     private static final class SharedPieces {
         final long stamp;
         final int cellX;
@@ -200,8 +237,7 @@ public final class ShatteredIsland {
         final int baseRadius;
         final int archetype;
         final long cellHash;
-        final double[] pieces;
-        final long[] crumbs;
+        final java.util.concurrent.CompletableFuture<Built> built = new java.util.concurrent.CompletableFuture<>();
 
         SharedPieces(long stamp, IslandLayout l) {
             this.stamp = stamp;
@@ -213,8 +249,6 @@ public final class ShatteredIsland {
             baseRadius = l.baseRadius;
             archetype = l.archetype;
             cellHash = l.cellHash;
-            pieces = l.shatteredPieces;
-            crumbs = l.shatteredCrumbs;
         }
 
         boolean matches(long stamp, IslandLayout l) {
@@ -229,10 +263,11 @@ public final class ShatteredIsland {
     /**
      * The block columns (packed x, z, sorted) of every part of a piece smaller than {@link #MIN_PIECE_COLUMNS}: bits the
      * cracks cut off a piece where its cell crosses a bend in the island's outline, or the odd column at a junction.
-     * They are opened like the cracks, so nothing that small floats free. Labels the body's columns piece by piece, so
-     * it reads the cracks as {@link #slot} draws them without these.
+     * They are opened like the cracks, so nothing that small floats free. Labels the body's columns piece by piece from
+     * the pieces {@code p} alone, leaving the layout and the column cache untouched.
      */
-    private static long[] crumbs(IslandLayout l) {
+    private static long[] crumbs(IslandLayout l, double[] p) {
+        Cache cache = new Cache();
         long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
         int reach = (int) (l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 64;
         int side = 2 * reach + 1;
@@ -246,7 +281,8 @@ public final class ShatteredIsland {
                 int z = z0 + k;
                 if (insideOutline(l, x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z),
                         z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z), 0.0)) {
-                    grid[i * side + k] = pieceAt(l, x, z) + 1;
+                    double edge = column(p, NO_CRUMBS, x, z, cache);
+                    grid[i * side + k] = edge < 0.0 ? 0 : cache.seed + 1;
                 }
             }
         }
@@ -335,80 +371,22 @@ public final class ShatteredIsland {
             spacing = Math.max(MIN_SPACING, spacing * SPACING_SHRINK);
         }
 
-        // Slivers at the rim join the piece of the nearest seed of another piece, never leaving fewer than MIN_PIECES.
-        // Each seed's disc inside the outline makes this rare.
-        int[] group = new int[count];
-        for (int i = 0; i < count; i++) {
-            group[i] = i;
-        }
-        while (true) {
-            double[] area = pieceAreas(l, seeds, count, group);
-            int small = -1;
-            int groups = 0;
-            for (int g = 0; g < count; g++) {
-                if (area[g] < 0.0) {
-                    continue;
-                }
-                groups++;
-                if (area[g] < MERGE_BELOW && (small < 0 || area[g] < area[small])) {
-                    small = g;
-                }
-            }
-            if (small < 0 || groups <= MIN_PIECES) {
-                break;
-            }
-            int into = -1;
-            double best = Double.MAX_VALUE;
-            for (int i = 0; i < count; i++) {
-                if (group[i] != small) {
-                    continue;
-                }
-                for (int j = 0; j < count; j++) {
-                    if (group[j] == small) {
-                        continue;
-                    }
-                    double d = Math.hypot(seeds[2 * j] - seeds[2 * i], seeds[2 * j + 1] - seeds[2 * i + 1]);
-                    if (d < best) {
-                        best = d;
-                        into = group[j];
-                    }
-                }
-            }
-            for (int i = 0; i < count; i++) {
-                if (group[i] == small) {
-                    group[i] = into;
-                }
-            }
-        }
+        count = fillRing(l, seeds, count, h);
 
-        // Pieces numbered from 0 in order of their first seed, each with its lift, tilt and pivot.
-        int[] piece = new int[count];
-        java.util.Arrays.fill(piece, -1);
-        int pieces = 0;
+        // Each seed is a piece, with its lift, tilt and pivot.
+        int pieces = count;
         double[] lift = new double[count];
         double[] tiltX = new double[count];
         double[] tiltZ = new double[count];
         double[][] pivot = new double[count][];
-        for (int i = 0; i < count; i++) {
-            int first = -1;
-            for (int k = 0; k < i && first < 0; k++) {
-                if (group[k] == group[i]) {
-                    first = k;
-                }
-            }
-            if (first >= 0) {
-                piece[i] = piece[first];
-                continue;
-            }
-            int n = pieces++;
-            piece[i] = n;
+        for (int n = 0; n < count; n++) {
             h = next(h);
             lift[n] = (unit(h) * 2.0 - 1.0) * LIFT_MAX;
             h = next(h);
             tiltX[n] = (unit(h) * 2.0 - 1.0) * TILT_MAX;
             h = next(h);
             tiltZ[n] = (unit(h) * 2.0 - 1.0) * TILT_MAX;
-            pivot[n] = unwarpBroad(seeds[2 * i], seeds[2 * i + 1]);
+            pivot[n] = unwarpBroad(seeds[2 * n], seeds[2 * n + 1]);
         }
         spreadLifts(lift, pieces);
 
@@ -417,7 +395,7 @@ public final class ShatteredIsland {
         out[P_PIECES] = pieces;
         for (int i = 0; i < count; i++) {
             int o = P_HEADER + i * SEED_STRIDE;
-            int n = piece[i];
+            int n = i;
             out[o + S_WX] = seeds[2 * i];
             out[o + S_WZ] = seeds[2 * i + 1];
             out[o + S_PIECE] = n;
@@ -506,58 +484,37 @@ public final class ShatteredIsland {
     }
 
     /**
-     * Block columns per group (indexed by group id; -1 for ids no seed carries), estimated on an AREA_STEP grid over the
-     * body, leaving out a crack's width (in blocks of piece space) along every boundary between groups.
+     * Tops the seeds up to {@link #MIN_PIECES} where too few found room (a small or deeply lobed outline): from
+     * RING_POINTS points on a ring half way out, the one farthest from every seed so far, until there are enough. Returns
+     * the new count.
      */
-    private static double[] pieceAreas(IslandLayout l, double[] seeds, int count, int[] group) {
-        double[] area = new double[count];
-        java.util.Arrays.fill(area, -1.0);
-        for (int i = 0; i < count; i++) {
-            area[group[i]] = 0.0;
+    static int fillRing(IslandLayout l, double[] seeds, int count, long h) {
+        double phase = unit(next(h ^ 0x632BE59BD9B4E019L)) * TAU;
+        double[] ring = new double[2 * RING_POINTS];
+        for (int k = 0; k < RING_POINTS; k++) {
+            double angle = phase + k * (TAU / RING_POINTS);
+            double r = 0.5 * Volcano.effectiveRadius(l, angle);
+            ring[2 * k] = l.centerX + r * Math.cos(angle);
+            ring[2 * k + 1] = l.centerZ + r * Math.sin(angle);
         }
-        long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
-        int reach = (int) (l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 64;
-        double cell = AREA_STEP * AREA_STEP;
-        for (int x = (int) c[0] - reach; x <= c[0] + reach; x += AREA_STEP) {
-            for (int z = (int) c[1] - reach; z <= c[1] + reach; z += AREA_STEP) {
-                if (!insideOutline(l, x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z),
-                        z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z), 0.0)) {
-                    continue;
+        while (count < MIN_PIECES) {
+            int best = -1;
+            double bestD = -1.0;
+            for (int k = 0; k < RING_POINTS; k++) {
+                double d = Double.MAX_VALUE;
+                for (int i = 0; i < count; i++) {
+                    d = Math.min(d, Math.hypot(seeds[2 * i] - ring[2 * k], seeds[2 * i + 1] - ring[2 * k + 1]));
                 }
-                double px = piecePointX(x, z);
-                double pz = piecePointZ(x, z);
-                int i = nearest(seeds, count, px, pz);
-                double di = Math.sqrt(dist2(seeds, i, px, pz));
-                boolean open = false;
-                for (int j = 0; j < count && !open; j++) {
-                    // Next to the boundary the difference grows about two blocks per block out.
-                    open = group[j] != group[i] && Math.sqrt(dist2(seeds, j, px, pz)) - di < 2.0 * HALF_MAX;
-                }
-                if (!open) {
-                    area[group[i]] += cell;
+                if (d > bestD) {
+                    bestD = d;
+                    best = k;
                 }
             }
+            seeds[2 * count] = ring[2 * best];
+            seeds[2 * count + 1] = ring[2 * best + 1];
+            count++;
         }
-        return area;
-    }
-
-    private static int nearest(double[] seeds, int count, double wx, double wz) {
-        int best = 0;
-        double bestD = Double.MAX_VALUE;
-        for (int i = 0; i < count; i++) {
-            double d = dist2(seeds, i, wx, wz);
-            if (d < bestD) {
-                bestD = d;
-                best = i;
-            }
-        }
-        return best;
-    }
-
-    private static double dist2(double[] seeds, int i, double wx, double wz) {
-        double dx = seeds[2 * i] - wx;
-        double dz = seeds[2 * i + 1] - wz;
-        return dx * dx + dz * dz;
+        return count;
     }
 
     // ---- cracks ----------------------------------------------------------------------------------------------
@@ -572,20 +529,14 @@ public final class ShatteredIsland {
         final int[] generations = new int[SIZE];
         final double[] edges = new double[SIZE];
         final int[] seeds = new int[SIZE];
-        /** Scratch for {@link #slot}: per piece the nearest seed's squared distance and index, and the warp's derivatives. */
+        /**
+         * Scratch for {@link #column}: the nearest seed, per piece the nearest seed's squared distance and index, and the
+         * warp's derivatives.
+         */
+        int seed;
         final double[] near = new double[MIN_PIECES + PIECE_SPREAD];
         final int[] nearSeed = new int[MIN_PIECES + PIECE_SPREAD];
         final double[] jacobian = new double[4];
-    }
-
-    /** Drops this thread's cached columns of {@code l}. */
-    private static void forget(IslandLayout l) {
-        Cache c = CACHE.get();
-        for (int s = 0; s < Cache.SIZE; s++) {
-            if (c.layouts[s] == l) {
-                c.layouts[s] = null;
-            }
-        }
     }
 
     /** The cache slot holding block column (x, z) of {@code l}, filled first if needed. */
@@ -598,6 +549,19 @@ public final class ShatteredIsland {
             return s;
         }
         double[] p = pieces(l);
+        c.edges[s] = column(p, l.shatteredCrumbs, x, z, c);
+        c.seeds[s] = c.seed;
+        c.layouts[s] = l;
+        c.keys[s] = key;
+        c.generations[s] = generation;
+        return s;
+    }
+
+    /**
+     * Signed blocks from the nearest crack's side at block column (x, z) for pieces {@code p} and crumbs {@code crumbs},
+     * with the nearest seed left in {@code c.seed}. Uses {@code c} only for scratch.
+     */
+    private static double column(double[] p, long[] crumbs, int x, int z, Cache c) {
         int count = (int) p[P_SEEDS];
         double px = piecePointX(x, z);
         double pz = piecePointZ(x, z);
@@ -610,8 +574,9 @@ public final class ShatteredIsland {
                 i = k;
             }
         }
+        c.seed = i;
         // The nearest seed of every other piece. The distance difference to it and to the nearest seed of this piece is
-        // zero on the boundary between the two pieces, and continuous across the boundaries between seeds of one piece.
+        // zero on the boundary between the two pieces.
         int oi = P_HEADER + i * SEED_STRIDE;
         int own = (int) p[oi + S_PIECE];
         int pieces = (int) p[P_PIECES];
@@ -642,16 +607,11 @@ public final class ShatteredIsland {
             }
             edge = blocks - halfWidth(px, pz);
         }
-        long[] crumbs = l.shatteredCrumbs;
-        if (crumbs.length > 0 && java.util.Arrays.binarySearch(crumbs, key) >= 0) {
+        if (crumbs.length > 0
+                && java.util.Arrays.binarySearch(crumbs, com.skylore.islands.worldgen.IslandLayout.packedXZ(x, z)) >= 0) {
             edge = -1.0;
         }
-        c.layouts[s] = l;
-        c.keys[s] = key;
-        c.generations[s] = generation;
-        c.edges[s] = edge;
-        c.seeds[s] = i;
-        return s;
+        return edge;
     }
 
     private static double seedDist2(double[] p, int k, double wx, double wz) {
@@ -692,12 +652,12 @@ public final class ShatteredIsland {
         return Math.max(0.2, Math.hypot(gx, gz));
     }
 
-    /** Half the crack's width in blocks at piece-space point (wx, wz), wandering slowly along it. */
     /** Half the crack's width in blocks where it passes block column (x, z). */
     static double halfWidthAt(int x, int z) {
         return halfWidth(piecePointX(x, z), piecePointZ(x, z));
     }
 
+    /** Half the crack's width in blocks at piece-space point (wx, wz), wandering slowly along it. */
     private static double halfWidth(double wx, double wz) {
         double n = 0.5 + WIDTH_STRETCH * FastNoise.noise2D(wx * WIDTH_FREQ, wz * WIDTH_FREQ, 1409);
         return HALF_MIN + (HALF_MAX - HALF_MIN) * Math.max(0.0, Math.min(1.0, n));
