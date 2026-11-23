@@ -234,6 +234,26 @@ class VolcanoTest {
         return false;
     }
 
+    /**
+     * A prepared chunk follows a config change: after the chance drops to 0 the crater cells it filled with lava are
+     * worked out again, through isActiveFor and the fill fast path alike.
+     */
+    @Test
+    void preparedChunkFollowsAConfigChange() {
+        IslandLayout l = volcanoes(Integer.MAX_VALUE).stream().filter(VolcanoTest::craterIsOpenAir).findFirst().orElseThrow();
+        long[] mid = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+        int x = (int) mid[0];
+        int z = (int) mid[1];
+        var w = IslandWater.waterColumnAt(x, z);
+        int y = w.waterLevel;
+        ChunkGenColumnCache.ensureFor(x, z);
+        assertTrue(ChunkGenColumnCache.isActiveFor(x, z));
+        assertEquals(ChunkGenColumnCache.FILL_LAVA, ChunkGenColumnCache.noiseFill(x, y, z));
+        SkyloreConfig.setVolcanoChanceOverride(0);
+        assertFalse(ChunkGenColumnCache.isActiveFor(x, z), "prepared state outlived the config change");
+        assertEquals(ChunkGenColumnCache.FILL_NONE, ChunkGenColumnCache.noiseFill(x, y, z), "lava from before the change");
+    }
+
     /** Volcanoes in the test square, in scan order. */
     private static java.util.List<IslandLayout> volcanoes(int max) {
         java.util.List<IslandLayout> out = new java.util.ArrayList<>();

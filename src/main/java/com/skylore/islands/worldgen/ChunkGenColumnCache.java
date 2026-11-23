@@ -31,6 +31,7 @@ public final class ChunkGenColumnCache {
         return state.active && state.prepared
                 && state.layoutSalt == CellularIslandDensityFunction.layoutSalt()
                 && state.worldSeed == CellularIslandDensityFunction.worldSeed()
+                && state.generation == SkyloreConfig.generation()
                 && state.chunkX == (blockX >> 4) && state.chunkZ == (blockZ >> 4);
     }
 
@@ -87,7 +88,8 @@ public final class ChunkGenColumnCache {
         State state = STATE.get();
         if (!state.prepared || state.chunkX != (x >> 4) || state.chunkZ != (z >> 4)
                 || state.layoutSalt != CellularIslandDensityFunction.layoutSalt()
-                || state.worldSeed != CellularIslandDensityFunction.worldSeed()) {
+                || state.worldSeed != CellularIslandDensityFunction.worldSeed()
+                || state.generation != SkyloreConfig.generation()) {
             return slowFill(x, y, z, detail);
         }
         if (!state.active) {
@@ -150,6 +152,7 @@ public final class ChunkGenColumnCache {
         if (!state.prepared || !state.active || state.chunkX != (blockX >> 4) || state.chunkZ != (blockZ >> 4)
                 || state.layoutSalt != CellularIslandDensityFunction.layoutSalt()
                 || state.worldSeed != CellularIslandDensityFunction.worldSeed()
+                || state.generation != SkyloreConfig.generation()
                 || cellWidth <= 0 || 16 % cellWidth != 0) {
             return Integer.MAX_VALUE;
         }
