@@ -5,9 +5,11 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.skylore.islands.worldgen.ChunkGenColumnCache;
 import com.skylore.islands.worldgen.ChunkOccupancy;
+import com.skylore.islands.worldgen.FrozenIsland;
 import com.skylore.islands.worldgen.IslandLayout;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandScope;
+import com.skylore.islands.worldgen.IslandTypeSurface;
 import com.skylore.islands.worldgen.LongKeyedCache;
 import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.VolcanoSurface;
@@ -217,7 +219,7 @@ public abstract class NoiseBasedChunkGeneratorMixin implements IslandLayoutBinde
         }
     }
 
-    /** Volcano cones are bare rock; paint it over what the surface rules left, after biome mods' rules have run. */
+    /** Volcano cones are bare rock and typed islands have their own blocks; paint them over what the surface rules left, after biome mods' rules have run. */
     @Inject(method = "buildSurface(Lnet/minecraft/server/level/WorldGenRegion;Lnet/minecraft/world/level/StructureManager;Lnet/minecraft/world/level/levelgen/RandomState;Lnet/minecraft/world/level/chunk/ChunkAccess;)V",
             at = @At("RETURN"))
     private void skylore$paintVolcano(
@@ -235,38 +237,56 @@ public abstract class NoiseBasedChunkGeneratorMixin implements IslandLayoutBinde
         }
         skylore$bindIslandLayout();
         VolcanoSurface.paint(chunk);
+        IslandTypeSurface.paint(chunk);
     }
 
     @Unique
     private static final ResourceKey<Biome> VOLCANO_BIOME =
             ResourceKey.create(Registries.BIOME, ResourceLocation.parse("biomesoplenty:volcano"));
 
-    /** Biomes O' Plenty's volcano biome from this generator's own biome source; null when absent. Looked up once. */
+    /** Biomes O' Plenty's volcano biome and the frozen island biome from this generator's own biome source; null when absent. Looked up once each. */
     @Unique
     private volatile Holder<Biome> skylore$volcanoBiome;
     @Unique
     private volatile boolean skylore$volcanoBiomeLooked;
+    @Unique
+    private volatile Holder<Biome> skylore$frozenBiome;
+    @Unique
+    private volatile boolean skylore$frozenBiomeLooked;
+
+    @Unique
+    private Holder<Biome> skylore$findBiome(ResourceKey<Biome> key) {
+        for (Holder<Biome> holder : ((NoiseBasedChunkGenerator) (Object) this).getBiomeSource().possibleBiomes()) {
+            if (holder.is(key)) {
+                return holder;
+            }
+        }
+        return null;
+    }
 
     @Unique
     private Holder<Biome> skylore$volcanoBiome() {
         if (!skylore$volcanoBiomeLooked) {
-            Holder<Biome> found = null;
-            for (Holder<Biome> holder : ((NoiseBasedChunkGenerator) (Object) this).getBiomeSource().possibleBiomes()) {
-                if (holder.is(VOLCANO_BIOME)) {
-                    found = holder;
-                    break;
-                }
-            }
-            skylore$volcanoBiome = found;
+            skylore$volcanoBiome = skylore$findBiome(VOLCANO_BIOME);
             skylore$volcanoBiomeLooked = true;
         }
         return skylore$volcanoBiome;
     }
 
+    @Unique
+    private Holder<Biome> skylore$frozenBiome() {
+        if (!skylore$frozenBiomeLooked) {
+            skylore$frozenBiome = skylore$findBiome(FrozenIsland.BIOME);
+            skylore$frozenBiomeLooked = true;
+        }
+        return skylore$frozenBiome;
+    }
+
     /**
-     * Volcano cones take the volcano biome from Biomes O' Plenty when it is installed. The resolver is wrapped, not
-     * replaced, so every other column still gets whatever the biome source and other mods' wraps decide. The biome is
-     * only looks, so if another mod has replaced the call outright the wrap is skipped rather than stopping the game.
+     * Volcano cones take the volcano biome from Biomes O' Plenty when it is installed, and frozen islands take the ice
+     * spikes biome, each independent of the other. The resolver is wrapped, not replaced, so every other column still
+     * gets whatever the biome source and other mods' wraps decide. The biome is only looks, so if another mod has
+     * replaced the call outright the wrap is skipped rather than stopping the game.
      */
     @WrapOperation(method = "doCreateBiomes",
             at = @At(value = "INVOKE",
@@ -280,17 +300,23 @@ public abstract class NoiseBasedChunkGeneratorMixin implements IslandLayoutBinde
     ) {
         if (skylore$islands()) {
             Holder<Biome> volcano = skylore$volcanoBiome();
-            if (volcano != null) {
+            Holder<Biome> frozen = skylore$frozenBiome();
+            if (volcano != null || frozen != null) {
                 skylore$bindIslandLayout();
                 ChunkPos pos = chunk.getPos();
-                long[] mask;
-                if (CellularIslandDensityFunction.chunkMightContainIsland(pos.x, pos.z) && Volcano.biomeMask(pos.x, pos.z, mask = new long[1])) {
-                    long bits = mask[0];
-                    BiomeResolver inner = resolver;
-                    original.call(chunk, (BiomeResolver) (qx, qy, qz, climate) ->
-                            (bits >>> ((qz & 3) * 4 + (qx & 3)) & 1L) != 0L ? volcano : inner.getNoiseBiome(qx, qy, qz, climate),
-                            sampler);
-                    return;
+                if (CellularIslandDensityFunction.chunkMightContainIsland(pos.x, pos.z)) {
+                    long[] mask = new long[1];
+                    long volcanoBits = volcano != null && Volcano.biomeMask(pos.x, pos.z, mask) ? mask[0] : 0L;
+                    long frozenBits = frozen != null && FrozenIsland.biomeMask(pos.x, pos.z, mask) ? mask[0] : 0L;
+                    if ((volcanoBits | frozenBits) != 0L) {
+                        BiomeResolver inner = resolver;
+                        original.call(chunk, (BiomeResolver) (qx, qy, qz, climate) -> {
+                            long bit = 1L << ((qz & 3) * 4 + (qx & 3));
+                            return (volcanoBits & bit) != 0L ? volcano
+                                    : (frozenBits & bit) != 0L ? frozen : inner.getNoiseBiome(qx, qy, qz, climate);
+                        }, sampler);
+                        return;
+                    }
                 }
             }
         }
