@@ -8,6 +8,7 @@ import com.skylore.islands.worldgen.IslandLayout;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.LongKeyedCache;
+import com.skylore.islands.worldgen.VolcanoSurface;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.ChunkPos;
@@ -205,6 +206,26 @@ public abstract class NoiseBasedChunkGeneratorMixin implements IslandLayoutBinde
         if (ChunkOccupancy.get(chunk).skipBiomeFeatures()) {
             ci.cancel();
         }
+    }
+
+    /** Volcano cones are bare rock; paint it over what the surface rules left, after biome mods' rules have run. */
+    @Inject(method = "buildSurface(Lnet/minecraft/server/level/WorldGenRegion;Lnet/minecraft/world/level/StructureManager;Lnet/minecraft/world/level/levelgen/RandomState;Lnet/minecraft/world/level/chunk/ChunkAccess;)V",
+            at = @At("RETURN"))
+    private void skylore$paintVolcano(
+            WorldGenRegion region,
+            StructureManager structures,
+            RandomState random,
+            ChunkAccess chunk,
+            CallbackInfo ci
+    ) {
+        if (!skylore$islands()) {
+            return;
+        }
+        if (ChunkOccupancy.get(chunk).skipBiomeFeatures()) {
+            return;
+        }
+        skylore$bindIslandLayout();
+        VolcanoSurface.paint(chunk);
     }
 
     @Inject(method = "fillFromNoise", at = @At("HEAD"), cancellable = true)

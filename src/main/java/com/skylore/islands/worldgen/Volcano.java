@@ -148,6 +148,36 @@ public final class Volcano {
         return Math.hypot(dx, dz) < rim * BANK_REACH + reach;
     }
 
+    /**
+     * True when the column lies on the island's main body (normDist under 1) and the island is a volcano. Islets and
+     * satellites orbit outside the body, so they answer false, as does every non-volcano island.
+     */
+    public static boolean onConeBody(IslandLayout l, int x, int z) {
+        return coneNorm(l, x, z) >= 0.0;
+    }
+
+    /** normDist of a column on a volcano's main body, or -1 when the column is off the body or the island is no volcano. */
+    static double coneNorm(IslandLayout l, int x, int z) {
+        if (!isVolcano(l)) {
+            return -1.0;
+        }
+        com.skylore.islands.worldgen.IslandLayout.WarpedPoint w = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
+        double dx = w.wx - l.centerX;
+        double dz = w.wz - l.centerZ;
+        double angle = Math.atan2(dz, dx);
+        double phase1 = ((l.cellHash >> 16) & 0xFF) * 0.025;
+        double phase2 = ((l.cellHash >> 24) & 0xFF) * 0.025;
+        double effective = l.baseRadius * CellularIslandDensityFunction.getShapeMod(l.archetype, angle, phase1, phase2);
+        double dist = Math.hypot(dx, dz);
+        return dist < effective ? dist / effective : -1.0;
+    }
+
+    /** Angle of a column around the island centre in warped space, as the body shape and the crater rim use it. */
+    static double coneAngle(IslandLayout l, int x, int z) {
+        com.skylore.islands.worldgen.IslandLayout.WarpedPoint w = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
+        return Math.atan2(w.wz - l.centerZ, w.wx - l.centerX);
+    }
+
     private static boolean compute(IslandLayout l) {
         int chance = SkyloreConfig.volcanoChance();
         if (chance <= 0 || l.mega || CellularIslandDensityFunction.usingNetherLayout() || l.baseRadius < MIN_BASE_RADIUS
