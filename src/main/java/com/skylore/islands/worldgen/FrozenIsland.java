@@ -10,7 +10,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Frozen islands: the usual body under a cap of snow block, packed ice on the steep ground and blue ice in the hollows,
+ * Frozen islands: the usual body under a cap of snow block, packed ice on the steep ground and a few pockets of blue ice,
  * with packed and blue ice icicles under the hanging spires. Every answer is a pure function of layout, column and
  * depths (the neighbour tops it compares come from the island's surface function, never from placed blocks), so
  * chunks agree along their borders.
@@ -27,8 +27,18 @@ public final class FrozenIsland {
     static final int BLUE_ICICLE_HEIGHT = 2;
     /** A top this much higher than a neighbour column's is packed ice. */
     private static final double SLOPE_DROP = 3.0;
-    /** A top this much lower than its four neighbours' average is blue ice. */
-    private static final double HOLLOW_DEPTH = 3.0;
+    /** Blue ice pockets per island: POCKET_MIN to POCKET_MIN + POCKET_SPREAD - 1, each of radius 2 or 3. */
+    private static final int POCKET_MIN = 2;
+    private static final int POCKET_SPREAD = 3;
+    /** Layers of blue ice in a pocket, from the top block down. */
+    private static final int POCKET_DEPTH = 2;
+    /** Pockets sit between these multiples of the body's radius from the centre. */
+    private static final double POCKET_INNER = 0.1;
+    private static final double POCKET_OUTER = 0.6;
+    /** Pocket centres are at least this far apart on one axis, so pockets never overlap. */
+    private static final int POCKET_SPACING = 8;
+    private static final int POCKET_TRIES = 60;
+    private static final int[] NO_POCKETS = new int[0];
 
     private static final int[][] NEIGHBOURS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
@@ -47,7 +57,11 @@ public final class FrozenIsland {
                 return null;
             }
             if (depthBelowTop > 0) {
-                return onBody(l, x, z) ? Blocks.SNOW_BLOCK.defaultBlockState() : null;
+                if (!onBody(l, x, z)) {
+                    return null;
+                }
+                return depthBelowTop < POCKET_DEPTH && inPocket(l, x, z)
+                        ? Blocks.BLUE_ICE.defaultBlockState() : Blocks.SNOW_BLOCK.defaultBlockState();
             }
             return topBlock(l, x, z);
         }
@@ -71,21 +85,86 @@ public final class FrozenIsland {
         if (Double.isNaN(here)) {
             return null;
         }
-        double sum = 0.0;
-        int count = 0;
-        boolean steep = false;
-        for (int[] o : NEIGHBOURS) {
-            double there = topAt(l, x + o[0], z + o[1]);
-            if (!Double.isNaN(there)) {
-                sum += there;
-                count++;
-                steep |= here - there >= SLOPE_DROP;
-            }
-        }
-        if (count > 0 && here <= sum / count - HOLLOW_DEPTH) {
+        if (inPocket(l, x, z)) {
             return Blocks.BLUE_ICE.defaultBlockState();
         }
-        return steep ? Blocks.PACKED_ICE.defaultBlockState() : Blocks.SNOW_BLOCK.defaultBlockState();
+        for (int[] o : NEIGHBOURS) {
+            double there = topAt(l, x + o[0], z + o[1]);
+            if (!Double.isNaN(there) && here - there >= SLOPE_DROP) {
+                return Blocks.PACKED_ICE.defaultBlockState();
+            }
+        }
+        return Blocks.SNOW_BLOCK.defaultBlockState();
+    }
+
+    /** True when the column lies in one of the island's blue ice pockets. */
+    static boolean inPocket(IslandLayout l, int x, int z) {
+        int[] p = pockets(l);
+        for (int i = 0; i < p.length; i += 3) {
+            int dx = x - p[i];
+            int dz = z - p[i + 1];
+            if (dx * dx + dz * dz <= p[i + 2] * p[i + 2]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The island's blue ice pockets as (x, z, radius) block triples: two to four round patches of radius 2 or 3 that sit
+     * wholly on the main body, inset from the rim and clear of each other. Chosen from the layout's own hash and cached
+     * on it.
+     */
+    static int[] pockets(IslandLayout l) {
+        int[] cached = l.frozenPockets;
+        if (cached == null) {
+            cached = computePockets(l);
+            l.frozenPockets = cached;
+        }
+        return cached;
+    }
+
+    private static int[] computePockets(IslandLayout l) {
+        long h = l.cellHash * 0x9E3779B97F4A7C15L + 0x7F4A7C159E3779B9L;
+        h ^= h >>> 31;
+        int want = POCKET_MIN + (int) Math.floorMod(h, (long) POCKET_SPREAD);
+        int[] found = new int[want * 3];
+        int count = 0;
+        for (int t = 0; t < POCKET_TRIES && count < want; t++) {
+            h = h * 6364136223846793005L + 1442695040888963407L;
+            double angle = ((h >>> 20) & 0xFFFF) / 65536.0 * 2.0 * Math.PI;
+            double n = POCKET_INNER + ((h >>> 40) & 0xFFFF) / 65536.0 * (POCKET_OUTER - POCKET_INNER);
+            int radius = 2 + (int) ((h >>> 12) & 1L);
+            double r = n * Volcano.effectiveRadius(l, angle);
+            long[] col = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX + r * Math.cos(angle), l.centerZ + r * Math.sin(angle));
+            int x = (int) col[0];
+            int z = (int) col[1];
+            if (pocketFits(l, x, z, radius, found, count)) {
+                found[count * 3] = x;
+                found[count * 3 + 1] = z;
+                found[count * 3 + 2] = radius;
+                count++;
+            }
+        }
+        return count == 0 ? NO_POCKETS : count == want ? found : java.util.Arrays.copyOf(found, count * 3);
+    }
+
+    private static boolean pocketFits(IslandLayout l, int x, int z, int radius, int[] found, int count) {
+        for (int i = 0; i < count; i++) {
+            if (Math.abs(found[i * 3] - x) < POCKET_SPACING && Math.abs(found[i * 3 + 1] - z) < POCKET_SPACING) {
+                return false;
+            }
+        }
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                if (dx * dx + dz * dz <= radius * radius) {
+                    if (!onBody(l, x + dx, z + dz)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
     }
 
     /** The island's surface function at a column of its main body, NaN where the column is off the body. */

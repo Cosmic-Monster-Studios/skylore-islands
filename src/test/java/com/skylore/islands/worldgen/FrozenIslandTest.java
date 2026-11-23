@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FrozenIslandTest {
@@ -82,7 +83,7 @@ class FrozenIslandTest {
                 BlockState top = FrozenIsland.blockFor(l, x, z, 0, -1);
                 assertNotNull(top, "no top block at " + x + "," + z);
                 assertTrue(top == SNOW || top == PACKED || top == BLUE, "top " + top + " at " + x + "," + z);
-                assertEquals(SNOW, FrozenIsland.blockFor(l, x, z, 1, -1));
+                assertEquals(FrozenIsland.inPocket(l, x, z) ? BLUE : SNOW, FrozenIsland.blockFor(l, x, z, 1, -1));
                 assertNull(FrozenIsland.blockFor(l, x, z, 3, -1), "paint reaches below its layers");
                 columns[0]++;
             });
@@ -90,25 +91,30 @@ class FrozenIslandTest {
         assertTrue(columns[0] > 10000, "columns " + columns[0]);
     }
 
-    /**
-     * Hollows are a property of the terrain, so the count follows the island's size and features: most islands up to
-     * radius 120 land in the 24 to 120 band, none is blanketed in blue ice, and the biggest ones may hold few.
-     */
     @Test
     void blueIceInBand() {
-        int islands = 0;
-        int inBand = 0;
-        for (IslandLayout l : frozenIslands(Integer.MAX_VALUE)) {
+        List<IslandLayout> islands = frozenIslands(Integer.MAX_VALUE);
+        assertTrue(islands.size() >= 10, "frozen islands " + islands.size());
+        for (IslandLayout l : islands) {
             int[] blue = new int[1];
             forBody(l, (x, z) -> blue[0] += FrozenIsland.blockFor(l, x, z, 0, -1) == BLUE ? 1 : 0);
-            assertTrue(blue[0] <= 250, "blue ice " + blue[0] + " on cell " + l.cellX + "," + l.cellZ + " radius " + l.baseRadius);
-            if (l.baseRadius <= 120) {
-                islands++;
-                inBand += blue[0] >= 24 && blue[0] <= 120 ? 1 : 0;
-            }
+            assertTrue(blue[0] >= 24 && blue[0] <= 120, "blue ice " + blue[0] + " on cell " + l.cellX + "," + l.cellZ
+                    + " radius " + l.baseRadius);
         }
-        assertTrue(islands >= 10, "frozen islands up to radius 120: " + islands);
-        assertTrue(inBand >= islands * 0.75, "in band " + inBand + " of " + islands);
+    }
+
+    @Test
+    void bluePocketsAreRoundAndTwoDeep() {
+        for (IslandLayout l : frozenIslands(12)) {
+            int[] p = FrozenIsland.pockets(l);
+            assertTrue(p.length >= 6 && p.length <= 12 && p.length % 3 == 0, "pockets " + p.length / 3);
+            for (int i = 0; i < p.length; i += 3) {
+                assertEquals(BLUE, FrozenIsland.blockFor(l, p[i], p[i + 1], 0, -1));
+                assertEquals(BLUE, FrozenIsland.blockFor(l, p[i], p[i + 1], 1, -1));
+                assertEquals(SNOW, FrozenIsland.blockFor(l, p[i], p[i + 1], 2, -1));
+            }
+            assertSame(p, FrozenIsland.pockets(l), "cached on the layout");
+        }
     }
 
     @Test

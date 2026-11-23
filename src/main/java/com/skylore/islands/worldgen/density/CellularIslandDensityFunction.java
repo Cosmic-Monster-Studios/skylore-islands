@@ -419,6 +419,8 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         public int volcanoLavaLevel = Integer.MIN_VALUE;
         /** Volcano.vents' cached answer, null until computed; a pure function of the layout, so a race is benign. */
         public int[] volcanoVents;
+        /** FrozenIsland.pockets' cached answer (x, z, radius per pocket), null until computed; a pure function of the layout. */
+        public int[] frozenPockets;
         /** Polylines for path sites. Written before {@link #features}, so read it only after a non-null features. */
         public double[][] featurePaths;
         /** Bounding boxes of the sites column queries care about. Written before {@link #features}, like the paths. */
