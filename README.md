@@ -30,8 +30,9 @@ Needs a **new world**. Existing terrain wont regenerate.
 - Sinkholes open in the ground: a funnel lip, ledged walls and a pond at the bottom.
 - Rock tors are clusters of boulders of natural rock standing on the island.
 - Large islands can have gorges cut through them, with stepped walls.
+- About 1 in 30 big overworld islands is a volcano: the whole island is one cone with a lava lake in the crater, basalt and black sand up top, magma round the rim, basalt streaks down the sides and smoke rising from vents on the rim. With Biomes O' Plenty installed the cone gets its volcano biome. Rivers, ponds and the other features stay off volcanoes.
 - Structures, crash craters and cargo pods stay off all of these features. They only show up in new chunks, existing terrain is unchanged.
-- Ops can run `/skylore_islands debug feature <type>` (permission level 2) to teleport 20 blocks above the nearest feature of that type. Types are `pond`, `river`, `spring`, `waterfall`, `sinkhole`, `tor` and `gorge`. Only works in the Overworld and the Nether.
+- Ops can run `/skylore_islands debug feature <type>` (permission level 2) to teleport 20 blocks above the nearest feature of that type. Types are `pond`, `river`, `spring`, `waterfall`, `sinkhole`, `tor`, `gorge` and `volcano`. Only works in the Overworld and the Nether.
 - Each player crash lands on there own forested island on first join: a scorched impact crater, a wrecked ship and a Black Box with a bare starter kit (loot table `skylore_islands:chests/black_box`). The island is picked at random, 3000 to 10000 blocks from the world spawn point, and everyone on the server is told when someone comes down (not where). With the arrival cutscene on, each player watches their own ship go down first, on servers too.
 - Falling into the void gets you an updraft back toward land (slow falling).
 - A title cutscene packs can fire with `/skylore_islands title <player-or-uuid>`: the camera pulls back from the player, the title card comes up and it snaps back on the music's last hit. Offline players get it at their next login. Off by default, see [docs/title-cutscene.md](docs/title-cutscene.md).
@@ -69,6 +70,7 @@ Server config is `config/skylore_islands-server.toml` (world `serverconfig` afte
 [worldgen]
     relocateStructures = true
     mushroomIslandChance = 60
+    volcanoChance = 30
 ```
 
 `islandDensity` 0 = only the island at the world spawn point. 50 is more isolated. 70 (default) is a bit denser and can clump. Changing cell size or density on an old save wont move islands you already explored.
@@ -79,7 +81,7 @@ Crash sites only go on islands whose biome is in `#skylore_islands:crash_site_bi
 
 `skyCacheChance` is 1 in N islets / satellites, 0 turns caches off. Only new chunks get them.
 
-`relocateStructures = false` goes back to only spawning structures whose vanilla spot already lands on an island (much rarer). `mushroomIslandChance` is 1 in N regular overworld islands, 0 turns them off. Both only affect new chunks.
+`relocateStructures = false` goes back to only spawning structures whose vanilla spot already lands on an island (much rarer). `mushroomIslandChance` is 1 in N regular overworld islands, 0 turns them off. `volcanoChance` is 1 in N big regular overworld islands (radius 70 and up), 0 turns volcanoes off. All three only affect new chunks.
 
 ---
 
