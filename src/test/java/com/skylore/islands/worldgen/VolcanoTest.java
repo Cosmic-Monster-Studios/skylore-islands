@@ -385,6 +385,63 @@ class VolcanoTest {
         }
     }
 
+    /**
+     * noiseFill answers what basinFill, rockyFloor and the column's layout answer together, on volcano craters (lava,
+     * basalt floors) and on plain islands' water alike.
+     */
+    @Test
+    void noiseFillMatchesBasinFillAndLayout() {
+        java.util.List<IslandLayout> list = new java.util.ArrayList<>(volcanoes(Integer.MAX_VALUE).stream()
+                .filter(VolcanoTest::craterIsOpenAir).limit(3).toList());
+        int[] seen = new int[9];
+        for (IslandLayout l : list) {
+            checkNoiseFill(l, l.centerX, l.centerZ, Volcano.lavaLevel(l), seen);
+        }
+        // Plain islands: archetype 4 holds a lake in its basin.
+        int plain = 0;
+        for (int cx = -HALF; cx < HALF && plain < 3; cx++) {
+            for (int cz = -HALF; cz < HALF && plain < 3; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l == null || l.archetype != 4 || l.mega || Volcano.isVolcano(l)) {
+                    continue;
+                }
+                var w = IslandWater.waterColumnAt(l.centerX, l.centerZ);
+                if (w == null) {
+                    continue;
+                }
+                checkNoiseFill(l, l.centerX, l.centerZ, w.waterLevel, seen);
+                plain++;
+            }
+        }
+        assertTrue(seen[ChunkGenColumnCache.FILL_LAVA] > 0, "no lava seen");
+        assertTrue(seen[ChunkGenColumnCache.FILL_FLOOR_VOLCANO] > 0, "no volcano floor seen");
+        assertTrue(seen[ChunkGenColumnCache.FILL_FLUID] > 0, "no plain water seen");
+        assertTrue(seen[ChunkGenColumnCache.FILL_FLOOR] > 0, "no plain floor seen");
+    }
+
+    private static void checkNoiseFill(IslandLayout l, int cx, int cz, int level, int[] seen) {
+        for (int x = cx - 24; x <= cx + 24; x++) {
+            for (int z = cz - 24; z <= cz + 24; z++) {
+                ChunkGenColumnCache.ensureFor(x, z);
+                for (int y = level - 30; y <= level + 4; y++) {
+                    int basin = ChunkGenColumnCache.basinFill(x, y, z);
+                    IslandLayout at = ChunkGenColumnCache.layoutAt(x, z);
+                    boolean volcano = at != null && Volcano.isVolcano(at);
+                    int want = basin;
+                    if (basin == ChunkGenColumnCache.FILL_FLOOR) {
+                        want = ChunkGenColumnCache.rockyFloor(x, y, z) ? ChunkGenColumnCache.FILL_FLOOR_ROCKY
+                                : volcano ? ChunkGenColumnCache.FILL_FLOOR_VOLCANO : ChunkGenColumnCache.FILL_FLOOR;
+                    } else if (basin == ChunkGenColumnCache.FILL_FLUID && volcano) {
+                        want = ChunkGenColumnCache.FILL_LAVA;
+                    }
+                    int got = ChunkGenColumnCache.noiseFill(x, y, z);
+                    assertEquals(want, got, "noise fill at " + x + "," + y + "," + z + " on cell " + l.cellX + "," + l.cellZ);
+                    seen[got]++;
+                }
+            }
+        }
+    }
+
     @Test
     void noFeaturesOnVolcanoes() {
         java.util.List<IslandLayout> list = volcanoes(Integer.MAX_VALUE);
