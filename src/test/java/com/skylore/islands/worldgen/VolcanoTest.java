@@ -580,18 +580,38 @@ class VolcanoTest {
         }
     }
 
+    /**
+     * Caches only ever go on islets and satellites, and a volcano's islets and satellites stay ordinary: they get caches
+     * at the usual rate, the same answer a copy of the layout gets with volcanoes off.
+     */
     @Test
-    void noCachesOnVolcanoes() {
-        for (IslandLayout l : volcanoes(Integer.MAX_VALUE)) {
-            for (int kind = 0; kind <= 2; kind++) {
+    void volcanoIsletsKeepTheirCaches() {
+        java.util.List<IslandLayout> list = volcanoes(Integer.MAX_VALUE);
+        int[][] on = new int[list.size()][];
+        int caches = 0;
+        for (int i = 0; i < list.size(); i++) {
+            IslandLayout l = list.get(i);
+            on[i] = new int[80];
+            for (int kind = 1; kind <= 2; kind++) {
                 for (int index = 0; index < 40; index++) {
-                    assertFalse(SkyCaches.hasCache(l, kind, index, 1), "cache on cell " + l.cellX + "," + l.cellZ);
+                    boolean has = SkyCaches.hasCache(l, kind, index, 40);
+                    on[i][(kind - 1) * 40 + index] = has ? 1 : 0;
+                    caches += has ? 1 : 0;
+                }
+            }
+            assertTrue(SkyCaches.hasCache(l, 1, 0, 1), "chance 1 puts a cache on every islet, cell " + l.cellX + "," + l.cellZ);
+        }
+        assertTrue(caches > 0, "no caches over " + list.size() + " volcanoes");
+        SkyloreConfig.setVolcanoChanceOverride(0);
+        for (int i = 0; i < list.size(); i++) {
+            IslandLayout l = list.get(i);
+            for (int kind = 1; kind <= 2; kind++) {
+                for (int index = 0; index < 40; index++) {
+                    assertEquals(on[i][(kind - 1) * 40 + index] == 1, SkyCaches.hasCache(l, kind, index, 40),
+                            "cache " + kind + "/" + index + " on cell " + l.cellX + "," + l.cellZ);
                 }
             }
         }
-        // Chance 1 would put a cache on every islet and satellite of a plain island.
-        IslandLayout plain = TerrainProbe.findLayout(i -> !Volcano.isVolcano(i), 10);
-        assertTrue(SkyCaches.hasCache(plain, 1, 0, 1));
     }
 
     @Test

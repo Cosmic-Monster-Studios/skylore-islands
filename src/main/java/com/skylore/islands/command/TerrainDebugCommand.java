@@ -11,6 +11,7 @@ import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandLayout;
 import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.IslandVolume;
+import com.skylore.islands.worldgen.IslandWater;
 import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.commands.CommandSourceStack;
@@ -135,10 +136,28 @@ public final class TerrainDebugCommand {
             return null;
         }
         long[] col = IslandLayout.unwarp(best.centerX, best.centerZ);
-        int top = IslandVolume.solidTopY((int) col[0], (int) col[1]);
-        // The crater floor is the highest ground nearer than the lava; the lava level is a safe surface to hover over.
+        int cx = (int) col[0];
+        int cz = (int) col[1];
+        // The column the warp maps onto the centre can sit on dry crater floor, so look outward from it, ring by ring,
+        // for the nearest column that holds the crater's lava, and hover over that.
+        int reach = best.baseRadius / 3;
+        for (int r = 0; r <= reach; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) {
+                        continue;
+                    }
+                    CellularIslandDensityFunction.WaterColumn w = IslandWater.waterColumnAt(cx + dx, cz + dz);
+                    if (w != null && w.lava && w.seabedY < w.waterLevel) {
+                        return new int[] {cx + dx, w.waterLevel, cz + dz};
+                    }
+                }
+            }
+        }
+        int top = IslandVolume.solidTopY(cx, cz);
+        // No lava found: the crater floor is the highest ground nearer than the lava, a safe surface to hover over.
         int surface = Math.max(top == Integer.MIN_VALUE ? best.altitude : top, Volcano.lavaLevel(best));
-        return new int[] {(int) col[0], surface, (int) col[1]};
+        return new int[] {cx, surface, cz};
     }
 
     /**

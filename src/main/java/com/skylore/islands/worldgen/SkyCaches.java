@@ -45,10 +45,11 @@ public final class SkyCaches {
     private SkyCaches() {
     }
 
+    /**
+     * Caches sit on islets and satellites only, never on an island's main body, so a volcano's islets and satellites
+     * get them like any other island's: only the cone itself is kept bare.
+     */
     public static boolean hasCache(CellularIslandDensityFunction.IslandLayout layout, int kind, int index, int chance) {
-        if (Volcano.isVolcano(layout)) {
-            return false;
-        }
         long h = IslandLayout.hashCoordinates(index, kind, layout.cellHash ^ CACHE_SALT);
         return Math.floorMod(h, chance) == 0;
     }

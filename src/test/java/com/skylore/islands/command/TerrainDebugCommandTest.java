@@ -53,6 +53,11 @@ class TerrainDebugCommandTest {
             assertTrue(Volcano.isVolcano(l), "hit is on a volcano");
             assertTrue(Volcano.onConeBody(l, hit[0], hit[2]));
             assertTrue(hit[1] > l.altitude, "above the island");
+            // Over the crater's lava, at its level, wherever the warp puts the crater relative to the centre.
+            var w = com.skylore.islands.worldgen.IslandWater.waterColumnAt(hit[0], hit[2]);
+            assertNotNull(w, "hit over a crater column");
+            assertTrue(w.lava && w.seabedY < w.waterLevel, "hit over lava");
+            assertEquals(Volcano.lavaLevel(l), hit[1], "hovers from the lava level");
         } finally {
             SkyloreConfig.clearTestOverride();
         }

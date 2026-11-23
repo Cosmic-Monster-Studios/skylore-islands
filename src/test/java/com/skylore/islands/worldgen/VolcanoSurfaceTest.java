@@ -75,6 +75,83 @@ class VolcanoSurfaceTest {
                 || s == Blocks.MAGMA_BLOCK.defaultBlockState() || s == VolcanoSurface.blackSand();
     }
 
+    /** A one-biome registry: enough for a ProtoChunk's biome containers. */
+    private static net.minecraft.core.Registry<net.minecraft.world.level.biome.Biome> plainsOnly() {
+        net.minecraft.core.MappedRegistry<net.minecraft.world.level.biome.Biome> biomes = new net.minecraft.core.MappedRegistry<>(
+                net.minecraft.core.registries.Registries.BIOME, com.mojang.serialization.Lifecycle.stable());
+        net.minecraft.world.level.biome.Biome plains = new net.minecraft.world.level.biome.Biome.BiomeBuilder()
+                .hasPrecipitation(false).temperature(0.8F).downfall(0.4F)
+                .specialEffects(new net.minecraft.world.level.biome.BiomeSpecialEffects.Builder()
+                        .fogColor(0).waterColor(0).waterFogColor(0).skyColor(0).build())
+                .mobSpawnSettings(net.minecraft.world.level.biome.MobSpawnSettings.EMPTY)
+                .generationSettings(net.minecraft.world.level.biome.BiomeGenerationSettings.EMPTY)
+                .build();
+        net.minecraft.core.Registry.register(biomes, net.minecraft.world.level.biome.Biomes.PLAINS, plains);
+        return biomes;
+    }
+
+    /**
+     * paint starts at the top block the heightmap names (getHeight is the top block's Y, not the first air above it):
+     * on a chunk of grass over stone on the upper cone, the grass itself is painted, the layers under it follow, and
+     * nothing above the old top is touched.
+     */
+    @Test
+    void paintStartsAtTheTopBlock() {
+        IslandLayout l = volcanoes(5).get(4);
+        long[] col = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX + 0.35 * l.baseRadius, l.centerZ);
+        net.minecraft.world.level.ChunkPos pos = new net.minecraft.world.level.ChunkPos(
+                Math.floorDiv((int) col[0], 16), Math.floorDiv((int) col[1], 16));
+        net.minecraft.world.level.chunk.ProtoChunk chunk = new net.minecraft.world.level.chunk.ProtoChunk(pos,
+                net.minecraft.world.level.chunk.UpgradeData.EMPTY,
+                net.minecraft.world.level.LevelHeightAccessor.create(TerrainProbe.MIN_Y, TerrainProbe.HEIGHT), plainsOnly(), null);
+        int top = 200;
+        net.minecraft.core.BlockPos.MutableBlockPos p = new net.minecraft.core.BlockPos.MutableBlockPos();
+        for (int dx = 0; dx < 16; dx++) {
+            for (int dz = 0; dz < 16; dz++) {
+                for (int y = top - 8; y < top; y++) {
+                    chunk.setBlockState(p.set(pos.getMinBlockX() + dx, y, pos.getMinBlockZ() + dz), Blocks.STONE.defaultBlockState(), false);
+                }
+                chunk.setBlockState(p.set(pos.getMinBlockX() + dx, top, pos.getMinBlockZ() + dz), Blocks.GRASS_BLOCK.defaultBlockState(), false);
+            }
+        }
+        assertEquals(top, chunk.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG,
+                pos.getMinBlockX(), pos.getMinBlockZ()), "getHeight names the top block");
+        // No datapack is loaded here, so bind the two block tags paint reads as natural ground, and unbind them after.
+        @SuppressWarnings("unchecked")
+        net.minecraft.core.MappedRegistry<net.minecraft.world.level.block.Block> blocks =
+                (net.minecraft.core.MappedRegistry<net.minecraft.world.level.block.Block>) net.minecraft.core.registries.BuiltInRegistries.BLOCK;
+        blocks.bindTags(java.util.Map.of(
+                net.minecraft.tags.BlockTags.DIRT, List.of(Blocks.GRASS_BLOCK.builtInRegistryHolder(), Blocks.DIRT.builtInRegistryHolder()),
+                net.minecraft.tags.BlockTags.BASE_STONE_OVERWORLD, List.of(Blocks.STONE.builtInRegistryHolder())));
+        try {
+            VolcanoSurface.paint(chunk);
+        } finally {
+            blocks.resetTags();
+        }
+        int checked = 0;
+        for (int dx = 0; dx < 16; dx++) {
+            for (int dz = 0; dz < 16; dz++) {
+                int x = pos.getMinBlockX() + dx;
+                int z = pos.getMinBlockZ() + dz;
+                IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                BlockState want = at == null ? null : VolcanoSurface.blockFor(at, x, z, 0);
+                if (want == null) {
+                    continue;
+                }
+                String where = x + "," + z;
+                assertEquals(want, chunk.getBlockState(p.set(x, top, z)), "top block at " + where);
+                assertTrue(chunk.getBlockState(p.set(x, top + 1, z)).isAir(), "above the top at " + where);
+                BlockState under = VolcanoSurface.blockFor(at, x, z, 1);
+                for (int d = 1; d < 4; d++) {
+                    assertEquals(under, chunk.getBlockState(p.set(x, top - d, z)), "layer " + d + " at " + where);
+                }
+                assertEquals(Blocks.STONE.defaultBlockState(), chunk.getBlockState(p.set(x, top - 4, z)), "below the paint at " + where);
+                checked++;
+            }
+        }
+        assertTrue(checked >= 128, "painted columns " + checked + " in chunk " + pos);
+    }
+
     @Test
     void upperConeIsRock() {
         List<IslandLayout> list = volcanoes(5);
