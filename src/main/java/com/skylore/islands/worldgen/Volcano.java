@@ -217,6 +217,16 @@ public final class Volcano {
         return l != null && onConeBody(l, x, z);
     }
 
+    /** True when warped point (wx, wz) lies on this island's main body and the island is a volcano. */
+    public static boolean onBodyWarped(IslandLayout l, double wx, double wz) {
+        if (!isVolcano(l)) {
+            return false;
+        }
+        double dx = wx - l.centerX;
+        double dz = wz - l.centerZ;
+        return bodyNorm(l, dx, dz, Math.atan2(dz, dx)) >= 0.0;
+    }
+
     /**
      * Placed features kept off a volcano's body even though its biome brings them: surface lava lakes (Biomes O'
      * Plenty's volcano biome adds ten tries a chunk) and amethyst geodes, which pit the cone and bare white calcite so

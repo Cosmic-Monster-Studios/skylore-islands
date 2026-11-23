@@ -46,12 +46,14 @@ public final class SkyCaches {
     }
 
     /**
-     * Caches sit on islets and satellites only, never on an island's main body, so a volcano's islets and satellites
-     * get them like any other island's: only the cone itself is kept bare.
+     * Whether the islet or satellite {@code index} of this kind, centred at warped (wx, wz), carries a cache. A volcano's
+     * islets and satellites stay ordinary and get caches like any other island's; only one whose centre lies on the
+     * cone's body goes without, so the cone itself stays bare.
      */
-    public static boolean hasCache(CellularIslandDensityFunction.IslandLayout layout, int kind, int index, int chance) {
+    public static boolean hasCache(CellularIslandDensityFunction.IslandLayout layout, int kind, int index, int chance,
+            double wx, double wz) {
         long h = IslandLayout.hashCoordinates(index, kind, layout.cellHash ^ CACHE_SALT);
-        return Math.floorMod(h, chance) == 0;
+        return Math.floorMod(h, chance) == 0 && !Volcano.onBodyWarped(layout, wx, wz);
     }
 
     /** Runs after biome decoration of an ISLAND chunk; layout salt must be bound for this level. */
@@ -97,14 +99,16 @@ public final class SkyCaches {
             CellularIslandDensityFunction.IslandLayout layout = nearby[i];
             double[] islets = layout.islets;
             for (int o = 0, index = 0; o < islets.length; o += IslandLayout.ISLET_STRIDE, index++) {
-                if (inBox(islets[o], islets[o + 1], minWx, minWz, maxWx, maxWz) && hasCache(layout, KIND_ISLET, index, chance)) {
+                if (inBox(islets[o], islets[o + 1], minWx, minWz, maxWx, maxWz)
+                        && hasCache(layout, KIND_ISLET, index, chance, islets[o], islets[o + 1])) {
                     // Islet tops are a 5-block mound over altitude + yOffset.
                     tryPlace(level, chunk, layout, islets[o], islets[o + 1], layout.altitude + (int) islets[o + 3] + 5, KIND_ISLET, index);
                 }
             }
             double[] sats = layout.satellites;
             for (int o = 0, index = 0; o < sats.length; o += IslandLayout.SATELLITE_STRIDE, index++) {
-                if (inBox(sats[o], sats[o + 1], minWx, minWz, maxWx, maxWz) && hasCache(layout, KIND_SATELLITE, index, chance)) {
+                if (inBox(sats[o], sats[o + 1], minWx, minWz, maxWx, maxWz)
+                        && hasCache(layout, KIND_SATELLITE, index, chance, sats[o], sats[o + 1])) {
                     tryPlace(level, chunk, layout, sats[o], sats[o + 1], layout.altitude + 10, KIND_SATELLITE, index);
                 }
             }

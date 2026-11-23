@@ -582,32 +582,50 @@ class VolcanoTest {
 
     /**
      * Caches only ever go on islets and satellites, and a volcano's islets and satellites stay ordinary: they get caches
-     * at the usual rate, the same answer a copy of the layout gets with volcanoes off.
+     * at the usual rate, the same answer a copy of the layout gets with volcanoes off, except an outlier whose centre
+     * lies on the cone's body, which never gets one.
      */
     @Test
     void volcanoIsletsKeepTheirCaches() {
         java.util.List<IslandLayout> list = volcanoes(Integer.MAX_VALUE);
-        int[][] on = new int[list.size()][];
+        java.util.List<boolean[]> on = new java.util.ArrayList<>();
+        java.util.List<boolean[]> body = new java.util.ArrayList<>();
         int caches = 0;
-        for (int i = 0; i < list.size(); i++) {
-            IslandLayout l = list.get(i);
-            on[i] = new int[80];
+        int onBody = 0;
+        for (IslandLayout l : list) {
+            double[][] sets = {l.islets, l.satellites};
+            int[] strides = {com.skylore.islands.worldgen.IslandLayout.ISLET_STRIDE, com.skylore.islands.worldgen.IslandLayout.SATELLITE_STRIDE};
             for (int kind = 1; kind <= 2; kind++) {
-                for (int index = 0; index < 40; index++) {
-                    boolean has = SkyCaches.hasCache(l, kind, index, 40);
-                    on[i][(kind - 1) * 40 + index] = has ? 1 : 0;
-                    caches += has ? 1 : 0;
+                double[] a = sets[kind - 1];
+                int n = a.length / strides[kind - 1];
+                boolean[] has = new boolean[n];
+                boolean[] inside = new boolean[n];
+                for (int index = 0; index < n; index++) {
+                    double wx = a[index * strides[kind - 1]];
+                    double wz = a[index * strides[kind - 1] + 1];
+                    has[index] = SkyCaches.hasCache(l, kind, index, 40, wx, wz);
+                    inside[index] = Volcano.onBodyWarped(l, wx, wz);
+                    caches += has[index] ? 1 : 0;
+                    onBody += inside[index] ? 1 : 0;
+                    assertEquals(!inside[index], SkyCaches.hasCache(l, kind, index, 1, wx, wz),
+                            "chance 1 caches every outlier off the cone, cell " + l.cellX + "," + l.cellZ);
                 }
+                on.add(has);
+                body.add(inside);
             }
-            assertTrue(SkyCaches.hasCache(l, 1, 0, 1), "chance 1 puts a cache on every islet, cell " + l.cellX + "," + l.cellZ);
         }
         assertTrue(caches > 0, "no caches over " + list.size() + " volcanoes");
+        assertTrue(onBody > 0, "no outlier centred on a cone");
         SkyloreConfig.setVolcanoChanceOverride(0);
-        for (int i = 0; i < list.size(); i++) {
-            IslandLayout l = list.get(i);
-            for (int kind = 1; kind <= 2; kind++) {
-                for (int index = 0; index < 40; index++) {
-                    assertEquals(on[i][(kind - 1) * 40 + index] == 1, SkyCaches.hasCache(l, kind, index, 40),
+        int k = 0;
+        for (IslandLayout l : list) {
+            double[][] sets = {l.islets, l.satellites};
+            int[] strides = {com.skylore.islands.worldgen.IslandLayout.ISLET_STRIDE, com.skylore.islands.worldgen.IslandLayout.SATELLITE_STRIDE};
+            for (int kind = 1; kind <= 2; kind++, k++) {
+                double[] a = sets[kind - 1];
+                for (int index = 0; index < on.get(k).length; index++) {
+                    boolean plain = SkyCaches.hasCache(l, kind, index, 40, a[index * strides[kind - 1]], a[index * strides[kind - 1] + 1]);
+                    assertEquals(plain && !body.get(k)[index], on.get(k)[index],
                             "cache " + kind + "/" + index + " on cell " + l.cellX + "," + l.cellZ);
                 }
             }
