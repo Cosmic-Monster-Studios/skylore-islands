@@ -281,8 +281,8 @@ public abstract class NoiseBasedChunkGeneratorMixin implements IslandLayoutBinde
             if (volcano != null) {
                 skylore$bindIslandLayout();
                 ChunkPos pos = chunk.getPos();
-                long[] mask = new long[1];
-                if (CellularIslandDensityFunction.chunkMightContainIsland(pos.x, pos.z) && Volcano.biomeMask(pos.x, pos.z, mask)) {
+                long[] mask;
+                if (CellularIslandDensityFunction.chunkMightContainIsland(pos.x, pos.z) && Volcano.biomeMask(pos.x, pos.z, mask = new long[1])) {
                     long bits = mask[0];
                     BiomeResolver inner = resolver;
                     original.call(chunk, (BiomeResolver) (qx, qy, qz, climate) ->
