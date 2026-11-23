@@ -960,7 +960,7 @@ public final class IslandFeatures {
 
     /** Whether a layout may carry this type at all; the per-type rates are measured over these layouts. */
     public static boolean eligible(Type t, CellularIslandDensityFunction.IslandLayout l) {
-        if (l == null || l.archetype < 0 || IslandLayout.isBowlArchetype(l.archetype)) {
+        if (l == null || l.archetype < 0 || IslandLayout.isBowlArchetype(l.archetype) || Volcano.isVolcano(l)) {
             return false;
         }
         return switch (t) {
@@ -973,7 +973,8 @@ public final class IslandFeatures {
     }
 
     private static void build(CellularIslandDensityFunction.IslandLayout l) {
-        if (l.archetype < 0 || IslandLayout.isBowlArchetype(l.archetype)) {
+        // A volcano's crater holds lava, and its flanks are left bare.
+        if (l.archetype < 0 || IslandLayout.isBowlArchetype(l.archetype) || Volcano.isVolcano(l)) {
             publish(l, NO_SITES, NO_PATHS);
             return;
         }

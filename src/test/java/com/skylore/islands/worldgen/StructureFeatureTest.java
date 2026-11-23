@@ -42,6 +42,38 @@ class StructureFeatureTest {
         checkFeatures(EnumSet.of(Type.POND, Type.RIVER, Type.WATERFALL, Type.SPRING, Type.SINKHOLE, Type.GORGE));
     }
 
+    /** A piece over a volcano's crater is rejected; the same piece out on the flank passes, as nothing else stands there. */
+    @Test
+    void structuresAvoidCrater() {
+        int checked = 0;
+        for (int cx = -60; cx < 60 && checked < 5; cx++) {
+            for (int cz = -60; cz < 60 && checked < 5; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l == null || l.archetype < 0 || !Volcano.isVolcano(l)) {
+                    continue;
+                }
+                long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+                long[] f = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX + 0.7 * l.baseRadius, l.centerZ);
+                if (com.skylore.islands.worldgen.IslandLayout.layoutContaining((int) c[0], (int) c[1]) != l
+                        || com.skylore.islands.worldgen.IslandLayout.layoutContaining((int) f[0], (int) f[1]) != l) {
+                    continue;
+                }
+                int ground = 100;
+                int x = (int) c[0];
+                int z = (int) c[1];
+                assertTrue(StructureIslandPolicy.piecesMeetFeature(List.of(piece(x - 2, ground - 3, z - 2, x + 2, ground + 4, z + 2)),
+                        (px, pz) -> ground, -64), "crater of cell " + cx + "," + cz);
+                assertTrue(StructureIslandPolicy.boxMeetsFeature(x - 2, z - 2, x + 2, z + 2), "box over crater");
+                int fx = (int) f[0];
+                int fz = (int) f[1];
+                assertFalse(StructureIslandPolicy.piecesMeetFeature(List.of(piece(fx - 2, ground - 3, fz - 2, fx + 2, ground + 4, fz + 2)),
+                        (px, pz) -> ground, -64), "flank of cell " + cx + "," + cz);
+                checked++;
+            }
+        }
+        assertEquals(5, checked);
+    }
+
     @Test
     void piecesOverTorsAreRejected() {
         // Tors stay out of the footprint index; the structure check asks for them separately.
@@ -108,7 +140,8 @@ class StructureFeatureTest {
                     int x = (int) c[0];
                     int z = (int) c[1];
                     if (com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z) == l
-                            && !IslandFeatures.featureNear(x, z, 12.0) && !IslandFeatures.torNear(x, z, 12.0)) {
+                            && !IslandFeatures.featureNear(x, z, 12.0) && !IslandFeatures.torNear(x, z, 12.0)
+                            && !Volcano.craterNear(x, z, 12.0)) {
                         List<StructurePiece> ok = List.of(piece(x - 3, 97, z - 3, x + 3, 104, z + 3));
                         // No feature near the piece, so the ground (a full noise column each in game) is never sampled.
                         int[] samples = {0};

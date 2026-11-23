@@ -7,6 +7,7 @@ import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandVolume;
 import com.skylore.islands.worldgen.IslandWater;
+import com.skylore.islands.worldgen.Volcano;
 import net.minecraft.util.KeyDispatchDataCodec;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -81,7 +82,7 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
      * (no island known for the column) gets the plain fluid.
      */
     public static BlockState basinFluidFor(IslandLayout layoutOrNull) {
-        return layoutOrNull != null && com.skylore.islands.worldgen.Volcano.isVolcano(layoutOrNull)
+        return layoutOrNull != null && Volcano.isVolcano(layoutOrNull)
                 ? Blocks.LAVA.defaultBlockState() : basinFluid();
     }
 

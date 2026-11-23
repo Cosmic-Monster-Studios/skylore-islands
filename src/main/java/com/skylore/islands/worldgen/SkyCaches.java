@@ -46,6 +46,9 @@ public final class SkyCaches {
     }
 
     public static boolean hasCache(CellularIslandDensityFunction.IslandLayout layout, int kind, int index, int chance) {
+        if (Volcano.isVolcano(layout)) {
+            return false;
+        }
         long h = IslandLayout.hashCoordinates(index, kind, layout.cellHash ^ CACHE_SALT);
         return Math.floorMod(h, chance) == 0;
     }

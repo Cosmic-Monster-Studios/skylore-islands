@@ -10,10 +10,12 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VolcanoTest {
     private static final int HALF = 100;
+    private static final int RIM_SAMPLES = Volcano.RIM_SAMPLES;
 
     @BeforeEach
     void pack() {
@@ -193,14 +195,14 @@ class VolcanoTest {
      */
     @Test
     void craterIsABowl() {
-        java.util.List<IslandLayout> list = featureFreeVolcanoes(10);
-        assertTrue(list.size() >= 5, "feature-free volcanoes " + list.size());
+        java.util.List<IslandLayout> list = volcanoes(10);
+        assertTrue(list.size() >= 5, "volcanoes " + list.size());
         for (IslandLayout l : list) {
             double lowestRim = Double.POSITIVE_INFINITY;
             double highestRim = Double.NEGATIVE_INFINITY;
             double worstRise = Double.NEGATIVE_INFINITY;
-            for (int k = 0; k < 48; k++) {
-                double a = -Math.PI + k * (2.0 * Math.PI / 48);
+            for (int k = 0; k < RIM_SAMPLES; k++) {
+                double a = -Math.PI + k * (2.0 * Math.PI / RIM_SAMPLES);
                 double c = Volcano.craterNorm(l, a);
                 double rim = topOnRay(l, a, c);
                 lowestRim = Math.min(lowestRim, rim);
@@ -245,14 +247,9 @@ class VolcanoTest {
         }
     }
 
-    /** Volcanoes without feature sites; features are kept off volcanoes in a later change. */
-    private static java.util.List<IslandLayout> featureFreeVolcanoes(int max) {
-        return volcanoes(Integer.MAX_VALUE).stream().filter(l -> IslandFeatures.sites(l).length == 0).limit(max).toList();
-    }
-
     @Test
     void noWallsOnCone() {
-        java.util.List<IslandLayout> cones = featureFreeVolcanoes(5);
+        java.util.List<IslandLayout> cones = volcanoes(5);
         assertEquals(5, cones.size());
         for (IslandLayout l : cones) {
             double[] w = IslandSurfaceTest.wallStats(l,
@@ -345,9 +342,9 @@ class VolcanoTest {
     /** Every crater column that holds lava has the one lava level, and the lava noise fill places stays put. */
     @Test
     void craterHoldsLava() {
-        java.util.List<IslandLayout> list = featureFreeVolcanoes(Integer.MAX_VALUE).stream()
+        java.util.List<IslandLayout> list = volcanoes(Integer.MAX_VALUE).stream()
                 .filter(VolcanoTest::craterIsOpenAir).limit(8).toList();
-        assertEquals(8, list.size(), "volcanoes with an open crater and no features");
+        assertEquals(8, list.size(), "volcanoes with an open crater");
         for (IslandLayout l : list) {
             int level = Volcano.lavaLevel(l);
             String who = "cell " + l.cellX + "," + l.cellZ + " lava level " + level;
@@ -360,9 +357,7 @@ class VolcanoTest {
                         continue;
                     }
                     var w = IslandWater.waterColumnAt(x, z);
-                    if (w == null) {
-                        continue;
-                    }
+                    assertNotNull(w, "crater column without lava at " + x + "," + z + ", " + who);
                     columns++;
                     assertEquals(level, w.waterLevel, "one level per crater at " + x + "," + z + ", " + who);
                     for (int y = w.seabedY + 1; y <= level; y++) {
@@ -388,6 +383,53 @@ class VolcanoTest {
         }
     }
 
+    @Test
+    void noFeaturesOnVolcanoes() {
+        java.util.List<IslandLayout> list = volcanoes(Integer.MAX_VALUE);
+        assertTrue(list.size() >= 25, "volcanoes " + list.size());
+        for (IslandLayout l : list) {
+            String who = "cell " + l.cellX + "," + l.cellZ;
+            assertEquals(0, IslandFeatures.sites(l).length, "sites on " + who);
+            for (IslandFeatures.Type t : IslandFeatures.Type.values()) {
+                assertFalse(IslandFeatures.eligible(t, l), t + " eligible on " + who);
+            }
+        }
+    }
+
+    @Test
+    void noCachesOnVolcanoes() {
+        for (IslandLayout l : volcanoes(Integer.MAX_VALUE)) {
+            for (int kind = 0; kind <= 2; kind++) {
+                for (int index = 0; index < 40; index++) {
+                    assertFalse(SkyCaches.hasCache(l, kind, index, 1), "cache on cell " + l.cellX + "," + l.cellZ);
+                }
+            }
+        }
+        // Chance 1 would put a cache on every islet and satellite of a plain island.
+        IslandLayout plain = TerrainProbe.findLayout(i -> !Volcano.isVolcano(i), 10);
+        assertTrue(SkyCaches.hasCache(plain, 1, 0, 1));
+    }
+
+    @Test
+    void craterNearMeasuresFromTheRim() {
+        for (IslandLayout l : volcanoes(10)) {
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            int x = (int) c[0];
+            int z = (int) c[1];
+            if (com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z) != l) {
+                continue;
+            }
+            assertTrue(Volcano.craterNear(x, z, 0.0), "crater centre of cell " + l.cellX + "," + l.cellZ);
+            // Well out on the flank, beyond the bank and a small reach.
+            long[] f = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX + 0.7 * l.baseRadius, l.centerZ);
+            if (com.skylore.islands.worldgen.IslandLayout.layoutContaining((int) f[0], (int) f[1]) == l) {
+                assertFalse(Volcano.craterNear((int) f[0], (int) f[1], 5.0), "flank of cell " + l.cellX + "," + l.cellZ);
+            }
+        }
+        IslandLayout plain = TerrainProbe.findLayout(i -> !Volcano.isVolcano(i), 10);
+        long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(plain.centerX, plain.centerZ);
+        assertFalse(Volcano.craterNear((int) c[0], (int) c[1], 50.0));
+    }
 
     @Test
     void lavaIsLava() {
@@ -403,10 +445,10 @@ class VolcanoTest {
 
     @Test
     void lavaSitsBelowRim() {
-        for (IslandLayout l : featureFreeVolcanoes(10)) {
+        for (IslandLayout l : volcanoes(10)) {
             double lowestRim = Double.POSITIVE_INFINITY;
-            for (int k = 0; k < 48; k++) {
-                double a = -Math.PI + k * (2.0 * Math.PI / 48);
+            for (int k = 0; k < RIM_SAMPLES; k++) {
+                double a = -Math.PI + k * (2.0 * Math.PI / RIM_SAMPLES);
                 lowestRim = Math.min(lowestRim, topOnRay(l, a, Volcano.craterNorm(l, a)));
             }
             double centre = topOnRay(l, 0.0, 0.0);

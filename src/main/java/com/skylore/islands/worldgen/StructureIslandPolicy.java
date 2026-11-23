@@ -412,7 +412,8 @@ public final class StructureIslandPolicy {
             double reach = boxReach(box.minX(), box.minZ(), box.maxX(), box.maxZ());
             int cx = (box.minX() + box.maxX()) >> 1;
             int cz = (box.minZ() + box.maxZ()) >> 1;
-            boolean surfaceFeature = IslandFeatures.featureNear(cx, cz, reach) || IslandFeatures.torNear(cx, cz, reach);
+            boolean surfaceFeature = IslandFeatures.featureNear(cx, cz, reach) || IslandFeatures.torNear(cx, cz, reach)
+                    || Volcano.craterNear(cx, cz, reach);
             boolean deepFeature = !surfaceFeature && IslandFeatures.deepFeatureNear(cx, cz, reach, box.minY(), box.maxY());
             if (!surfaceFeature && !deepFeature) {
                 continue;
@@ -447,7 +448,8 @@ public final class StructureIslandPolicy {
         double reach = boxReach(minX, minZ, maxX, maxZ);
         int cx = (minX + maxX) >> 1;
         int cz = (minZ + maxZ) >> 1;
-        return IslandFeatures.featureNear(cx, cz, reach) || IslandFeatures.torNear(cx, cz, reach);
+        return IslandFeatures.featureNear(cx, cz, reach) || IslandFeatures.torNear(cx, cz, reach)
+                || Volcano.craterNear(cx, cz, reach);
     }
 
     /** Half the box's diagonal plus {@link #FEATURE_MARGIN}: the reach of a circle around the box from its centre column. */

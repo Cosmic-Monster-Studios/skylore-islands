@@ -37,7 +37,7 @@ public final class Volcano {
     private static final double RIM_CALM = 1.3;
 
     /** Angles sampled around the rim to find its lowest point. */
-    private static final int RIM_SAMPLES = 48;
+    static final int RIM_SAMPLES = 48;
 
     /** The lava's bank reaches this multiple of the rim radius, wider than the warp can shift a column. */
     private static final double BANK_REACH = 1.35;
@@ -125,6 +125,27 @@ public final class Volcano {
             l.volcanoLavaLevel = level;
         }
         return level;
+    }
+
+    /**
+     * True when the column is within {@code reach} blocks of a volcano's crater and its bank: inside the rim radius
+     * (at this angle) times {@link #BANK_REACH}, plus reach. Finds the island's layout itself and answers false at
+     * once when the column is not on a volcano.
+     */
+    public static boolean craterNear(int x, int z, double reach) {
+        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        if (l == null || !isVolcano(l)) {
+            return false;
+        }
+        com.skylore.islands.worldgen.IslandLayout.WarpedPoint w = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
+        double dx = w.wx - l.centerX;
+        double dz = w.wz - l.centerZ;
+        double angle = Math.atan2(dz, dx);
+        double phase1 = ((l.cellHash >> 16) & 0xFF) * 0.025;
+        double phase2 = ((l.cellHash >> 24) & 0xFF) * 0.025;
+        double effective = l.baseRadius * CellularIslandDensityFunction.getShapeMod(l.archetype, angle, phase1, phase2);
+        double rim = craterNorm(l, angle) * effective;
+        return Math.hypot(dx, dz) < rim * BANK_REACH + reach;
     }
 
     private static boolean compute(IslandLayout l) {

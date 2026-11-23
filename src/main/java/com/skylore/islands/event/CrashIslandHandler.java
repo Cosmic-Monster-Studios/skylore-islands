@@ -12,6 +12,7 @@ import com.skylore.islands.worldgen.CrashSiteBuilder;
 import com.skylore.islands.worldgen.CrashSiteSearch;
 import com.skylore.islands.worldgen.IslandLayout;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
+import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -262,7 +263,8 @@ public class CrashIslandHandler {
                 }
                 CellularIslandDensityFunction.IslandLayout layout = CellularIslandDensityFunction.layoutForCell(
                         cellX, cellZ, cellSize, minAlt, maxAlt, minRad, maxRad);
-                if (layout == null || IslandLayout.isBowlArchetype(layout.archetype) || layout.baseRadius < SkyloreConfig.crashMinIslandRadius()) {
+                if (layout == null || IslandLayout.isBowlArchetype(layout.archetype) || Volcano.isVolcano(layout)
+                        || layout.baseRadius < SkyloreConfig.crashMinIslandRadius()) {
                     continue;
                 }
                 double fromSpawn = Math.hypot(layout.centerX - spawn.getX(), layout.centerZ - spawn.getZ());
