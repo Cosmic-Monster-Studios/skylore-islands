@@ -529,9 +529,6 @@ class VolcanoTest {
         IslandLayout owner = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
         boolean ownerBody = owner != null && Volcano.onConeBody(owner, x, z);
         assertEquals(ownerBody, bit(m, qx, qz), "outlier at " + p[0] + "," + p[1] + " of cell " + l.cellX + "," + l.cellZ);
-        if (!ownerBody) {
-            assertFalse(bit(m, qx, qz), "bit set off every volcano body at " + p[0] + "," + p[1]);
-        }
         return 1;
     }
 
@@ -565,12 +562,22 @@ class VolcanoTest {
 
     @Test
     void ventsSitOnDryRim() {
-        java.util.List<IslandLayout> list = volcanoes(8);
-        assertEquals(8, list.size());
+        java.util.List<IslandLayout> list = volcanoes(Integer.MAX_VALUE);
+        assertTrue(list.size() >= 8, "volcanoes " + list.size());
+        int fewest = Integer.MAX_VALUE;
+        int checked = 0;
         for (IslandLayout l : list) {
             int[] v = Volcano.vents(l);
+            // A volcano buried under a larger neighbour's body owns none of its own rim, so it has no vents.
+            long[] mid = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            IslandLayout midOwner = com.skylore.islands.worldgen.IslandLayout.layoutContaining((int) mid[0], (int) mid[1]);
+            boolean owned = midOwner != null && midOwner.cellX == l.cellX && midOwner.cellZ == l.cellZ;
+            if (owned) {
+                fewest = Math.min(fewest, v.length / 2);
+                checked++;
+            }
             String who = "cell " + l.cellX + "," + l.cellZ;
-            assertTrue(v.length >= 6 && v.length <= 12 && v.length % 2 == 0, who + " has " + v.length / 2 + " vents");
+            assertTrue(v.length <= 12 && v.length % 2 == 0, who + " has " + v.length / 2 + " vents");
             for (int i = 0; i < v.length; i += 2) {
                 int x = v[i];
                 int z = v[i + 1];
@@ -589,6 +596,8 @@ class VolcanoTest {
                 }
             }
         }
+        assertTrue(checked >= 8, "owned volcanoes " + checked);
+        assertTrue(fewest >= 3, "fewest vents on any owned volcano: " + fewest + " of " + checked);
     }
 
     @Test

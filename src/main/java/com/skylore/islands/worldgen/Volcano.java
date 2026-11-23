@@ -49,7 +49,7 @@ public final class Volcano {
     private static final int VENT_LAVA_GAP = 3;
     private static final int VENT_SPACING = 4;
     /** Candidate positions tried per volcano before settling for the vents found. */
-    private static final int VENT_TRIES = 400;
+    private static final int VENT_TRIES = 1500;
 
     /** The lava's bank reaches this multiple of the rim radius, wider than the warp can shift a column. */
     private static final double BANK_REACH = 1.35;
@@ -263,34 +263,38 @@ public final class Volcano {
 
     /**
      * Vent columns of every volcano inside the chunk (packed x, z), empty for a chunk away from all volcanoes.
-     * A chunk away from every volcano costs one cached layout lookup per quart column, like {@link #biomeMask}.
+     * Looks at the layouts at the chunk's four corners and centre, as the surface paint does, and answers at once
+     * when none is a volcano.
      */
     public static int[] ventsInChunk(int chunkX, int chunkZ) {
-        IslandLayout first = null;
-        IslandLayout second = null;
-        for (int j = 0; j < 4; j++) {
-            for (int i = 0; i < 4; i++) {
-                int x = (chunkX * 4 + i) * 4 + 2;
-                int z = (chunkZ * 4 + j) * 4 + 2;
-                IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
-                if (l != null && l != first && l != second && isVolcano(l)) {
-                    if (first == null) {
-                        first = l;
-                    } else {
-                        second = l;
-                    }
-                }
-            }
-        }
-        if (first == null) {
-            return NO_VENTS;
-        }
-        int[] out = new int[0];
-        for (IslandLayout l : new IslandLayout[] {first, second}) {
-            if (l == null) {
+        int x0 = chunkX * 16;
+        int z0 = chunkZ * 16;
+        IslandLayout[] found = null;
+        int n = 0;
+        for (int k = 0; k < 5; k++) {
+            int x = k == 4 ? x0 + 8 : x0 + (k & 1) * 15;
+            int z = k == 4 ? z0 + 8 : z0 + (k >> 1) * 15;
+            IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+            if (l == null || !isVolcano(l)) {
                 continue;
             }
-            int[] v = vents(l);
+            if (found == null) {
+                found = new IslandLayout[5];
+            }
+            boolean seen = false;
+            for (int i = 0; i < n; i++) {
+                seen |= found[i] == l;
+            }
+            if (!seen) {
+                found[n++] = l;
+            }
+        }
+        if (n == 0) {
+            return NO_VENTS;
+        }
+        int[] out = NO_VENTS;
+        for (int k = 0; k < n; k++) {
+            int[] v = vents(found[k]);
             for (int i = 0; i < v.length; i += 2) {
                 if (Math.floorDiv(v[i], 16) == chunkX && Math.floorDiv(v[i + 1], 16) == chunkZ) {
                     out = java.util.Arrays.copyOf(out, out.length + 2);
@@ -315,7 +319,7 @@ public final class Volcano {
         for (int t = 0; t < VENT_TRIES && count < want; t++) {
             h = h * 6364136223846793005L + 1442695040888963407L;
             // Walk the sectors in turn, each try jittering within its own sector and across the band.
-            int s = (count + t / 25) % want;
+            int s = (count + t / 60) % want;
             double angle = startAngle + (s + ((h >>> 20) & 0xFFFF) / 65536.0) * sector;
             double n = VENT_INNER + ((h >>> 40) & 0xFFFF) / 65536.0 * (VENT_OUTER - VENT_INNER);
             double r = n * craterNorm(l, angle) * effectiveRadius(l, angle);

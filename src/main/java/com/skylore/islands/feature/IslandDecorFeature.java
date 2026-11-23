@@ -124,10 +124,21 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                     || !isVentGround(level.getBlockState(pos.set(x, top - 2, z)))) {
                 continue;
             }
-            // Open sky above: smoke needs a clear column, and a plant or leaf there would block or burn.
-            BlockState above = level.getBlockState(pos.set(x, top + 1, z));
-            if (!above.isAir() && !above.canBeReplaced()) {
+            // Never show the bale or the fire on a downhill face: every side of both must be solid.
+            if (!solidSides(level, x, top - 1, z, pos) || !solidSides(level, x, top - 2, z, pos)) {
                 continue;
+            }
+            // Open sky above: smoke needs a clear column. A plant there goes with the block it stood on.
+            BlockState above = level.getBlockState(pos.set(x, top + 1, z));
+            if (!above.isAir()) {
+                if (!above.canBeReplaced() && !(above.getBlock() instanceof BushBlock)) {
+                    continue;
+                }
+                if (above.getBlock() instanceof DoublePlantBlock && above.hasProperty(DoublePlantBlock.HALF)
+                        && above.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.LOWER) {
+                    level.setBlock(pos.set(x, top + 2, z), Blocks.AIR.defaultBlockState(), 2);
+                }
+                level.setBlock(pos.set(x, top + 1, z), Blocks.AIR.defaultBlockState(), 2);
             }
             level.setBlock(pos.set(x, top - 2, z), hay, 2);
             level.setBlock(pos.set(x, top - 1, z), fire, 2);
@@ -135,6 +146,18 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             placed = true;
         }
         return placed;
+    }
+
+    private static boolean solidSides(WorldGenLevel level, int x, int y, int z, BlockPos.MutableBlockPos pos) {
+        for (int d = 0; d < 4; d++) {
+            int nx = x + (d == 0 ? 1 : d == 1 ? -1 : 0);
+            int nz = z + (d == 2 ? 1 : d == 3 ? -1 : 0);
+            BlockState at = level.getBlockState(pos.set(nx, y, nz));
+            if (!at.isSolid() || !at.getFluidState().isEmpty()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Natural rock or ground, including what the volcano's surface paint puts on the cone. */
