@@ -1,5 +1,6 @@
 package com.skylore.islands.worldgen;
 
+import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
 import net.minecraft.core.BlockPos;
@@ -64,7 +65,14 @@ public final class VolcanoSurface {
             return null;
         }
         double angle = Volcano.coneAngle(l, x, z);
-        double rim = Volcano.craterNorm(l, angle);
+        return blockAt(l, x, z, n, angle, Volcano.craterNorm(l, angle), depth);
+    }
+
+    /**
+     * {@link #blockFor} for a column whose normDist {@code n}, angle and crater rim are already known. Only the top
+     * block (depth 0) differs from the layers under it, so callers need depth 0 and depth 1 at most.
+     */
+    private static BlockState blockAt(IslandLayout l, int x, int z, double n, double angle, double rim, int depth) {
         if (depth == 0 && n >= rim && n <= MAGMA_REACH * rim
                 && CellularIslandDensityFunction.FastNoise.noise2D(x * 0.15, z * 0.15, 1311) * NOISE_STRETCH > MAGMA_THRESHOLD) {
             return Blocks.MAGMA_BLOCK.defaultBlockState();
@@ -161,14 +169,26 @@ public final class VolcanoSurface {
         }
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         int minY = chunk.getMinBuildHeight();
+        int cellSize = SkyloreConfig.cellSize();
         for (int dx = 0; dx < 16; dx++) {
             for (int dz = 0; dz < 16; dz++) {
                 int x = x0 + dx;
                 int z = z0 + dz;
                 IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
-                if (l == null || !Volcano.onConeBody(l, x, z)) {
+                if (l == null || !Volcano.isVolcano(l)) {
                     continue;
                 }
+                com.skylore.islands.worldgen.IslandLayout.WarpedPoint w = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, cellSize);
+                double wdx = w.wx - l.centerX;
+                double wdz = w.wz - l.centerZ;
+                double angle = Math.atan2(wdz, wdx);
+                double n = Volcano.bodyNorm(l, wdx, wdz, angle);
+                if (n < 0.0) {
+                    continue;
+                }
+                double rim = Volcano.craterNorm(l, angle);
+                BlockState under = null;
+                boolean underKnown = false;
                 int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z) - 1;
                 for (int depth = 0; depth < DEPTHS && top - depth >= minY; depth++) {
                     pos.set(x, top - depth, z);
@@ -180,7 +200,16 @@ public final class VolcanoSurface {
                         }
                         continue;
                     }
-                    BlockState paint = blockFor(l, x, z, depth);
+                    BlockState paint;
+                    if (depth == 0) {
+                        paint = blockAt(l, x, z, n, angle, rim, 0);
+                    } else {
+                        if (!underKnown) {
+                            under = blockAt(l, x, z, n, angle, rim, 1);
+                            underKnown = true;
+                        }
+                        paint = under;
+                    }
                     if (paint != null) {
                         chunk.setBlockState(pos, paint, false);
                     }

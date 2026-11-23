@@ -141,9 +141,7 @@ public final class Volcano {
         double dx = w.wx - l.centerX;
         double dz = w.wz - l.centerZ;
         double angle = Math.atan2(dz, dx);
-        double phase1 = ((l.cellHash >> 16) & 0xFF) * 0.025;
-        double phase2 = ((l.cellHash >> 24) & 0xFF) * 0.025;
-        double effective = l.baseRadius * CellularIslandDensityFunction.getShapeMod(l.archetype, angle, phase1, phase2);
+        double effective = effectiveRadius(l, angle);
         double rim = craterNorm(l, angle) * effective;
         return Math.hypot(dx, dz) < rim * BANK_REACH + reach;
     }
@@ -156,6 +154,13 @@ public final class Volcano {
         return coneNorm(l, x, z) >= 0.0;
     }
 
+    /** Island radius at this angle in warped space: the base radius shaped by the archetype's outline. */
+    static double effectiveRadius(IslandLayout l, double angle) {
+        double phase1 = ((l.cellHash >> 16) & 0xFF) * 0.025;
+        double phase2 = ((l.cellHash >> 24) & 0xFF) * 0.025;
+        return l.baseRadius * CellularIslandDensityFunction.getShapeMod(l.archetype, angle, phase1, phase2);
+    }
+
     /** normDist of a column on a volcano's main body, or -1 when the column is off the body or the island is no volcano. */
     static double coneNorm(IslandLayout l, int x, int z) {
         if (!isVolcano(l)) {
@@ -164,10 +169,12 @@ public final class Volcano {
         com.skylore.islands.worldgen.IslandLayout.WarpedPoint w = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
         double dx = w.wx - l.centerX;
         double dz = w.wz - l.centerZ;
-        double angle = Math.atan2(dz, dx);
-        double phase1 = ((l.cellHash >> 16) & 0xFF) * 0.025;
-        double phase2 = ((l.cellHash >> 24) & 0xFF) * 0.025;
-        double effective = l.baseRadius * CellularIslandDensityFunction.getShapeMod(l.archetype, angle, phase1, phase2);
+        return bodyNorm(l, dx, dz, Math.atan2(dz, dx));
+    }
+
+    /** normDist of the warped offset (dx, dz) from the centre at {@code angle}, or -1 when it lies outside the main body. */
+    static double bodyNorm(IslandLayout l, double dx, double dz, double angle) {
+        double effective = effectiveRadius(l, angle);
         double dist = Math.hypot(dx, dz);
         return dist < effective ? dist / effective : -1.0;
     }
