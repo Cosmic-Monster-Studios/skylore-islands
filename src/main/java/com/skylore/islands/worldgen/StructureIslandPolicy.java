@@ -409,9 +409,6 @@ public final class StructureIslandPolicy {
     public static boolean piecesMeetFeature(List<StructurePiece> pieces, SurfaceSampler surface, int floorY) {
         for (StructurePiece piece : pieces) {
             BoundingBox box = piece.getBoundingBox();
-            if (boxOnBlockedIsland(box.minX(), box.minZ(), box.maxX(), box.maxZ())) {
-                return true;
-            }
             double reach = boxReach(box.minX(), box.minZ(), box.maxX(), box.maxZ());
             int cx = (box.minX() + box.maxX()) >> 1;
             int cz = (box.minZ() + box.maxZ()) >> 1;
@@ -452,7 +449,31 @@ public final class StructureIslandPolicy {
         int cx = (minX + maxX) >> 1;
         int cz = (minZ + maxZ) >> 1;
         return IslandFeatures.featureNear(cx, cz, reach) || IslandFeatures.torNear(cx, cz, reach)
-                || Volcano.craterNear(cx, cz, reach) || boxOnBlockedIsland(minX, minZ, maxX, maxZ);
+                || Volcano.craterNear(cx, cz, reach);
+    }
+
+    /**
+     * Whether a structure start stands on a shattered, spire or geode island: the start column, then the box that
+     * holds every piece (its centre and corners), checked once per start. Floating void-craft starts are exempt on
+     * purpose: they are only placed where {@link #hasOpenSky} finds no island column within their reach, so they
+     * never meet any island, these three included.
+     */
+    public static boolean startOnBlockedIsland(int startX, int startZ, List<StructurePiece> pieces) {
+        if (IslandType.structureBlockedAt(startX, startZ)) {
+            return true;
+        }
+        int minX = Integer.MAX_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        for (StructurePiece piece : pieces) {
+            BoundingBox box = piece.getBoundingBox();
+            minX = Math.min(minX, box.minX());
+            minZ = Math.min(minZ, box.minZ());
+            maxX = Math.max(maxX, box.maxX());
+            maxZ = Math.max(maxZ, box.maxZ());
+        }
+        return minX <= maxX && boxOnBlockedIsland(minX, minZ, maxX, maxZ);
     }
 
     /**

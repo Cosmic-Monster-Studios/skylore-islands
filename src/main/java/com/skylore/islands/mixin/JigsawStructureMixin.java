@@ -94,6 +94,7 @@ public abstract class JigsawStructureMixin extends Structure {
             return;
         }
 
+        // Void craft float where no island is in reach (hasOpenSky above), so only ground structures need this.
         if (!isVoidCraft && IslandType.structureBlockedAt(blockX, blockZ)) {
             cir.setReturnValue(Optional.empty());
             return;

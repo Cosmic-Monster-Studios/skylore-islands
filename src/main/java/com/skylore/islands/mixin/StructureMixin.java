@@ -124,7 +124,7 @@ public abstract class StructureMixin {
                 StructureIslandPolicy.SurfaceSampler ground = (x, z) -> context.chunkGenerator().getBaseHeight(
                         x, z, Heightmap.Types.WORLD_SURFACE_WG, context.heightAccessor(), context.randomState());
                 int floorY = context.heightAccessor().getMinBuildHeight();
-                if (pieces.isEmpty()
+                if (pieces.isEmpty() || StructureIslandPolicy.startOnBlockedIsland(pos.getX(), pos.getZ(), pieceList)
                         || StructureIslandPolicy.voidFootprintShare(pieceList, ground, floorY) > StructureIslandPolicy.MAX_VOID_FOOTPRINT) {
                     cir.setReturnValue(Optional.empty());
                     return;

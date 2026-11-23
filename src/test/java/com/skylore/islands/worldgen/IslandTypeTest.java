@@ -290,10 +290,12 @@ class IslandTypeTest {
     void crashSitesSkipTypedIslands() {
         int[] seen = new int[5];
         int ordinary = 0;
+        int suitable = 0;
         for (IslandLayout l : regularLayouts()) {
             int type = IslandType.of(l);
             if (type == IslandType.NONE) {
                 ordinary += Volcano.isVolcano(l) || com.skylore.islands.worldgen.IslandLayout.isBowlArchetype(l.archetype) ? 0 : 1;
+                suitable += com.skylore.islands.event.CrashIslandHandler.unsuitableForCrash(l) ? 0 : 1;
                 continue;
             }
             seen[type]++;
@@ -303,6 +305,7 @@ class IslandTypeTest {
             assertTrue(seen[type] > 0, IslandType.name(type) + " never seen");
         }
         assertTrue(ordinary > 100);
+        assertEquals(ordinary, suitable, "ordinary islands rejected for crash sites");
     }
 
     /** The block column that holds the island's centre, or null when another island's body owns that column. */
@@ -335,6 +338,10 @@ class IslandTypeTest {
                     ChunkPos result = StructureRelocation.relocate(candidate, spacing, 1234, false);
                     asked++;
                     moved += result.equals(candidate) ? 0 : 1;
+                    if (result.equals(candidate) && IslandType.structureBlockedAt(result.getMiddleBlockX(), result.getMiddleBlockZ())) {
+                        assertTrue(StructureIslandPolicy.boxOnBlockedIsland(result.getMinBlockX(), result.getMinBlockZ(),
+                                result.getMaxBlockX(), result.getMaxBlockZ()), "unmoved start on a body island not rejected: " + result);
+                    }
                     // A candidate left where it was (nothing better in its region) is turned away by the start check.
                     assertTrue(result.equals(candidate)
                                     || !IslandType.structureBlockedAt(result.getMiddleBlockX(), result.getMiddleBlockZ()),
@@ -372,16 +379,20 @@ class IslandTypeTest {
                 continue;
             }
             boolean rejected = StructureIslandPolicy.boxOnBlockedIsland(c[0] - 2, c[1] - 2, c[0] + 2, c[1] + 2);
-            boolean meets = StructureIslandPolicy.boxMeetsFeature(c[0] - 2, c[1] - 2, c[0] + 2, c[1] + 2);
             if (body(type)) {
                 body++;
                 assertTrue(rejected, IslandType.name(type) + " box accepted at cell " + l.cellX + "," + l.cellZ);
-                assertTrue(meets);
-                assertTrue(StructureIslandPolicy.piecesMeetFeature(java.util.List.of(piece(c[0] - 2, c[1] - 2, c[0] + 2, c[1] + 2)),
-                        (px, pz) -> 100, -64), "pieces accepted on " + IslandType.name(type));
+                assertTrue(StructureIslandPolicy.startOnBlockedIsland(c[0], c[1], java.util.List.of()), "start column accepted");
+                assertTrue(StructureIslandPolicy.startOnBlockedIsland(c[0] + 90, c[1] + 90,
+                        java.util.List.of(piece(c[0] - 2, c[1] - 2, c[0] + 2, c[1] + 2))), "pieces accepted on " + IslandType.name(type));
+                // A floating void-craft start is never placed where an island column is in reach.
+                assertFalse(StructureIslandPolicy.hasOpenSky(c[0], c[1], 0), "open sky over " + IslandType.name(type));
+                assertFalse(StructureIslandPolicy.hasOpenSky(c[0] + 5, c[1], 20), "open sky beside " + IslandType.name(type));
             } else {
                 frozen++;
                 assertFalse(rejected, "frozen box rejected at cell " + l.cellX + "," + l.cellZ);
+                assertFalse(StructureIslandPolicy.startOnBlockedIsland(c[0], c[1],
+                        java.util.List.of(piece(c[0] - 2, c[1] - 2, c[0] + 2, c[1] + 2))), "frozen start rejected");
             }
         }
         assertTrue(body > 20, "body islands " + body);
