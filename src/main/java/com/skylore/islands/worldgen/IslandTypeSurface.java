@@ -15,8 +15,6 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * replace.
  */
 public final class IslandTypeSurface {
-    /** Layers painted down from the top block, the most any type asks for. */
-    private static final int DEPTHS = Math.max(FrozenIsland.TOP_LAYERS, GeodeIsland.TOP_LAYERS);
     /** Blocks painted up from the lowest block of a column, the most any type asks for. */
     private static final int UNDERSIDE = FrozenIsland.ICICLE_HEIGHT;
 
@@ -26,17 +24,30 @@ public final class IslandTypeSurface {
     /**
      * The type's block for block (x, y, z) of a column of {@code l}, or null to leave the block. Three kinds of ask:
      * a top layer ({@code depth} 0 for the top block, {@code height} -1), the underside ({@code height} 0 for the
-     * lowest block, {@code depth} -1) and the body between them (both -1). A type that paints no underside answers null
-     * for {@code height} 0, which is what {@link #paintUnderside} checks before it looks for the bottom.
+     * lowest block, {@code depth} -1) and the body between them (both -1).
      */
     private static BlockState blockFor(int type, IslandLayout l, int x, int y, int z, int depth, int height) {
         return switch (type) {
-            case IslandType.FROZEN -> FrozenIsland.blockFor(l, x, z, depth, height);
+            case IslandType.FROZEN -> FrozenIsland.blockFor(l, x, y, z, depth, height);
             case IslandType.GEODE -> height >= 0 ? null
                     : depth >= 0 ? GeodeIsland.surfaceBlock(l, x, y, z, depth) : GeodeIsland.blockFor(l, x, y, z);
             case IslandType.SHATTERED -> height < 0 && depth < 0 ? ShatteredIsland.blockFor(l, x, y, z) : null;
             default -> null;
         };
+    }
+
+    /** Layers the type paints down from the top block. */
+    private static int topLayers(int type) {
+        return switch (type) {
+            case IslandType.FROZEN -> FrozenIsland.TOP_LAYERS;
+            case IslandType.GEODE -> GeodeIsland.TOP_LAYERS;
+            default -> 0;
+        };
+    }
+
+    /** True when the type paints the underside of this column; most columns have nothing under them. */
+    private static boolean hasUnderside(int type, IslandLayout l, int x, int z) {
+        return type == IslandType.FROZEN && FrozenIsland.hangingSpire(l, x, z);
     }
 
     /** What the type lays on top of a painted top block (a carpet), or null. */
@@ -83,7 +94,8 @@ public final class IslandTypeSurface {
 
     private static void paintTop(ChunkAccess chunk, BlockPos.MutableBlockPos pos, int type, IslandLayout l, int x, int z,
             int top, int minY) {
-        for (int depth = 0; depth < DEPTHS && top - depth >= minY; depth++) {
+        int layers = topLayers(type);
+        for (int depth = 0; depth < layers && top - depth >= minY; depth++) {
             pos.set(x, top - depth, z);
             if (!isGround(chunk.getBlockState(pos))) {
                 // Fluid on top leaves the column alone.
@@ -155,7 +167,7 @@ public final class IslandTypeSurface {
     private static void paintUnderside(ChunkAccess chunk, BlockPos.MutableBlockPos pos, int type, IslandLayout l, int x, int z,
             int top, int minY) {
         // Most columns of a type have nothing under them, so ask before looking for the bottom.
-        if (blockFor(type, l, x, top, z, -1, 0) == null) {
+        if (!hasUnderside(type, l, x, z)) {
             return;
         }
         int y = top;
@@ -163,7 +175,9 @@ public final class IslandTypeSurface {
             y--;
         }
         int bottom = y + 1;
-        for (int height = 0; height < UNDERSIDE && bottom + height <= top; height++) {
+        // The underside never reaches the top layers, however thin the column.
+        int highest = top - topLayers(type);
+        for (int height = 0; height < UNDERSIDE && bottom + height <= highest; height++) {
             pos.set(x, bottom + height, z);
             if (!isGround(chunk.getBlockState(pos))) {
                 continue;

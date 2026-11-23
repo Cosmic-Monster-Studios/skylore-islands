@@ -11,9 +11,11 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * Frozen islands: the usual body under a cap of snow block, packed ice on the steep ground and a few pockets of blue ice,
- * with packed and blue ice icicles under the hanging spires. Every answer is a pure function of layout, column and
- * depths (the neighbour tops it compares come from the island's surface function, never from placed blocks), so
- * chunks agree along their borders.
+ * with packed ice icicles under the hanging spires. Every answer is a pure function of layout and block position (the
+ * neighbour tops it compares come from the island's surface function, never from placed blocks), so chunks agree
+ * along their borders. Only a top within reach of the island's own top and an underside within reach of its own
+ * underside are painted: rock above that top or with its lowest block far from that underside belongs to another body
+ * over the column, or is a thin run over an air gap.
  */
 public final class FrozenIsland {
     /** The biome over a frozen island's main body. */
@@ -22,16 +24,23 @@ public final class FrozenIsland {
 
     /** Layers painted down from the top block; the one under the top block and the next are snow block. */
     static final int TOP_LAYERS = 3;
-    /** Underside blocks painted up from the lowest one of a hanging spire: blue ice for the lowest, packed ice above. */
+    /** The interpolated top can stand this far over the designed one (see IslandVolume's FADE_TOP_SLACK). */
+    static final int TOP_SLACK = 2;
+    /** Underside blocks of packed ice painted up from the lowest one of a hanging spire at least this deep. */
     static final int ICICLE_HEIGHT = 6;
-    static final int BLUE_ICICLE_HEIGHT = 2;
+    /** The underside's detail noise moves it this far either way from the designed one, with a little to spare. */
+    private static final double BOTTOM_SLACK = IslandVolume.DETAIL_NOISE + 2.0;
     /** A top this much higher than a neighbour column's is packed ice. */
     private static final double SLOPE_DROP = 3.0;
-    /** Blue ice pockets per island: POCKET_MIN to POCKET_MIN + POCKET_SPREAD - 1, each of radius 2 or 3. */
+    /**
+     * Blue ice pockets per island: POCKET_MIN to POCKET_MIN + POCKET_SPREAD - 1, each of radius 2 or 3, while their
+     * blue ice, every layer counted, stays within BLUE_ICE_MAX blocks.
+     */
     private static final int POCKET_MIN = 2;
     private static final int POCKET_SPREAD = 3;
     /** Layers of blue ice in a pocket, from the top block down. */
     private static final int POCKET_DEPTH = 2;
+    private static final int BLUE_ICE_MAX = 120;
     /** Pockets sit between these multiples of the body's radius from the centre. */
     private static final double POCKET_INNER = 0.1;
     private static final double POCKET_OUTER = 0.6;
@@ -49,30 +58,115 @@ public final class FrozenIsland {
     }
 
     /**
-     * The block that replaces the natural block of a column of {@code l}'s main body, or null to leave it as it is.
-     * {@code depthBelowTop} is 0 for the top block (negative when the caller asks about the underside), and
+     * The block that replaces the natural block (x, y, z) of a column of {@code l}'s main body, or null to leave it as
+     * it is. {@code depthBelowTop} is 0 for the top block (negative when the caller asks about the underside), and
      * {@code heightAboveBottom} is 0 for the lowest block of the column (negative when the caller asks about the top).
-     * Columns off the main body, islets and satellites included, are never painted.
+     * Columns off the main body, islets and satellites included, are never painted, nor is a top over the island's own
+     * ({@link Column#topY}) or an underside whose lowest block is out of reach of the island's own.
      */
-    public static BlockState blockFor(IslandLayout l, int x, int z, int depthBelowTop, int heightAboveBottom) {
+    public static BlockState blockFor(IslandLayout l, int x, int y, int z, int depthBelowTop, int heightAboveBottom) {
+        if (depthBelowTop >= TOP_LAYERS || depthBelowTop < 0 && heightAboveBottom < 0) {
+            return null;
+        }
+        Column c = column(l, x, z);
+        if (c == null) {
+            return null;
+        }
         if (depthBelowTop >= 0) {
-            if (depthBelowTop >= TOP_LAYERS) {
+            if (y + depthBelowTop > c.topY) {
                 return null;
             }
             if (depthBelowTop > 0) {
-                if (!onBody(l, x, z)) {
-                    return null;
-                }
                 return depthBelowTop < POCKET_DEPTH && inPocket(l, x, z)
                         ? Blocks.BLUE_ICE.defaultBlockState() : Blocks.SNOW_BLOCK.defaultBlockState();
             }
-            return topBlock(l, x, z);
+            return topBlock(l, x, z, c.top);
         }
-        if (heightAboveBottom >= 0 && heightAboveBottom < ICICLE_HEIGHT && hangingSpire(l, x, z)) {
-            return heightAboveBottom < BLUE_ICICLE_HEIGHT
-                    ? Blocks.BLUE_ICE.defaultBlockState() : Blocks.PACKED_ICE.defaultBlockState();
+        return heightAboveBottom < ICICLE_HEIGHT && c.hangs() && c.bottomFits(y - heightAboveBottom)
+                ? Blocks.PACKED_ICE.defaultBlockState() : null;
+    }
+
+    /** Where a column of the main body has its top and its underside, as the island's shape designs them. */
+    static final class Column {
+        long key;
+        int generation;
+        boolean offBody;
+        /** The surface function: the top's height over the altitude. */
+        double top;
+        int topY;
+        /** The underside's y, spire included, before the detail noise. */
+        double bottom;
+        double spireDepth;
+
+        /** The highest y of the island's own top in this column: the designed top plus the fade's slack. */
+        int topY() {
+            return topY;
         }
-        return null;
+
+        /** The designed underside, spire included, rounded to a block. */
+        int bottomY() {
+            return (int) Math.round(bottom);
+        }
+
+        /** How far a stalactite spire hangs under the column's plain underside; 0 for most columns. */
+        double spireDepth() {
+            return spireDepth;
+        }
+
+        /** True when a hanging spire here is deep enough to hold a whole icicle. */
+        boolean hangs() {
+            return spireDepth >= ICICLE_HEIGHT;
+        }
+
+        /**
+         * True when a run of rock whose lowest block is at {@code y} can be the island's own underside: from the spire's
+         * tip up to the plain underside over it, with the detail noise's slack either side. The terrain is interpolated
+         * between corners four blocks apart, so a narrow spire hangs well short of its designed tip.
+         */
+        boolean bottomFits(int y) {
+            return y >= bottom - BOTTOM_SLACK && y <= bottom + spireDepth + BOTTOM_SLACK;
+        }
+    }
+
+    /** The last column asked for on this thread: paint asks for one column several times in a row. */
+    private static final ThreadLocal<Object[]> LAST_COLUMN = ThreadLocal.withInitial(() -> new Object[2]);
+
+    /** The column (x, z) of {@code l}'s main body, or null off the body. */
+    static Column column(IslandLayout l, int x, int z) {
+        Object[] last = LAST_COLUMN.get();
+        long key = com.skylore.islands.worldgen.IslandLayout.packedXZ(x, z);
+        int generation = SkyloreConfig.generation();
+        if (last[0] == l && last[1] instanceof Column c && c.key == key && c.generation == generation) {
+            return c.offBody ? null : c;
+        }
+        Column c = buildColumn(l, x, z);
+        c.key = key;
+        c.generation = generation;
+        last[0] = l;
+        last[1] = c;
+        return c.offBody ? null : c;
+    }
+
+    private static Column buildColumn(IslandLayout l, int x, int z) {
+        Column c = new Column();
+        com.skylore.islands.worldgen.IslandLayout.WarpedPoint w = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
+        double dx = w.wx - l.centerX;
+        double dz = w.wz - l.centerZ;
+        double angle = Math.atan2(dz, dx);
+        double n = Volcano.bodyNorm(l, dx, dz, angle);
+        if (n < 0.0) {
+            c.offBody = true;
+            return c;
+        }
+        double smooth = Math.cos(n * (Math.PI / 2.0));
+        c.top = IslandSurface.top(l, x, z, w.wx, w.wz, n, angle, smooth);
+        c.topY = l.altitude + (int) Math.ceil(c.top) + TOP_SLACK;
+        double bottomBase = IslandVolume.bottomBase(l, smooth, IslandVolume.surfaceNoise2D(x, z));
+        // The terrain hangs spires under large islands only.
+        c.spireDepth = com.skylore.islands.worldgen.IslandLayout.isLargeLand(l)
+                ? IslandVolume.spireDepth(x, z, smooth, bottomBase) : 0.0;
+        c.bottom = l.altitude - bottomBase - c.spireDepth;
+        return c;
     }
 
     /** True when block column (x, z) lies on the main body of {@code l}, whatever its type. */
@@ -83,11 +177,7 @@ public final class FrozenIsland {
         return Volcano.bodyNorm(l, dx, dz, Math.atan2(dz, dx)) >= 0.0;
     }
 
-    private static BlockState topBlock(IslandLayout l, int x, int z) {
-        double here = topAt(l, x, z);
-        if (Double.isNaN(here)) {
-            return null;
-        }
+    private static BlockState topBlock(IslandLayout l, int x, int z, double here) {
         if (inPocket(l, x, z)) {
             return Blocks.BLUE_ICE.defaultBlockState();
         }
@@ -114,8 +204,9 @@ public final class FrozenIsland {
     }
 
     /**
-     * The island's blue ice pockets as (x, z, radius) block triples: two to four round patches of radius 2 or 3 that sit
-     * wholly on the main body, inset from the rim and clear of each other. Chosen from the layout's own hash and cached
+     * The island's blue ice pockets as (x, z, radius) block triples: two to four round patches of radius 2 or 3 (fewer
+     * when more would take the blue ice past BLUE_ICE_MAX) that sit wholly on the main body, inset from the rim and
+     * clear of each other. Chosen from the layout's own hash and cached
      * on it.
      */
     static int[] pockets(IslandLayout l) {
@@ -133,11 +224,16 @@ public final class FrozenIsland {
         int want = POCKET_MIN + (int) Math.floorMod(h, (long) POCKET_SPREAD);
         int[] found = new int[want * 3];
         int count = 0;
+        int blue = 0;
         for (int t = 0; t < POCKET_TRIES && count < want; t++) {
             h = h * 6364136223846793005L + 1442695040888963407L;
             double angle = ((h >>> 20) & 0xFFFF) / 65536.0 * 2.0 * Math.PI;
             double n = POCKET_INNER + ((h >>> 40) & 0xFFFF) / 65536.0 * (POCKET_OUTER - POCKET_INNER);
             int radius = 2 + (int) ((h >>> 12) & 1L);
+            int pocketBlue = discColumns(radius) * POCKET_DEPTH;
+            if (blue + pocketBlue > BLUE_ICE_MAX) {
+                continue;
+            }
             double r = n * Volcano.effectiveRadius(l, angle);
             long[] col = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX + r * Math.cos(angle), l.centerZ + r * Math.sin(angle));
             int x = (int) col[0];
@@ -147,9 +243,21 @@ public final class FrozenIsland {
                 found[count * 3 + 1] = z;
                 found[count * 3 + 2] = radius;
                 count++;
+                blue += pocketBlue;
             }
         }
         return count == 0 ? NO_POCKETS : count == want ? found : java.util.Arrays.copyOf(found, count * 3);
+    }
+
+    /** Block columns in a pocket of this radius. */
+    private static int discColumns(int radius) {
+        int columns = 0;
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                columns += dx * dx + dz * dz <= radius * radius ? 1 : 0;
+            }
+        }
+        return columns;
     }
 
     private static boolean pocketFits(IslandLayout l, int x, int z, int radius, int[] found, int count) {
@@ -217,21 +325,10 @@ public final class FrozenIsland {
                 + IslandVolume.bottomBase(l, smooth, IslandVolume.surfaceNoise2D(x, z));
     }
 
-    /** True where the column of the island's main body has a stalactite hanging under it. */
+    /** True where the column of the island's main body has a stalactite hanging under it deep enough for an icicle. */
     static boolean hangingSpire(IslandLayout l, int x, int z) {
-        if (!com.skylore.islands.worldgen.IslandLayout.isLargeLand(l)) {
-            return false;
-        }
-        com.skylore.islands.worldgen.IslandLayout.WarpedPoint w = com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
-        double dx = w.wx - l.centerX;
-        double dz = w.wz - l.centerZ;
-        double n = Volcano.bodyNorm(l, dx, dz, Math.atan2(dz, dx));
-        if (n < 0.0) {
-            return false;
-        }
-        double smooth = Math.cos(n * (Math.PI / 2.0));
-        double bottom = IslandVolume.bottomBase(l, smooth, IslandVolume.surfaceNoise2D(x, z));
-        return IslandVolume.spireDepth(x, z, smooth, bottom) > 0.0;
+        Column c = column(l, x, z);
+        return c != null && c.hangs();
     }
 
     /**
