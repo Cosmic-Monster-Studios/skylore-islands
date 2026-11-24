@@ -46,18 +46,11 @@ public final class HoneycombIsland {
     private static final double CHAMBER_DOME = 7.0;
 
     /**
-     * Tunnel radius. Between two rows of density corners 8 blocks apart a tunnel's section narrows linearly from the
-     * row its axis is on (or widens towards the middle of one it crosses), so it takes this radius to stay 5 blocks
-     * wide 3 blocks off its axis.
+     * Tunnel half-width across. Interpolated between corners 4 blocks apart across, a sloping tunnel any narrower comes
+     * out under 5 blocks clear; its height is the rows' business (see {@link #VERTICAL}).
      */
-    private static final double TUBE_RADIUS = 5.0;
-    /** Top opening radius: OPENING_MIN or OPENING_MIN + 1; an upright shaft is as wide as it is designed. */
-    private static final double OPENING_MIN = 4.0;
-    /**
-     * Mouth radius: MOUTH_MIN + 1 or MOUTH_MIN + 2. A level mouth's section narrows linearly from its axis's row of
-     * density corners to the rows 8 blocks over and under it, so it needs the larger radii to stay 5 wide 3 blocks off
-     * its axis.
-     */
+    private static final double TUBE_RADIUS = 4.0;
+    /** Mouth half-width across: MOUTH_MIN or MOUTH_MIN + 1. */
     private static final double MOUTH_MIN = 4.0;
     /** Mouths per island: MOUTHS_MIN to MOUTHS_MIN + MOUTHS_SPREAD - 1. */
     private static final int MOUTHS_MIN = 24;
@@ -114,10 +107,11 @@ public final class HoneycombIsland {
     /** The flood for the lights takes open blocks this far past a tunnel's or the chamber's designed wall. */
     private static final double LIGHT_REACH = 6.0;
     /**
-     * Heights count at this share of a block in a tunnel's distance from its axis: density corners are 8 blocks apart
-     * up, and a tunnel whose axis runs midway between two rows would otherwise be cut off there by the interpolation.
+     * Heights count at this share of a block in a tunnel's distance from its axis, so its section is an upright
+     * ellipse. Density corners are 8 blocks apart up, and between two rows the section narrows linearly from the row
+     * its axis is on; at this share it is still 5 blocks wide 3 blocks over and under its axis, 6 clear in all.
      */
-    private static final double VERTICAL = 0.75;
+    private static final double VERTICAL = 0.6;
     /** Segments are listed per square of this many blocks across. */
     private static final int BUCKET = 16;
 
@@ -275,7 +269,7 @@ public final class HoneycombIsland {
                 boolean under = k % 3 == 2 && norm[i] >= UNDER_FROM_NORM;
                 double dx = Math.cos(heading);
                 double dz = Math.sin(heading);
-                double rad = MOUTH_MIN + 1.0 + Math.floorMod(m >>> 40, 2L);
+                double rad = MOUTH_MIN + Math.floorMod(m >>> 40, 2L);
                 // A side mouth falls gently outward, so it opens through the side or the belly, not along the top.
                 double fall = SIDE_FALL_MIN + ((m >>> 44) & 0xFF) / 255.0 * SIDE_FALL_SPREAD;
                 double flat = 1.0 / Math.sqrt(1.0 + fall * fall);
@@ -324,7 +318,7 @@ public final class HoneycombIsland {
                 if (exit < 0.0) {
                     continue;
                 }
-                double rad = OPENING_MIN + (mix(h ^ i * 0x2545F4914F6CDD1DL) & 1);
+                double rad = TUBE_RADIUS;
                 s.add(nodeX[i], nodeY[i], nodeZ[i], nodeX[i], nodeY[i] + exit + PAST_SURFACE, nodeZ[i], rad, TOP_OPENING);
             }
 
@@ -403,7 +397,7 @@ public final class HoneycombIsland {
             double dx = nodeX[b] - chamberX;
             double dz = nodeZ[b] - chamberZ;
             double len = Math.max(1e-6, Math.sqrt(dx * dx + dz * dz));
-            return new double[] {chamberX + dx / len * chamberR, floorY + rad + 1.0, chamberZ + dz / len * chamberR};
+            return new double[] {chamberX + dx / len * chamberR, floorY + rad / VERTICAL + 1.0, chamberZ + dz / len * chamberR};
         }
 
         /** The segments that may reach block column (x, z). */

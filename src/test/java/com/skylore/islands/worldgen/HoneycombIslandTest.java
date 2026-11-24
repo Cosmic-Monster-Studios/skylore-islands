@@ -271,8 +271,7 @@ class HoneycombIslandTest {
     /**
      * At points every 4 blocks along each tunnel, mouth and top opening, the opening across the axis is clear in the
      * interpolated terrain for at least 5 blocks wide by 6 high (a shaft, near upright, 5 by 5 across). Tunnels and
-     * top openings have radius 4 to 5, mouths 4 to 6: between rows of density corners 8 blocks apart a section narrows
-     * linearly away from its axis's row, and it takes these radii to stay 5 wide 3 blocks off the axis.
+     * top openings are 3 to 4 blocks across from their axis, mouths 3 to 5, and taller than wide.
      */
     @Test
     void tunnelsOpenAtBlockLevel() {
@@ -290,9 +289,9 @@ class HoneycombIslandTest {
                 }
                 double r = s.radius[i];
                 if (isMouth(s, i)) {
-                    assertTrue(r >= 4.0 && r <= 6.0, "mouth radius " + r + " on " + who(l));
+                    assertTrue(r >= 3.0 && r <= 5.0, "mouth half-width " + r + " on " + who(l));
                 } else {
-                    assertTrue(r >= 4.0 && r <= 5.0, "tunnel or opening radius " + r + " on " + who(l));
+                    assertTrue(r >= 3.0 && r <= 4.0, "tunnel or opening half-width " + r + " on " + who(l));
                 }
                 double ux = s.bx[i] - s.ax[i];
                 double uy = s.by[i] - s.ay[i];
@@ -378,6 +377,86 @@ class HoneycombIslandTest {
 
     private static boolean closedAt(Terrain t, int x, int y, int z) {
         return t.inside(x, y, z) && t.solid(x, y, z);
+    }
+
+    /** The widest a tunnel may be across, in blocks, at its axis's height. */
+    private static final int MAX_TUNNEL_WIDTH = 9;
+
+    /**
+     * Tunnels stay narrow: at points every 4 blocks along each tunnel, away from its ends and from every other tunnel,
+     * mouth or pocket, the open run across the axis at the axis's height is at most MAX_TUNNEL_WIDTH blocks.
+     */
+    @Test
+    void tunnelsNoWiderThanNine() {
+        StringBuilder bad = new StringBuilder();
+        List<Integer> widths = new ArrayList<>();
+        List<Integer> heights = new ArrayList<>();
+        for (IslandLayout l : sample()) {
+            Terrain t = terrain(l);
+            HoneycombIsland.Shape s = t.s;
+            for (int i = 0; i < s.count; i++) {
+                if (s.kind[i] != HoneycombIsland.TUNNEL) {
+                    continue;
+                }
+                double ux = s.bx[i] - s.ax[i];
+                double uy = s.by[i] - s.ay[i];
+                double uz = s.bz[i] - s.az[i];
+                double len = Math.sqrt(ux * ux + uy * uy + uz * uz);
+                ux /= len;
+                uy /= len;
+                uz /= len;
+                double al = Math.hypot(ux, uz);
+                if (Math.abs(uy) > 0.8) {
+                    continue;
+                }
+                double ax = -uz / al;
+                double az = ux / al;
+                for (double d = 12.0; d <= len - 12.0; d += 4.0) {
+                    double px = s.ax[i] + ux * d;
+                    double py = s.ay[i] + uy * d;
+                    double pz = s.az[i] + uz * d;
+                    boolean alone = true;
+                    for (int j = 0; j < s.count && alone; j++) {
+                        alone = j == i || s.axisDistance(j, px, py, pz) > s.radius[j] + 8.0;
+                    }
+                    if (!alone || Math.hypot(px - s.chamberX, pz - s.chamberZ) < s.chamberR + 12.0) {
+                        continue;
+                    }
+                    int y0 = (int) Math.round(py);
+                    int x0 = (int) Math.round(px);
+                    int z0 = (int) Math.round(pz);
+                    if (closedAt(t, x0, y0, z0)) {
+                        continue;
+                    }
+                    int width = 1;
+                    for (int dir = -1; dir <= 1; dir += 2) {
+                        for (int k = 1; k < 20 && !closedAt(t, (int) Math.round(px + dir * k * ax), y0,
+                                (int) Math.round(pz + dir * k * az)); k++) {
+                            width++;
+                        }
+                    }
+                    int height = 1;
+                    for (int dir = -1; dir <= 1; dir += 2) {
+                        for (int k = 1; k < 30 && !closedAt(t, x0, y0 + dir * k, z0); k++) {
+                            height++;
+                        }
+                    }
+                    widths.add(width);
+                    heights.add(height);
+                    if (width > MAX_TUNNEL_WIDTH) {
+                        bad.append(who(l)).append(": ").append(width).append(" wide at ").append(x0).append(',').append(y0)
+                                .append(',').append(z0).append('\n');
+                    }
+                }
+            }
+        }
+        java.util.Collections.sort(widths);
+        java.util.Collections.sort(heights);
+        String counts = widths.size() + " points, width median " + widths.get(widths.size() / 2) + " max "
+                + widths.get(widths.size() - 1) + ", height median " + heights.get(heights.size() / 2) + " max "
+                + heights.get(heights.size() - 1);
+        assertTrue(widths.size() > 150, counts);
+        assertTrue(bad.length() == 0, bad + counts);
     }
 
     /** Mouths whose openings lie this close count as one. */
