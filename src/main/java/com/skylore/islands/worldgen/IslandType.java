@@ -279,16 +279,38 @@ public final class IslandType {
         return path.contains("spring") || path.contains("lava") || path.contains("lake");
     }
 
-    /** True when block (x, y, z) is under a rooted island's canopy, or within its reach past it, near the top. */
+    /**
+     * True when block (x, y, z) is under a rooted island's canopy, or within its reach past it: near the top on the
+     * rooted island's own columns, at any height on columns past its outline (another island's or void), which the
+     * canopy can reach on an irregular island.
+     */
     public static boolean underCanopyAt(int x, int y, int z) {
         IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
-        return l != null && of(l) == ROOTED && RootedIsland.underCanopy(l, x, y, z);
+        if (l != null && of(l) == ROOTED && RootedIsland.underCanopy(l, x, z)) {
+            return RootedIsland.underCanopy(l, x, y, z);
+        }
+        return underOtherCanopy(l, x, z);
     }
 
-    /** True when block column (x, z) is under a rooted island's canopy or within its reach past it. */
+    /** True when block column (x, z) is under a rooted island's canopy or within its reach past it, whoever owns it. */
     public static boolean underCanopyAt(int x, int z) {
         IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
-        return l != null && of(l) == ROOTED && RootedIsland.underCanopy(l, x, z);
+        return l != null && of(l) == ROOTED && RootedIsland.underCanopy(l, x, z) || underOtherCanopy(l, x, z);
+    }
+
+    /**
+     * True when column (x, z) lies within the canopy's reach of a rooted island other than {@code own}, the island
+     * holding the column (null over void). The typed islands near the column's chunk include every rooted island whose
+     * reach gets there, since the reach stays inside an island's skip radius.
+     */
+    private static boolean underOtherCanopy(IslandLayout own, int x, int z) {
+        for (IslandLayout l : typedNearChunk(x >> 4, z >> 4)) {
+            boolean same = own != null && l.cellX == own.cellX && l.cellZ == own.cellZ;
+            if (!same && of(l) == ROOTED && RootedIsland.underCanopy(l, x, z)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The type of the island whose main body holds block column (x, z); NONE over open void, islets and satellites. */

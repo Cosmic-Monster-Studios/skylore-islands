@@ -157,22 +157,39 @@ class RootedIslandTest {
     }
 
     /**
-     * No carver opens the hollow: its open blocks, its doorway, the ground under its floor down past the trunk's foot
-     * and the ground just in front of the doorway are all carver-proof.
+     * No carver opens the hollow or cuts the way in, with two blocks to spare all round: the hollow, its doorway, the
+     * ground under its floor down past the trunk's foot and the light over it; and every column of the stair lane out to
+     * where it meets the ground, from two under its designed ground up past the doorway's top.
      */
     @Test
     void carversKeepOutOfTheHollow() {
         StringBuilder bad = new StringBuilder();
+        int margin = 2;
+        assertTrue(RootedIsland.CARVER_PAD >= margin);
         for (IslandLayout l : sample()) {
             RootedIsland.Shape s = RootedIsland.shape(l);
-            for (int along = -2; along <= 4; along++) {
-                for (int across = -2; across <= 2; across++) {
+            int cut = 0;
+            for (int along = -RootedIsland.HOLLOW_HALF - margin; along <= s.laneEnd + margin; along++) {
+                boolean room = along <= s.doorEnd + margin;
+                int half = room ? RootedIsland.HOLLOW_HALF + margin : RootedIsland.DOOR_HALF + margin;
+                for (int across = -half; across <= half; across++) {
                     int x = s.hollowX + along * s.doorX + across * s.doorZ;
                     int z = s.hollowZ + along * s.doorZ + across * s.doorX;
-                    for (int y = Math.min(s.baseY, s.floorY) - 2; y <= s.floorY + RootedIsland.HOLLOW; y++) {
-                        if (!IslandWater.shouldSkipCarver(x, y, z)) {
+                    if (!own(l, x, z)) {
+                        // Past the island's outline at the lane's end: no ground of this island to cut.
+                        continue;
+                    }
+                    int ground = l.altitude + (int) Math.floor(RootedIsland.designedTop(l, x, z));
+                    int low = room ? Math.min(s.baseY, s.floorY) - margin : ground - margin;
+                    int high = room ? s.floorY + RootedIsland.HOLLOW + 1 + margin : s.floorY + RootedIsland.DOOR_H + margin;
+                    if (along > s.doorEnd) {
+                        low = Math.min(low, ground - margin);
+                    }
+                    for (int y = low; y <= high; y++) {
+                        if (!IslandWater.shouldSkipCarver(x, y, z) && cut++ < 5) {
                             bad.append(who(l)).append(": carver may cut ").append(x).append(',').append(y).append(',')
-                                    .append(z).append('\n');
+                                    .append(z).append(" (").append(along).append(" along of lane end ").append(s.laneEnd)
+                                    .append(")\n");
                         }
                     }
                 }
@@ -182,43 +199,61 @@ class RootedIslandTest {
     }
 
     /**
-     * Highest tree block under the world top and the island's band; trunk 12 to 18 across and 70 to 110 tall over its
-     * base, wider at its foot.
+     * Highest tree block under the world top and the island's band; trunk 12 to 18 across, and 70 to 110 tall as it is
+     * seen: from over the highest block-level ground at its edge and centre to its top log. Its foot, over the ground,
+     * is at least a fifth wider than the trunk.
      */
     @Test
     void treeUnderCeiling() {
         StringBuilder bad = new StringBuilder();
         int tall = 0;
         for (IslandLayout l : rooted()) {
+            Terrain t = terrain(l);
             int[] box = RootedIsland.treeBox(l);
             double[] trunk = RootedIsland.trunk(l);
             int base = (int) trunk[3];
             int top = (int) trunk[4];
+            int surface = (int) trunk[5];
             if (box[4] > 304 || box[4] > com.skylore.islands.worldgen.IslandLayout.padTopY(l)) {
                 bad.append(who(l)).append(": top ").append(box[4]).append(" over band ")
                         .append(com.skylore.islands.worldgen.IslandLayout.padTopY(l)).append('\n');
             }
-            int height = top - base + 1;
-            if (height < 70 || height > 110) {
-                bad.append(who(l)).append(": trunk ").append(height).append(" tall\n");
-            }
-            tall += height >= 90 ? 1 : 0;
-            int mid = (base + top) / 2;
             int cz = (int) Math.floor(trunk[1]);
             int cx = (int) Math.floor(trunk[0]);
+            int r = (int) Math.floor(trunk[2]) - 1;
+            int ground = Integer.MIN_VALUE;
+            for (int[] c : new int[][] {{0, 0}, {r, 0}, {-r, 0}, {0, r}, {0, -r}}) {
+                ground = Math.max(ground, t.topBelow(cx + c[0], cz + c[1], surface + 8, base - 8));
+            }
+            // As the game reads it: the logs standing over the ground, up to the top one.
+            int seen = top - ground;
+            if (seen < 70 || top - surface + 1 > 110) {
+                bad.append(who(l)).append(": trunk ").append(seen).append(" tall over ground ").append(ground).append('\n');
+            }
+            tall += seen >= 90 ? 1 : 0;
+            int mid = (surface + top) / 2;
             int acrossX = 0;
             int acrossZ = 0;
-            int footX = 0;
-            for (int d = -16; d <= 16; d++) {
+            int areaMid = 0;
+            int areaFoot = 0;
+            for (int d = -20; d <= 20; d++) {
                 acrossX += isLog(RootedIsland.treeBlock(l, cx + d, mid, cz)) ? 1 : 0;
                 acrossZ += isLog(RootedIsland.treeBlock(l, cx, mid, cz + d)) ? 1 : 0;
-                footX += RootedIsland.inFootprint(l, cx + d, cz) ? 1 : 0;
+                for (int e = -20; e <= 20; e++) {
+                    areaMid += isLog(RootedIsland.treeBlock(l, cx + d, mid, cz + e)) ? 1 : 0;
+                    // The hollow counts as trunk: it is cut into the foot.
+                    areaFoot += isLog(RootedIsland.treeBlock(l, cx + d, surface, cz + e))
+                            || RootedIsland.inHollow(l, cx + d, surface, cz + e) ? 1 : 0;
+                }
             }
             if (acrossX < 12 || acrossX > 18 || acrossZ < 12 || acrossZ > 18) {
                 bad.append(who(l)).append(": trunk ").append(acrossX).append(" by ").append(acrossZ).append('\n');
             }
-            if (footX <= acrossX) {
-                bad.append(who(l)).append(": no flare, foot ").append(footX).append(" across\n");
+            // A block over the highest ground round the trunk, so over the designed top everywhere under it: the foot's
+            // cross-section is at least 1.4 times the trunk's, so about a fifth wider or more.
+            if (areaFoot < 1.4 * areaMid) {
+                bad.append(who(l)).append(": no flare, foot ").append(areaFoot).append(" blocks over trunk ")
+                        .append(areaMid).append('\n');
             }
             if (RootedIsland.treeBlock(l, cx, top, cz) == null || RootedIsland.treeBlock(l, cx, base, cz) == null) {
                 bad.append(who(l)).append(": trunk cut\n");
@@ -377,13 +412,23 @@ class RootedIslandTest {
                     }
                 }
             }
-            // The canopy's edge crosses chunk borders, and every edge leaf is the same block by chunk as whole.
-            double canopy = RootedIsland.canopyRadius(l);
+            // The canopy's outer leaves cross chunk borders, and every one is the same block by chunk as whole. The
+            // canopy reaches as far as the island's top ground runs, so its outer leaves are judged by its own reach.
+            double farthest = 0.0;
+            for (var e : whole.entrySet()) {
+                if (isLeaves(e.getValue())) {
+                    farthest = Math.max(farthest, Math.hypot(BlockPos.getX(e.getKey()) + 0.5 - trunk[0],
+                            BlockPos.getZ(e.getKey()) + 0.5 - trunk[1]));
+                }
+            }
+            if (farthest < 25.0) {
+                bad.append(who(l)).append(": canopy reaches only ").append((int) farthest).append('\n');
+            }
             Set<Long> edgeChunks = new HashSet<>();
             for (var e : whole.entrySet()) {
                 int x = BlockPos.getX(e.getKey());
                 int z = BlockPos.getZ(e.getKey());
-                if (isLeaves(e.getValue()) && Math.hypot(x + 0.5 - trunk[0], z + 0.5 - trunk[1]) > canopy - 3) {
+                if (isLeaves(e.getValue()) && Math.hypot(x + 0.5 - trunk[0], z + 0.5 - trunk[1]) > 0.75 * farthest) {
                     edgeChunks.add(com.skylore.islands.worldgen.IslandLayout.packedXZ(x >> 4, z >> 4));
                 }
             }
@@ -410,12 +455,14 @@ class RootedIslandTest {
 
     /**
      * Every tree, path, step and strand column is one of the island's own; every leaf column is within the canopy's
-     * radius of the trunk.
+     * radius of the trunk; and every leaf and log column has the island's top terrain under it (solid at block level at
+     * or over the altitude), so no branch or leaf hangs over the rim or the void.
      */
     @Test
     void treeAndRootsOnIslandColumns() {
         StringBuilder bad = new StringBuilder();
         for (IslandLayout l : sample()) {
+            Terrain t = terrain(l);
             int[] box = RootedIsland.treeBox(l);
             double[] trunk = RootedIsland.trunk(l);
             double canopy = RootedIsland.canopyRadius(l);
@@ -431,6 +478,11 @@ class RootedIslandTest {
                     }
                     if (any && !own(l, x, z)) {
                         bad.append(who(l)).append(": tree off the island at ").append(x).append(',').append(z).append('\n');
+                    }
+                    if (any && t.lowestAbove(x, z, l.altitude, l.altitude + 80) == Integer.MIN_VALUE) {
+                        bad.append(who(l)).append(": tree over no top ground at ").append(x).append(',').append(z)
+                                .append(" at ").append((int) Math.hypot(x + 0.5 - trunk[0], z + 0.5 - trunk[1]))
+                                .append(" out\n");
                     }
                     if (leaf && Math.hypot(x + 0.5 - trunk[0], z + 0.5 - trunk[1]) > canopy) {
                         bad.append(who(l)).append(": leaf past the canopy at ").append(x).append(',').append(z).append('\n');
@@ -483,6 +535,36 @@ class RootedIslandTest {
             }
         }
         return out;
+    }
+
+    /**
+     * Buttress fins stand over the ground where the root paths leave the trunk: on most paths the first column carries
+     * at least four logs over its block-level ground.
+     */
+    @Test
+    void buttressFinsStandOverTheGround() {
+        StringBuilder bad = new StringBuilder();
+        for (IslandLayout l : sample()) {
+            Terrain t = terrain(l);
+            double[] trunk = RootedIsland.trunk(l);
+            int[][] paths = RootedIsland.rootPaths(l);
+            int finned = 0;
+            for (int[] path : paths) {
+                if (path.length < 2) {
+                    continue;
+                }
+                int ground = t.topBelow(path[0], path[1], (int) trunk[5] + 10, (int) trunk[3] - 30);
+                int logs = 0;
+                for (int y = ground + 1; y <= ground + 16; y++) {
+                    logs += isLog(RootedIsland.treeBlock(l, path[0], y, path[1])) ? 1 : 0;
+                }
+                finned += logs >= 4 ? 1 : 0;
+            }
+            if (finned * 2 < paths.length) {
+                bad.append(who(l)).append(": fins on ").append(finned).append(" of ").append(paths.length).append(" paths\n");
+            }
+        }
+        assertTrue(bad.length() == 0, bad.toString());
     }
 
     /** 5 to 8 paths, each a chain of columns side by side from beside the trunk out to the island's outline. */
@@ -819,26 +901,31 @@ class RootedIslandTest {
         }
         // Wide enough that no vanilla tree's foliage (5 from its trunk at most) meets the canopy's edge.
         assertTrue(RootedIsland.UNDER_CANOPY_PAD >= 6);
+        int past = 0;
         for (IslandLayout l : sample()) {
             double[] trunk = RootedIsland.trunk(l);
             double canopy = RootedIsland.canopyRadius(l);
-            for (int a = 0; a < 16; a++) {
-                double angle = a * Math.PI / 8;
-                for (double d = 0; d <= canopy + 5; d += 0.5) {
+            double reach = canopy + RootedIsland.UNDER_CANOPY_PAD;
+            for (int a = 0; a < 32; a++) {
+                double angle = a * Math.PI / 16;
+                for (double d = 0; d <= reach + 4; d += 0.5) {
                     int x = (int) Math.floor(trunk[0] + d * Math.cos(angle));
                     int z = (int) Math.floor(trunk[1] + d * Math.sin(angle));
                     double r = Math.hypot(x + 0.5 - trunk[0], z + 0.5 - trunk[1]);
-                    // The canopy is wide enough to reach past an irregular island's outline; its leaves stay on the
-                    // island's own columns, and so does the keep-off.
-                    if (!own(l, x, z)) {
-                        continue;
-                    }
-                    if (r <= canopy) {
+                    boolean mine = own(l, x, z);
+                    if (r <= reach) {
+                        // The whole reach, whoever owns the column: a canopy this wide passes an irregular island's
+                        // outline, and another island's trees and springs there would meet the leaves.
                         assertTrue(IslandType.underCanopyAt(x, z), "not under the canopy at " + r + " on " + who(l));
-                    } else if (r > canopy + RootedIsland.UNDER_CANOPY_PAD + 1) {
+                        if (!mine) {
+                            past++;
+                            assertTrue(IslandType.underCanopyAt(x, l.altitude + 40, z), "past the outline on " + who(l));
+                            assertTrue(IslandType.underCanopyAt(x, l.altitude - 60, z), "past the outline on " + who(l));
+                        }
+                    } else if (r > reach + 1 && mine) {
                         assertFalse(IslandType.underCanopyAt(x, z), "under the canopy at " + r + " on " + who(l));
                     }
-                    if (r <= canopy) {
+                    if (mine && r <= canopy) {
                         // Trees are kept off near the top only: the caves and the underside keep their plants.
                         int top = l.altitude + (int) Math.floor(RootedIsland.designedTop(l, x, z));
                         assertTrue(IslandType.underCanopyAt(x, top + 1, z), "surface not under the canopy on " + who(l));
@@ -849,6 +936,7 @@ class RootedIslandTest {
                 }
             }
         }
+        assertTrue(past > 0, "no canopy reaches past an outline");
         // Ordinary islands have no canopy.
         IslandLayout plain = TerrainProbe.findLayout(i -> !i.mega && IslandType.of(i) == IslandType.NONE && i.baseRadius > 60, 20);
         long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(plain.centerX, plain.centerZ);
@@ -939,6 +1027,8 @@ class RootedIslandTest {
         long worst = 0;
         long total = 0;
         int blocks = 0;
+        long mostBytes = 0;
+        long allBytes = 0;
         for (IslandLayout l : all) {
             l.typeShape = null;
         }
@@ -949,10 +1039,16 @@ class RootedIslandTest {
             long took = System.nanoTime() - start;
             worst = Math.max(worst, took);
             total += took;
-            blocks = Math.max(blocks, RootedIsland.shape(l).tree.size());
+            blocks = Math.max(blocks, RootedIsland.shape(l).blocks);
+            long bytes = RootedIsland.shape(l).retainedBytes();
+            mostBytes = Math.max(mostBytes, bytes);
+            allBytes += bytes;
         }
-        System.out.printf("rooted shapes: %d islands, mean %.2f ms, worst %.2f ms, most tree blocks %d%n", all.size(),
-                total / 1e6 / all.size(), worst / 1e6, blocks);
+        System.out.printf("rooted shapes: %d islands, mean %.2f ms, worst %.2f ms, most tree blocks %d, kept mean %d KiB,"
+                + " most %d KiB%n", all.size(), total / 1e6 / all.size(), worst / 1e6, blocks,
+                allBytes / all.size() / 1024, mostBytes / 1024);
+        // Up to 256 shapes are kept, so each stays small.
+        assertTrue(mostBytes <= 512 * 1024, "kept shape " + mostBytes + " bytes");
         // The decoration's pure work over every chunk of the canopy and the paths (not the chunk reads it also does).
         long decor = 0;
         long decorWorst = 0;

@@ -38,7 +38,10 @@ public final class RootedIsland {
      * (10) at most, so the shortest trunk always fits.
      */
     private static final int NOISE_MARGIN = 17;
-    /** The trunk rises MIN_TRUNK to MIN_TRUNK + TRUNK_SPREAD - 1 blocks over its base. */
+    /**
+     * The trunk shows MIN_TRUNK to MIN_TRUNK + TRUNK_SPREAD - 1 blocks over the ground: counted from over the highest
+     * ground round it (a block over the designed top, for the terrain's interpolation), as it is seen standing there.
+     */
     static final int MIN_TRUNK = 70;
     static final int TRUNK_SPREAD = 41;
     /** The canopy rises at most this far over the trunk's top block. */
@@ -53,13 +56,17 @@ public final class RootedIsland {
     private static final int TRUNK_R_STEPS_CORNER = 7;
     private static final int TRUNK_R_STEPS_CENTRE = 6;
     /**
-     * The trunk flares out over its lowest FLARE_H blocks, by FLARE_MIN to FLARE_MIN + FLARE_SPREAD of its radius at
-     * the base; FLARE_LOBE of that comes and goes round the trunk in lobes, so the foot reads as roots, not a cone.
+     * The trunk flares out over the FLARE_H blocks over the ground, by FLARE_MIN to FLARE_MIN + FLARE_SPREAD of its
+     * radius at the ground and as much again all the way down; FLARE_LOBE of that comes and goes round the trunk in lobes,
+     * so the foot reads as roots, not a cone. It eases off as the 1.5th power of the share of FLARE_H left, so it shows
+     * over most of that height.
      */
-    static final int FLARE_H = 10;
+    static final int FLARE_H = 12;
     private static final double FLARE_MIN = 0.3;
     private static final double FLARE_SPREAD = 0.2;
-    private static final double FLARE_LOBE = 0.35;
+    private static final double FLARE_LOBE = 0.15;
+    /** Leaves and logs stand only over columns whose designed top rises this far over the altitude: solid top ground. */
+    private static final double TOP_MIN = 2.0;
     /** Canopy radius: CANOPY_SHARE of the island's radius, at most CANOPY_MAX. */
     static final double CANOPY_MAX = 48.0;
     static final double CANOPY_SHARE = 0.7;
@@ -87,11 +94,11 @@ public final class RootedIsland {
     private static final double RAGGED = 0.7;
     private static final int RAGGED_ONE_IN = 3;
     /**
-     * Buttress roots: logs over each root path's first trunk radius + BUTTRESS_EXTRA columns, BUTTRESS_RISE of the
-     * trunk's radius over the ground at the trunk and tapering to nothing, three columns wide over their first half.
+     * Buttress roots: fins of logs over each root path's first trunk radius + BUTTRESS_EXTRA columns, BUTTRESS_RISE of
+     * the trunk's radius over the ground at the trunk and tapering to nothing, three columns wide over their first half.
      */
-    private static final int BUTTRESS_EXTRA = 5;
-    private static final double BUTTRESS_RISE = 0.8;
+    private static final int BUTTRESS_EXTRA = 8;
+    private static final double BUTTRESS_RISE = 1.0;
     /** Root paths: PATHS_MIN to PATHS_MIN + PATHS_SPREAD - 1. */
     private static final int PATHS_MIN = 5;
     private static final int PATHS_SPREAD = 4;
@@ -162,6 +169,8 @@ public final class RootedIsland {
     private static final long PAINT_SALT = 0x2B7E151628AED2A6L;
     private static final long LEAF_SALT = 0x3C6EF372FE94F82BL;
     private static final Direction[] FACES = Direction.values();
+    /** Bits a packed tree block gives its height over the tree's lowest block. */
+    private static final int PACK_Y_BITS = 10;
 
     private RootedIsland() {
     }
@@ -171,7 +180,7 @@ public final class RootedIsland {
      * so a layout's altitude can be capped to it before the layout exists.
      */
     static int highestAltitude(IslandLayout l) {
-        return CEILING - IslandSurface.plainIslandHeight(l) - NOISE_MARGIN + BASE_SINK - MIN_TRUNK - CANOPY_RISE;
+        return CEILING - IslandSurface.plainIslandHeight(l) - NOISE_MARGIN - 1 - MIN_TRUNK - CANOPY_RISE;
     }
 
     /** True when the island sits low enough for the shortest tree's canopy to stay under the world top. */
@@ -184,7 +193,7 @@ public final class RootedIsland {
      * top block and the canopy over it never pass it.
      */
     static int bandTopY(IslandLayout l) {
-        return Math.min(CEILING, l.altitude + IslandSurface.plainIslandHeight(l) + NOISE_MARGIN - BASE_SINK + MIN_TRUNK
+        return Math.min(CEILING, l.altitude + IslandSurface.plainIslandHeight(l) + NOISE_MARGIN + 1 + MIN_TRUNK
                 + TRUNK_SPREAD - 1 + CANOPY_RISE);
     }
 
@@ -201,7 +210,16 @@ public final class RootedIsland {
         final int lobes;
         final double lobePhase;
         final int baseY;
+        /**
+         * The first block over the highest ground round the trunk: the trunk shows from here up to topY, and flares over
+         * the FLARE_H blocks from here up.
+         */
+        final int surfaceY;
         final int topY;
+        /**
+         * While the tree is built: whether a column is the island's own with solid top ground under it (1), or not (2).
+         */
+        private Long2ByteOpenHashMap overGround = new Long2ByteOpenHashMap();
         final double canopyR;
         final int wood;
         /**
@@ -216,9 +234,19 @@ public final class RootedIsland {
         final int doorEnd;
         /** How far along from the hollow's centre the lane of steps in front of the doorway runs. */
         final int laneEnd;
-        /** Tree blocks by block position, then by chunk as x, y, z, kind. */
-        final Long2ByteOpenHashMap tree = new Long2ByteOpenHashMap();
+        /** Lowest designed ground under the stair lane and round it, where carvers are kept out from. */
+        final int laneGroundY;
+        /** Tree blocks by block position while the tree is built; dropped once they are packed by chunk. */
+        private Long2ByteOpenHashMap tree = new Long2ByteOpenHashMap();
+        /**
+         * Tree blocks by chunk, each one int packed by {@link #pack}, sorted, so a block is found by a binary search.
+         * Four bytes a block, against some twenty for a map and plain lists.
+         */
         final Long2ObjectOpenHashMap<int[]> treeByChunk = new Long2ObjectOpenHashMap<>();
+        /** The y packed blocks count from: the tree's lowest block. Set once, while the tree is packed. */
+        private int packY;
+        /** How many tree blocks there are, the hollow's light included. */
+        int blocks;
         final int[] box;
         /** Path columns and their flags; each path's columns in order from the trunk out; path columns by chunk. */
         final Long2ByteOpenHashMap paths = new Long2ByteOpenHashMap();
@@ -244,18 +272,24 @@ public final class RootedIsland {
 
             int reach = (int) Math.ceil(tr * (1.0 + flare)) + 1;
             double lowest = Double.MAX_VALUE;
+            double highest = -Double.MAX_VALUE;
             for (int x = cx - reach; x <= cx + reach; x++) {
                 for (int z = cz - reach; z <= cz + reach; z++) {
                     if (inFootprint(x, z)) {
-                        lowest = Math.min(lowest, designedTop(l, x, z));
+                        double top = designedTop(l, x, z);
+                        lowest = Math.min(lowest, top);
+                        if (inTrunk(x, z)) {
+                            highest = Math.max(highest, top);
+                        }
                     }
                 }
             }
             baseY = altitude + (int) Math.floor(lowest) - BASE_SINK;
+            surfaceY = altitude + (int) Math.ceil(highest) + 1;
             int limit = Math.min(CEILING, Math.max(altitude + com.skylore.islands.worldgen.IslandLayout.Y_PAD_ABOVE,
                     bandTopY(l)));
-            int room = limit - CANOPY_RISE - baseY + 1;
-            topY = baseY + Math.min(MIN_TRUNK + r.nextInt(TRUNK_SPREAD), room) - 1;
+            int room = limit - CANOPY_RISE - surfaceY + 1;
+            topY = surfaceY + Math.min(MIN_TRUNK + r.nextInt(TRUNK_SPREAD), room) - 1;
 
             // The doorway faces one of the four sides. The hollow sits as far towards it as keeps the hollow and the
             // doorway's first DOOR_MIN columns inside the trunk, so the doorway is short and the shroomlight reaches it.
@@ -284,14 +318,123 @@ public final class RootedIsland {
                 lane++;
             }
             laneEnd = doorEnd + lane;
+            int laneLow = floorY - lane;
+            for (int along = doorEnd + 1; along <= laneEnd + CARVER_PAD; along++) {
+                for (int across = -DOOR_HALF - CARVER_PAD; across <= DOOR_HALF + CARVER_PAD; across++) {
+                    laneLow = Math.min(laneLow,
+                            altitude + (int) Math.floor(designedTop(l, colX(along, across), colZ(along, across))));
+                }
+            }
+            laneGroundY = laneLow;
 
             double doorAngle = Math.atan2(doorZ, doorX);
-            buildTree(r);
+            buildTree(l, r);
             pathChains = buildPaths(l, r, doorAngle);
             buttresses(l);
             carveDoorway();
             keepOwnAndWhole(l);
+            tree = null;
+            overGround = null;
+            corners = null;
             box = boxOf();
+        }
+
+        /**
+         * True when column (x, z) is the island's own and its designed top rises TOP_MIN over the altitude, so leaves and
+         * logs there stand over solid top ground, never over the rim's thin edge or the void past it.
+         */
+        private boolean overGround(IslandLayout l, int x, int z) {
+            long col = com.skylore.islands.worldgen.IslandLayout.packedXZ(x, z);
+            byte o = overGround.get(col);
+            if (o == 0) {
+                o = (byte) (HoneycombIsland.ownColumn(l, x, z) && designedTop(l, x, z) >= TOP_MIN
+                        && solidAt(x, altitude + 1, z) ? 1 : 2);
+                overGround.put(col, o);
+            }
+            return o == 1;
+        }
+
+        /** While the tree is built: the island density at the terrain's corners, 4 apart across and 8 up. */
+        private it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap corners = new it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap();
+
+        /**
+         * True when block (x, y, z) is solid terrain, interpolated between the density's corners as the noise generator
+         * does it. The designed top can stand over columns the body leaves open, so the ground is read, not assumed.
+         */
+        private boolean solidAt(int x, int y, int z) {
+            int x0 = Math.floorDiv(x, 4) * 4;
+            int y0 = Math.floorDiv(y, 8) * 8;
+            int z0 = Math.floorDiv(z, 4) * 4;
+            double fx = (x - x0) / 4.0;
+            double fy = (y - y0) / 8.0;
+            double fz = (z - z0) / 4.0;
+            double bottom = lerp(fz, lerp(fx, corner(x0, y0, z0), corner(x0 + 4, y0, z0)),
+                    lerp(fx, corner(x0, y0, z0 + 4), corner(x0 + 4, y0, z0 + 4)));
+            double top = lerp(fz, lerp(fx, corner(x0, y0 + 8, z0), corner(x0 + 4, y0 + 8, z0)),
+                    lerp(fx, corner(x0, y0 + 8, z0 + 4), corner(x0 + 4, y0 + 8, z0 + 4)));
+            return lerp(fy, bottom, top) > 0.0;
+        }
+
+        private double corner(int x, int y, int z) {
+            long key = BlockPos.asLong(x, y, z);
+            if (corners.containsKey(key)) {
+                return corners.get(key);
+            }
+            double d = IslandVolume.compute(x, y, z, com.skylore.islands.config.SkyloreConfig.cellSize(),
+                    com.skylore.islands.config.SkyloreConfig.minIslandAltitude(),
+                    com.skylore.islands.config.SkyloreConfig.maxIslandAltitude(),
+                    com.skylore.islands.config.SkyloreConfig.minIslandRadius(),
+                    com.skylore.islands.config.SkyloreConfig.maxIslandRadius());
+            corners.put(key, d);
+            return d;
+        }
+
+        private static double lerp(double t, double a, double b) {
+            return a + t * (b - a);
+        }
+
+        /**
+         * How far out from the trunk's centre the island's solid top ground runs without a break round angle {@code a},
+         * up to the canopy's radius.
+         */
+        private double extent(IslandLayout l, double a) {
+            double d = tr;
+            while (d < canopyR) {
+                double next = d + 1.0;
+                if (!overGround(l, (int) Math.floor(tx + Math.cos(a) * next), (int) Math.floor(tz + Math.sin(a) * next))) {
+                    break;
+                }
+                d = next;
+            }
+            return Math.min(d, canopyR);
+        }
+
+        /**
+         * Roughly what the kept shape holds in memory, in bytes: its arrays with their headers, and its maps' tables at
+         * their capacity (a long key and a value each, the next power of two over a 0.75 load).
+         */
+        long retainedBytes() {
+            long bytes = 0;
+            for (int[] list : treeByChunk.values()) {
+                bytes += 16 + 4L * list.length;
+            }
+            for (int[] list : pathsByChunk.values()) {
+                bytes += 16 + 4L * list.length;
+            }
+            for (int[] chain : pathChains) {
+                bytes += 16 + 4L * chain.length;
+            }
+            bytes += table(treeByChunk.size()) * 12L + table(pathsByChunk.size()) * 12L + table(paths.size()) * 9L;
+            return bytes;
+        }
+
+        private static long table(int size) {
+            return Long.highestOneBit(Math.max(2, (long) Math.ceil(size / 0.75)) * 2 - 1);
+        }
+
+        /** One tree block as an int: its column inside its chunk, its height over packY and its kind, in that order. */
+        private int pack(int x, int y, int z, int kind) {
+            return ((x & 15) << 4 | (z & 15)) << PACK_Y_BITS + 3 | (y - packY) << 3 | kind;
         }
 
         boolean inTrunk(int x, int z) {
@@ -403,14 +546,45 @@ public final class RootedIsland {
             if (isShroomlight(x, y, z)) {
                 return SHROOMLIGHT;
             }
-            if (inHollow(x, y, z)) {
+            if (inHollow(x, y, z) || y < packY || y - packY >= 1 << PACK_Y_BITS) {
                 return -1;
             }
-            return tree.getOrDefault(BlockPos.asLong(x, y, z), (byte) -1);
+            int[] list = treeByChunk.get(com.skylore.islands.worldgen.IslandLayout.packedXZ(x >> 4, z >> 4));
+            if (list == null) {
+                return -1;
+            }
+            // Packed blocks sort by place first, so the place alone (the int over its kind bits) is searched for.
+            int want = pack(x, y, z, 0) >>> 3;
+            int lo = 0;
+            int hi = list.length - 1;
+            while (lo <= hi) {
+                int mid = (lo + hi) >>> 1;
+                int at = list[mid] >>> 3;
+                if (at < want) {
+                    lo = mid + 1;
+                } else if (at > want) {
+                    hi = mid - 1;
+                } else {
+                    return list[mid] & 7;
+                }
+            }
+            return -1;
         }
 
-        private void buildTree(SplittableRandom r) {
-            int height = topY - baseY + 1;
+        /** Block x, y, z of a packed block in chunk (chunkX, chunkZ). */
+        int unpackX(int packed, int chunkX) {
+            return chunkX << 4 | packed >>> PACK_Y_BITS + 7 & 15;
+        }
+
+        int unpackY(int packed) {
+            return packY + (packed >>> 3 & (1 << PACK_Y_BITS) - 1);
+        }
+
+        int unpackZ(int packed, int chunkZ) {
+            return chunkZ << 4 | packed >>> PACK_Y_BITS + 3 & 15;
+        }
+
+        private void buildTree(IslandLayout l, SplittableRandom r) {
             int reach = (int) Math.ceil(tr * (1.0 + flare)) + 1;
             int fx = (int) Math.floor(tx);
             int fz = (int) Math.floor(tz);
@@ -423,14 +597,15 @@ public final class RootedIsland {
                     if (d <= tr) {
                         top = topY;
                     } else {
-                        // Under the flare: its radius eases from tr * (1 + f) at the base to tr at FLARE_H up, as the
-                        // square of the share left, so this column stands as high as that radius still reaches it.
+                        // Under the flare: its radius is tr * (1 + f) up to the highest ground round the trunk, then
+                        // eases to tr over FLARE_H blocks as the 1.5th power of the share left, so this column stands as
+                        // high as that radius still reaches it. Lower ground round the foot shows more of it.
                         double f = flareAt(Math.atan2(dz, dx));
                         double need = (d / tr - 1.0) / f;
                         if (f <= 0.0 || need > 1.0) {
                             continue;
                         }
-                        top = baseY + (int) Math.floor(FLARE_H * (1.0 - Math.sqrt(need)));
+                        top = surfaceY - 1 + (int) Math.floor(FLARE_H * (1.0 - Math.pow(need, 2.0 / 3.0)));
                     }
                     for (int y = baseY; y <= top; y++) {
                         tree.put(BlockPos.asLong(x, y, z), LOG_Y);
@@ -441,7 +616,7 @@ public final class RootedIsland {
             double turn = r.nextDouble() * Math.PI * 2.0;
             double spacing = Math.PI * 2.0 / branches;
             double tierTurn = r.nextDouble();
-            int lowest = baseY + height / 2;
+            int lowest = surfaceY + (topY - surfaceY) / 2;
             int span = Math.max(1, topY - 4 - lowest);
             List<double[]> blobs = new ArrayList<>();
             for (int i = 0; i < branches; i++) {
@@ -451,8 +626,12 @@ public final class RootedIsland {
                 // comes out layered.
                 double tier = (tierTurn + i * 0.618034) % 1.0;
                 double sy = Math.min(lowest + tier * span + r.nextDouble() * 3.0, topY - 3.5) + 0.5;
-                double reachOut = Math.max(tr + 6.0,
-                        (canopyR - blob * 0.4) * (1.0 - 0.15 * tier) - r.nextDouble() * 1.5);
+                double want = (canopyR - blob * 0.4) * (1.0 - 0.15 * tier) - r.nextDouble() * 1.5;
+                // Aimed inside the island's solid top ground that way, the leaf blob and all: the canopy reaches its
+                // full radius only where the island runs that far.
+                double room = extent(l, angle);
+                blob = Math.min(blob, Math.max(3.5, (room - tr - 4.0) * 0.5));
+                double reachOut = Math.max(tr + 4.0, Math.min(want, room - blob - 1.0));
                 double rise = 4.0 + r.nextDouble() * 8.0;
                 double ex = tx + Math.cos(angle) * reachOut;
                 double ez = tz + Math.sin(angle) * reachOut;
@@ -469,11 +648,14 @@ public final class RootedIsland {
                 if (r.nextInt(FORK_ONE_IN) == 0) {
                     double fa = angle + (r.nextBoolean() ? 1 : -1) * (0.45 + r.nextDouble() * 0.3);
                     double fr = reachOut * (0.7 + r.nextDouble() * 0.15);
+                    double forkRoom = extent(l, fa);
+                    double forkBlob = Math.min(blob * 0.8, Math.max(3.0, (forkRoom - tr - 4.0) * 0.5));
+                    fr = Math.max(tr + 4.0, Math.min(fr, forkRoom - forkBlob - 1.0));
                     double fx2 = tx + Math.cos(fa) * fr;
                     double fz2 = tz + Math.sin(fa) * fr;
                     double fy = my + rise * 0.4;
                     branch(mx, my, mz, fx2, fy, fz2, midR * 0.8, BRANCH_TIP);
-                    blobs.add(new double[] {fx2, fy, fz2, blob * 0.8});
+                    blobs.add(new double[] {fx2, fy, fz2, forkBlob});
                 }
             }
             double crown = Math.max(CROWN_MIN, Math.min(CROWN_MAX, canopyR * CROWN_SHARE));
@@ -565,7 +747,7 @@ public final class RootedIsland {
                     int x = chain[2 * k];
                     int z = chain[2 * k + 1];
                     double t = (double) k / length;
-                    int h = (int) Math.round(rise * Math.pow(1.0 - t, 1.4));
+                    int h = (int) Math.round(rise * Math.pow(1.0 - t, 1.2));
                     if (h < 1) {
                         break;
                     }
@@ -580,7 +762,7 @@ public final class RootedIsland {
                             continue;
                         }
                         int ground = altitude + (int) Math.floor(designedTop(l, bx, bz));
-                        for (int y = ground - 2; y <= ground + hh; y++) {
+                        for (int y = Math.min(baseY, ground - 2); y <= ground + hh; y++) {
                             long key = BlockPos.asLong(bx, y, bz);
                             byte had = tree.getOrDefault(key, (byte) -1);
                             if (had < 0 || had == LEAVES) {
@@ -627,11 +809,10 @@ public final class RootedIsland {
         }
 
         /**
-         * Drops the tree blocks off the island's own columns, then every block no longer joined to the trunk's base
-         * through logs and leaves, and lists the rest by chunk.
+         * Drops the tree blocks off the island's solid top ground ({@link #overGround}), then every block no longer
+         * joined to the trunk's base through logs and leaves, and packs the rest by chunk.
          */
         private void keepOwnAndWhole(IslandLayout l) {
-            Long2ByteOpenHashMap own = new Long2ByteOpenHashMap();
             Long2ByteOpenHashMap kept = new Long2ByteOpenHashMap(tree.size());
             LongArrayFIFOQueue queue = new LongArrayFIFOQueue();
             long start = BlockPos.asLong((int) Math.floor(tx), baseY, (int) Math.floor(tz));
@@ -652,36 +833,40 @@ public final class RootedIsland {
                     if (kept.containsKey(n) || !tree.containsKey(n) || ny > CEILING) {
                         continue;
                     }
-                    long col = com.skylore.islands.worldgen.IslandLayout.packedXZ(nx, nz);
-                    byte o = own.get(col);
-                    if (o == 0) {
-                        o = (byte) (HoneycombIsland.ownColumn(l, nx, nz) ? 1 : 2);
-                        own.put(col, o);
-                    }
-                    if (o != 1) {
+                    if (!overGround(l, nx, nz)) {
                         continue;
                     }
                     kept.put(n, tree.get(n));
                     queue.enqueue(n);
                 }
             }
-            tree.clear();
-            tree.putAll(kept);
-            Long2ObjectOpenHashMap<int[]> lists = new Long2ObjectOpenHashMap<>();
+            long shroom = BlockPos.asLong(hollowX, floorY + HOLLOW + 1, hollowZ);
+            kept.putIfAbsent(shroom, SHROOMLIGHT);
+            int lowest = Integer.MAX_VALUE;
             Long2ObjectOpenHashMap<int[]> sizes = new Long2ObjectOpenHashMap<>();
-            for (var e : tree.long2ByteEntrySet()) {
-                add(lists, sizes, e.getLongKey(), e.getByteValue());
+            for (var e : kept.long2ByteEntrySet()) {
+                long p = e.getLongKey();
+                lowest = Math.min(lowest, BlockPos.getY(p));
+                sizes.computeIfAbsent(com.skylore.islands.worldgen.IslandLayout.packedXZ(BlockPos.getX(p) >> 4,
+                        BlockPos.getZ(p) >> 4), k -> new int[1])[0]++;
             }
-            int sx = hollowX;
-            int sy = floorY + HOLLOW + 1;
-            int sz = hollowZ;
-            long shroom = BlockPos.asLong(sx, sy, sz);
-            if (!tree.containsKey(shroom)) {
-                add(lists, sizes, shroom, SHROOMLIGHT);
+            packY = lowest;
+            for (var e : sizes.long2ObjectEntrySet()) {
+                treeByChunk.put(e.getLongKey(), new int[e.getValue()[0]]);
+                e.getValue()[0] = 0;
             }
-            for (var e : lists.long2ObjectEntrySet()) {
-                treeByChunk.put(e.getLongKey(), Arrays.copyOf(e.getValue(), sizes.get(e.getLongKey())[0]));
+            for (var e : kept.long2ByteEntrySet()) {
+                long p = e.getLongKey();
+                int x = BlockPos.getX(p);
+                int y = BlockPos.getY(p);
+                int z = BlockPos.getZ(p);
+                long chunk = com.skylore.islands.worldgen.IslandLayout.packedXZ(x >> 4, z >> 4);
+                treeByChunk.get(chunk)[sizes.get(chunk)[0]++] = pack(x, y, z, e.getByteValue());
             }
+            for (int[] list : treeByChunk.values()) {
+                Arrays.sort(list);
+            }
+            blocks = kept.size();
         }
 
         private static void add(Long2ObjectOpenHashMap<int[]> lists, Long2ObjectOpenHashMap<int[]> sizes, long pos,
@@ -706,14 +891,19 @@ public final class RootedIsland {
         private int[] boxOf() {
             int[] b = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE,
                     Integer.MIN_VALUE};
-            for (int[] list : treeByChunk.values()) {
-                for (int i = 0; i < list.length; i += 4) {
-                    b[0] = Math.min(b[0], list[i]);
-                    b[1] = Math.min(b[1], list[i + 1]);
-                    b[2] = Math.min(b[2], list[i + 2]);
-                    b[3] = Math.max(b[3], list[i]);
-                    b[4] = Math.max(b[4], list[i + 1]);
-                    b[5] = Math.max(b[5], list[i + 2]);
+            for (var e : treeByChunk.long2ObjectEntrySet()) {
+                int chunkX = (int) (e.getLongKey() >> 32);
+                int chunkZ = (int) e.getLongKey();
+                for (int packed : e.getValue()) {
+                    int x = unpackX(packed, chunkX);
+                    int y = unpackY(packed);
+                    int z = unpackZ(packed, chunkZ);
+                    b[0] = Math.min(b[0], x);
+                    b[1] = Math.min(b[1], y);
+                    b[2] = Math.min(b[2], z);
+                    b[3] = Math.max(b[3], x);
+                    b[4] = Math.max(b[4], y);
+                    b[5] = Math.max(b[5], z);
                 }
             }
             return b;
@@ -841,21 +1031,32 @@ public final class RootedIsland {
     }
 
     /**
-     * True where no carver may cut on rooted island {@code l}: round the hollow and its doorway, from under the trunk's
-     * foot up to the light over the hollow. A carver cave there would open the hollow's floor or doorway into the dark.
+     * True where no carver may cut on rooted island {@code l}, CARVER_PAD round each of these:
+     * <ul>
+     *   <li>the hollow and its doorway, from under the trunk's foot up to the light over the hollow;</li>
+     *   <li>the stair lane out from the doorway to where it meets the ground, from the lowest ground under and round it
+     *   up past the doorway's top.</li>
+     * </ul>
+     * A carver cave there would open the hollow's floor or doorway into the dark, or cut the ground from under the stair,
+     * the only way in.
      */
     static boolean keepsCarversOut(IslandLayout l, int x, int y, int z) {
         Shape s = shape(l);
-        if (y < Math.min(s.baseY, s.floorY) - CARVER_PAD || y > s.floorY + HOLLOW + 1) {
-            return false;
-        }
         int along = (x - s.hollowX) * s.doorX + (z - s.hollowZ) * s.doorZ;
         int across = (x - s.hollowX) * s.doorZ + (z - s.hollowZ) * s.doorX;
-        return across >= -1 - CARVER_PAD && across <= 1 + CARVER_PAD && along >= -1 - CARVER_PAD && along <= 2 + CARVER_PAD;
+        if (along < -HOLLOW_HALF - CARVER_PAD || along > s.laneEnd + CARVER_PAD) {
+            return false;
+        }
+        if (along <= s.doorEnd + CARVER_PAD && across >= -HOLLOW_HALF - CARVER_PAD && across <= HOLLOW_HALF + CARVER_PAD
+                && y >= Math.min(s.baseY, s.floorY) - CARVER_PAD && y <= s.floorY + HOLLOW + 1 + CARVER_PAD) {
+            return true;
+        }
+        return along > s.doorEnd && across >= -DOOR_HALF - CARVER_PAD && across <= DOOR_HALF + CARVER_PAD
+                && y >= s.laneGroundY - CARVER_PAD && y <= s.floorY + DOOR_H + CARVER_PAD;
     }
 
-    /** Carvers are kept this many blocks clear of the hollow, its doorway and the trunk's foot under them. */
-    private static final int CARVER_PAD = 3;
+    /** Carvers are kept this many blocks clear of the hollow, its doorway, the stair lane and the ground under them. */
+    static final int CARVER_PAD = 3;
 
     /** Drops every shared shape, so the next ask builds again (test hook). */
     static void forgetShapes() {
@@ -911,16 +1112,19 @@ public final class RootedIsland {
         if (list == null) {
             return new int[0];
         }
-        int[] out = new int[list.length];
+        int[] out = new int[list.length * 4];
         int n = 0;
-        for (int i = 0; i < list.length; i += 4) {
-            if (s.kindAt(list[i], list[i + 1], list[i + 2]) < 0) {
+        for (int packed : list) {
+            int x = s.unpackX(packed, chunkX);
+            int y = s.unpackY(packed);
+            int z = s.unpackZ(packed, chunkZ);
+            if (!s.isShroomlight(x, y, z) && s.inHollow(x, y, z)) {
                 continue;
             }
-            out[n] = list[i];
-            out[n + 1] = list[i + 1];
-            out[n + 2] = list[i + 2];
-            out[n + 3] = s.isShroomlight(list[i], list[i + 1], list[i + 2]) ? SHROOMLIGHT : list[i + 3];
+            out[n] = x;
+            out[n + 1] = y;
+            out[n + 2] = z;
+            out[n + 3] = s.isShroomlight(x, y, z) ? SHROOMLIGHT : packed & 7;
             n += 4;
         }
         return Arrays.copyOf(out, n);
@@ -936,10 +1140,13 @@ public final class RootedIsland {
         return shape(l).canopyR;
     }
 
-    /** Trunk: centre x, centre z (on a column's centre or corner), radius, base block y, top block y. */
+    /**
+     * Trunk: centre x, centre z (on a column's centre or corner), radius, base block y, top block y, and the first block
+     * over the highest ground round it.
+     */
     static double[] trunk(IslandLayout l) {
         Shape s = shape(l);
-        return new double[] {s.tx, s.tz, s.tr, s.baseY, s.topY};
+        return new double[] {s.tx, s.tz, s.tr, s.baseY, s.topY, s.surfaceY};
     }
 
     /** True when block column (x, z) is under the trunk's flared foot. */
