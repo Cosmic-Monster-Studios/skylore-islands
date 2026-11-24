@@ -244,18 +244,48 @@ public final class IslandType {
     }
 
     /**
-     * Whether the placed feature with this id stays off a rooted island's canopy: by name, so other mods' trees are kept
-     * off too, any whose path names a tree or ends in "_vegetation" (the vanilla forests' and mushroom fields' mixes).
+     * What the path of a placed feature kept off a rooted island's canopy names: trees (vanilla's, Biomes O' Plenty's
+     * "trees_*", Oh The Biomes We've Gone's "*_trees"), the tall birches of an old-growth birch forest, bamboo, huge
+     * mushrooms, and the forests' and mushroom fields' "*_vegetation" mixes. By name, so other mods' are caught too.
      */
+    private static final String[] TREE_NAMES = {"tree", "birch_tall", "bamboo", "huge_", "mushroom"};
+
+    /** Whether the placed feature with this id stays off a rooted island's canopy (see {@link #TREE_NAMES}). */
     public static boolean keptOffCanopy(net.minecraft.resources.ResourceLocation id) {
         if (id == null) {
             return false;
         }
         String path = id.getPath();
-        return path.contains("tree") || path.endsWith("_vegetation");
+        if (path.endsWith("_vegetation")) {
+            return true;
+        }
+        for (String name : TREE_NAMES) {
+            if (path.contains(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    /** True when block column (x, z) is under a rooted island's canopy or within 2 blocks past it. */
+    /**
+     * Whether the placed feature with this id stays off a rooted island's whole reach, at every height: springs, lava
+     * lakes and any lake, so neither fire nor water gets into the tree.
+     */
+    public static boolean keptOffTree(net.minecraft.resources.ResourceLocation id) {
+        if (id == null) {
+            return false;
+        }
+        String path = id.getPath();
+        return path.contains("spring") || path.contains("lava") || path.contains("lake");
+    }
+
+    /** True when block (x, y, z) is under a rooted island's canopy, or within its reach past it, near the top. */
+    public static boolean underCanopyAt(int x, int y, int z) {
+        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return l != null && of(l) == ROOTED && RootedIsland.underCanopy(l, x, y, z);
+    }
+
+    /** True when block column (x, z) is under a rooted island's canopy or within its reach past it. */
     public static boolean underCanopyAt(int x, int z) {
         IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
         return l != null && of(l) == ROOTED && RootedIsland.underCanopy(l, x, z);

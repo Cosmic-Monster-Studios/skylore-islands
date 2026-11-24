@@ -5,7 +5,8 @@ import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BushBlock;
@@ -80,8 +81,18 @@ public final class RootedIsland {
      * there falls away from the hollow's floor, mangrove roots make steps up to it, one block each.
      */
     private static final int DOOR_LANE = 6;
-    /** Placed trees and vegetation are kept off columns within this far past the canopy radius. */
-    private static final int UNDER_CANOPY_PAD = 2;
+    /**
+     * Placed trees and vegetation are kept off columns within this far past the canopy radius: past the foliage of any
+     * vanilla tree (a dark oak's or a fancy oak's reaches 5 from its trunk) and most modded ones, so no other tree's
+     * leaves meet ours and the canopy's edge comes out the same whatever order the chunks are decorated in. Springs and
+     * lava lakes are kept off the same reach, so no fire or water gets into the tree.
+     */
+    static final int UNDER_CANOPY_PAD = 8;
+    /**
+     * Trees and vegetation are kept off only from this far under the designed top up: the caves and the underside below
+     * keep their plants.
+     */
+    static final int UNDER_CANOPY_DEPTH = 8;
     /** Moss and rooted dirt shares (out of 100) of the top blocks at the trunk and at the canopy's edge. */
     private static final int MOSS_AT_TRUNK = 70;
     private static final int MOSS_AT_EDGE = 10;
@@ -624,7 +635,18 @@ public final class RootedIsland {
         return new double[] {s.tx, s.tz, s.tr, s.baseY, s.topY};
     }
 
-    /** True when block column (x, z) lies within reach of the canopy, where no other tree or vegetation is placed. */
+    /**
+     * True when block (x, y, z) lies within reach of the canopy and no deeper than UNDER_CANOPY_DEPTH under the designed
+     * top, where no other tree or vegetation is placed.
+     */
+    public static boolean underCanopy(IslandLayout l, int x, int y, int z) {
+        return underCanopy(l, x, z) && y >= l.altitude + designedTop(l, x, z) - UNDER_CANOPY_DEPTH;
+    }
+
+    /**
+     * True when block column (x, z) lies within reach of the canopy, where no spring or lava lake is placed at any height
+     * and no tree or vegetation near the top.
+     */
     public static boolean underCanopy(IslandLayout l, int x, int z) {
         Shape s = shape(l);
         double reach = s.canopyR + UNDER_CANOPY_PAD;
@@ -690,19 +712,20 @@ public final class RootedIsland {
     }
 
     /**
-     * True when the tree may take a block holding {@code there}: air, a snow layer, leaves or a vanilla plant. Never
-     * fluid, ground, a log or another mod's block.
+     * True when the tree may take a block holding {@code there}: air, a snow layer, leaves, or a plant of any mod, told by
+     * what it is rather than by name (a bush, a replaceable block, or a block with nothing to stand on). Never fluid, a
+     * block holding contents, or a block with a body, such as ground, a log or another mod's solid block.
      */
     public static boolean treeReplaces(BlockState there) {
         if (there.isAir() || there.is(Blocks.SNOW)) {
             return true;
         }
-        if (!there.getFluidState().isEmpty()
-                || !BuiltInRegistries.BLOCK.getKey(there.getBlock()).getNamespace().equals("minecraft")) {
+        if (!there.getFluidState().isEmpty() || there.hasBlockEntity()) {
             return false;
         }
         Block block = there.getBlock();
-        return block instanceof LeavesBlock || block instanceof BushBlock || there.canBeReplaced();
+        return block instanceof LeavesBlock || there.is(BlockTags.LEAVES) || block instanceof BushBlock
+                || there.canBeReplaced() || there.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
     }
 
     // ---- roots -----------------------------------------------------------------------------------------------

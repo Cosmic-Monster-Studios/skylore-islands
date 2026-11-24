@@ -291,6 +291,19 @@ class RootedIslandTest {
                     }
                 }
             }
+            // The canopy's edge crosses chunk borders, and every edge leaf is the same block by chunk as whole.
+            double canopy = RootedIsland.canopyRadius(l);
+            Set<Long> edgeChunks = new HashSet<>();
+            for (var e : whole.entrySet()) {
+                int x = BlockPos.getX(e.getKey());
+                int z = BlockPos.getZ(e.getKey());
+                if (isLeaves(e.getValue()) && Math.hypot(x + 0.5 - trunk[0], z + 0.5 - trunk[1]) > canopy - 3) {
+                    edgeChunks.add(com.skylore.islands.worldgen.IslandLayout.packedXZ(x >> 4, z >> 4));
+                }
+            }
+            if (edgeChunks.size() < 3) {
+                bad.append(who(l)).append(": canopy edge in ").append(edgeChunks.size()).append(" chunks\n");
+            }
             long leaves = whole.values().stream().filter(s -> isLeaves(s)).count();
             long logs = whole.values().stream().filter(RootedIslandTest::isLog).count();
             int loose = whole.size() - 1 - seen.size();
@@ -689,19 +702,31 @@ class RootedIslandTest {
     }
 
     /**
-     * Trees and vegetation (by name, other mods' included) are kept off the canopy's reach, grass and flowers are not;
-     * the reach covers the canopy and ends 2 past it.
+     * Trees, tall birches, bamboo, huge mushrooms and vegetation mixes (by name, other mods' included) are kept off the
+     * canopy's reach near the top, grass and flowers are not; springs and lakes are kept off the whole reach at any height.
+     * The reach covers the canopy and ends UNDER_CANOPY_PAD past it.
      */
     @Test
     void noOtherTreesUnderCanopy() {
         for (String id : new String[] {"minecraft:trees_plains", "minecraft:dark_forest_vegetation",
-                "minecraft:mangrove_vegetation", "biomesoplenty:trees_maple"}) {
+                "minecraft:mangrove_vegetation", "biomesoplenty:trees_maple", "minecraft:birch_tall", "minecraft:bamboo",
+                "minecraft:bamboo_light", "minecraft:mushroom_island_vegetation", "biomeswevegone:redwood_trees",
+                "biomeswevegone:huge_red_glowshroom"}) {
             assertTrue(IslandType.keptOffCanopy(ResourceLocation.parse(id)), id);
         }
         for (String id : new String[] {"minecraft:patch_grass_plain", "minecraft:flower_default", "skylore_islands:island_decor"}) {
             assertFalse(IslandType.keptOffCanopy(ResourceLocation.parse(id)), id);
         }
         assertFalse(IslandType.keptOffCanopy(null));
+        for (String id : new String[] {"minecraft:spring_water", "minecraft:spring_lava", "minecraft:lake_lava_surface",
+                "minecraft:lake_lava_underground", "biomesoplenty:spring_water_extra"}) {
+            assertTrue(IslandType.keptOffTree(ResourceLocation.parse(id)), id);
+        }
+        for (String id : new String[] {"minecraft:trees_plains", "minecraft:patch_grass_plain", "minecraft:ore_iron_upper"}) {
+            assertFalse(IslandType.keptOffTree(ResourceLocation.parse(id)), id);
+        }
+        // Wide enough that no vanilla tree's foliage (5 from its trunk at most) meets the canopy's edge.
+        assertTrue(RootedIsland.UNDER_CANOPY_PAD >= 6);
         for (IslandLayout l : sample()) {
             double[] trunk = RootedIsland.trunk(l);
             double canopy = RootedIsland.canopyRadius(l);
@@ -713,8 +738,16 @@ class RootedIslandTest {
                     double r = Math.hypot(x + 0.5 - trunk[0], z + 0.5 - trunk[1]);
                     if (r <= canopy) {
                         assertTrue(IslandType.underCanopyAt(x, z), "not under the canopy at " + r + " on " + who(l));
-                    } else if (r > canopy + 2) {
+                    } else if (r > canopy + RootedIsland.UNDER_CANOPY_PAD + 1) {
                         assertFalse(IslandType.underCanopyAt(x, z), "under the canopy at " + r + " on " + who(l));
+                    }
+                    if (r <= canopy) {
+                        // Trees are kept off near the top only: the caves and the underside keep their plants.
+                        int top = l.altitude + (int) Math.floor(RootedIsland.designedTop(l, x, z));
+                        assertTrue(IslandType.underCanopyAt(x, top + 1, z), "surface not under the canopy on " + who(l));
+                        assertTrue(IslandType.underCanopyAt(x, top - RootedIsland.UNDER_CANOPY_DEPTH + 1, z));
+                        assertFalse(IslandType.underCanopyAt(x, top - RootedIsland.UNDER_CANOPY_DEPTH - 2, z),
+                                "deep under the canopy on " + who(l));
                     }
                 }
             }
@@ -725,18 +758,22 @@ class RootedIslandTest {
         assertFalse(IslandType.underCanopyAt((int) c[0], (int) c[1]));
     }
 
-    /** The tree takes air, snow layers, leaves and vanilla plants only: never fluid, ground, logs or blocks with contents. */
+    /** The tree takes air, snow layers, leaves and plants of any mod only: never fluid, solid blocks or blocks with contents. */
     @Test
     void treeReplacesOnlyOpenOrPlants() {
         for (BlockState s : new BlockState[] {Blocks.AIR.defaultBlockState(), Blocks.SNOW.defaultBlockState(),
                 Blocks.OAK_LEAVES.defaultBlockState(), Blocks.SHORT_GRASS.defaultBlockState(), Blocks.POPPY.defaultBlockState(),
-                Blocks.TALL_GRASS.defaultBlockState(), Blocks.OAK_SAPLING.defaultBlockState(), Blocks.FERN.defaultBlockState()}) {
+                Blocks.TALL_GRASS.defaultBlockState(), Blocks.OAK_SAPLING.defaultBlockState(), Blocks.FERN.defaultBlockState(),
+                // Plants told by what they are, not by name, as another mod's would be: no body, a bush, replaceable.
+                Blocks.SUGAR_CANE.defaultBlockState(), Blocks.SWEET_BERRY_BUSH.defaultBlockState(),
+                Blocks.GLOW_LICHEN.defaultBlockState(), Blocks.COBWEB.defaultBlockState(), Blocks.BIRCH_LEAVES.defaultBlockState()}) {
             assertTrue(RootedIsland.treeReplaces(s), s.toString());
         }
         for (BlockState s : new BlockState[] {Blocks.WATER.defaultBlockState(), Blocks.LAVA.defaultBlockState(),
                 Blocks.STONE.defaultBlockState(), Blocks.DIRT.defaultBlockState(), Blocks.GRASS_BLOCK.defaultBlockState(),
                 Blocks.OAK_LOG.defaultBlockState(), Blocks.CHEST.defaultBlockState(), Blocks.SEAGRASS.defaultBlockState(),
-                Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.BEE_NEST.defaultBlockState(),
+                Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.BEE_NEST.defaultBlockState(), Blocks.CACTUS.defaultBlockState(),
+                Blocks.OAK_SIGN.defaultBlockState(), Blocks.BAMBOO.defaultBlockState(), Blocks.MUSHROOM_STEM.defaultBlockState(),
                 Blocks.OAK_LEAVES.defaultBlockState().setValue(net.minecraft.world.level.block.LeavesBlock.WATERLOGGED, true)}) {
             assertFalse(RootedIsland.treeReplaces(s), s.toString());
         }

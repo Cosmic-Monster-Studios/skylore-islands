@@ -32,7 +32,7 @@ public abstract class PlacedFeatureMixin {
 
     /**
      * {@link #skylore$offBodies} bits: looked up, kept off volcano cones, kept off shattered and geode bodies, kept off
-     * frozen rims, kept off rooted canopies.
+     * frozen rims, kept off rooted canopies, kept off rooted trees' whole reach.
      */
     @Unique
     private static final byte SKYLORE$LOOKED_UP = 1;
@@ -44,6 +44,8 @@ public abstract class PlacedFeatureMixin {
     private static final byte SKYLORE$OFF_RIM = 8;
     @Unique
     private static final byte SKYLORE$OFF_CANOPY = 16;
+    @Unique
+    private static final byte SKYLORE$OFF_TREE = 32;
 
     /**
      * Which island bodies this placed feature is kept off, as the bits above (0 not looked up yet). Placed features are
@@ -67,8 +69,9 @@ public abstract class PlacedFeatureMixin {
 
     /**
      * Surface lava lakes and geodes whose final position lies on a volcano's body are dropped there, and springs, lava
-     * lakes and geodes on a shattered or geode island's body, ice spikes on a frozen island's rim, and trees and
-     * vegetation under a rooted island's canopy; every other placed feature pays one byte read. The wrap sees the
+     * lakes and geodes on a shattered or geode island's body, ice spikes on a frozen island's rim, trees and vegetation
+     * near the top under a rooted island's canopy, and springs and lakes anywhere in its reach; every other placed
+     * feature pays one byte read. The wrap sees the
      * positions after every placement modifier has run. Springs and the rest kept off typed islands look positions up
      * only in chunks near such an island.
      */
@@ -89,7 +92,8 @@ public abstract class PlacedFeatureMixin {
             off = (byte) (SKYLORE$LOOKED_UP | (Volcano.keepsOffCone(id) ? SKYLORE$OFF_CONE : 0)
                     | (IslandType.listedOffBody(id) ? SKYLORE$OFF_TYPED : 0)
                     | (IslandType.keptOffFrozenRim(id) ? SKYLORE$OFF_RIM : 0)
-                    | (IslandType.keptOffCanopy(id) ? SKYLORE$OFF_CANOPY : 0));
+                    | (IslandType.keptOffCanopy(id) ? SKYLORE$OFF_CANOPY : 0)
+                    | (IslandType.keptOffTree(id) ? SKYLORE$OFF_TREE : 0));
             this.skylore$offBodies = off;
         }
         if (off != SKYLORE$LOOKED_UP) {
@@ -100,21 +104,25 @@ public abstract class PlacedFeatureMixin {
                 boolean typed = (off & SKYLORE$OFF_TYPED) != 0;
                 boolean rim = (off & SKYLORE$OFF_RIM) != 0;
                 boolean canopy = (off & SKYLORE$OFF_CANOPY) != 0;
-                if (typed || rim || canopy) {
+                boolean tree = (off & SKYLORE$OFF_TREE) != 0;
+                if (typed || rim || canopy || tree) {
                     int near = IslandType.typesNearChunk(origin.getX() >> 4, origin.getZ() >> 4);
                     typed &= (near & IslandType.LISTED_OFF_TYPES) != 0;
                     rim &= (near & 1 << IslandType.FROZEN) != 0;
                     canopy &= (near & 1 << IslandType.ROOTED) != 0;
+                    tree &= (near & 1 << IslandType.ROOTED) != 0;
                 }
-                if (cone || typed || rim || canopy) {
+                if (cone || typed || rim || canopy || tree) {
                     boolean offCone = cone;
                     boolean offTyped = typed;
                     boolean offRim = rim;
                     boolean offCanopy = canopy;
+                    boolean offTree = tree;
                     positions = positions.filter(p -> !(offCone && Volcano.onBodyAt(p.getX(), p.getZ()))
                             && !(offTyped && IslandType.keepsListedFeaturesOff(IslandType.bodyTypeAt(p.getX(), p.getZ())))
                             && !(offRim && IslandType.frozenRimAt(p.getX(), p.getZ()))
-                            && !(offCanopy && IslandType.underCanopyAt(p.getX(), p.getZ())));
+                            && !(offCanopy && IslandType.underCanopyAt(p.getX(), p.getY(), p.getZ()))
+                            && !(offTree && IslandType.underCanopyAt(p.getX(), p.getZ())));
                 }
             }
         }
