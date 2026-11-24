@@ -1,6 +1,7 @@
 package com.skylore.islands.worldgen;
 
 import com.skylore.islands.config.SkyloreConfig;
+import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
 
 import java.util.concurrent.CompletableFuture;
@@ -22,12 +23,38 @@ final class SharedIslandBuilds<T> {
     private final Function<IslandLayout, T> build;
 
     SharedIslandBuilds(Function<IslandLayout, T> build) {
+        this(build, true);
+    }
+
+    /**
+     * With {@code byGeneration} false, a build is kept across config changes that leave the layouts as they are (a
+     * type's chance, say): for results that depend on the layout and the island band alone.
+     */
+    SharedIslandBuilds(Function<IslandLayout, T> build, boolean byGeneration) {
         this.build = build;
+        this.byGeneration = byGeneration;
+    }
+
+    private final boolean byGeneration;
+
+    /**
+     * The world and every config value the layouts are made from, but not the config generation, which any change
+     * bumps (a type's chance, say).
+     */
+    static long layoutStamp() {
+        long h = CellularIslandDensityFunction.worldSeed() * 0x9E3779B97F4A7C15L ^ CellularIslandDensityFunction.layoutSalt();
+        h = h * 31 + SkyloreConfig.cellSize();
+        h = h * 31 + SkyloreConfig.minIslandAltitude();
+        h = h * 31 + SkyloreConfig.maxIslandAltitude();
+        h = h * 31 + SkyloreConfig.minIslandRadius();
+        h = h * 31 + SkyloreConfig.maxIslandRadius();
+        return h * 31 + SkyloreConfig.islandDensity();
     }
 
     /** The result for {@code l}: another thread's finished build, or a new one. */
     T get(IslandLayout l) {
-        long stamp = com.skylore.islands.worldgen.IslandLayout.columnStamp() * 31L + SkyloreConfig.generation();
+        long stamp = byGeneration ? com.skylore.islands.worldgen.IslandLayout.columnStamp() * 31L + SkyloreConfig.generation()
+                : layoutStamp();
         long h = (stamp ^ (((long) l.cellX << 32) ^ (l.cellZ & 0xFFFFFFFFL))) * 0x9E3779B97F4A7C15L;
         h ^= h >>> 29;
         int slot = (int) h & (SLOTS - 1);

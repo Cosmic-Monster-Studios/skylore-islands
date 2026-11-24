@@ -546,6 +546,15 @@ public final class FossilIsland {
             double gap = r + RIB_GAP;
             double full = march(x, z, wx, wz, RIB_EDGE_NORM) - r - 1.0;
             for (double reach = full; reach >= RIB_REACH_MIN; reach -= 2.0) {
+                // First whether the arc stays low enough, from the one column (cheap); then the rest.
+                double centre = underside(x + wx * reach, z + wz * reach);
+                if (Double.isNaN(centre)) {
+                    continue;
+                }
+                double roughDrop = y - (centre - gap);
+                if (roughDrop > 0.0 && (reach - roughDrop) * (reach - roughDrop) / (2.0 * reach) > RIB_RISE) {
+                    continue;
+                }
                 double under = underAcross(x + wx * reach, z + wz * reach, wz, -wx, r);
                 double inner = underside(x + wx * (reach - 2.0), z + wz * (reach - 2.0));
                 double outer = underside(x + wx * (reach + 2.0), z + wz * (reach + 2.0));
@@ -672,7 +681,7 @@ public final class FossilIsland {
         private double underside(double x, double z) {
             int cx = (int) Math.round(x);
             int cz = (int) Math.round(z);
-            return b.unders.computeIfAbsent(((long) cx << 32) ^ (cz & 0xFFFFFFFFL), k -> findUnderside(cx, cz));
+            return b.unders.computeIfAbsent(Body.columnKey(cx, cz), k -> findUnderside(cx, cz));
         }
 
         private double findUnderside(int cx, int cz) {
@@ -1151,8 +1160,16 @@ public final class FossilIsland {
             this.l = l;
         }
 
+        /**
+         * A map key for block column (x, z), mixed so its hash spreads: the plain packed key hashes to x ^ z, which puts
+         * every diagonal of nearby columns in one bucket.
+         */
+        static long columnKey(int x, int z) {
+            return (((long) x << 32) ^ (z & 0xFFFFFFFFL)) * 0x9E3779B97F4A7C15L;
+        }
+
         double[] at(int x, int z) {
-            double[] d = bodies.computeIfAbsent(((long) x << 32) ^ (z & 0xFFFFFFFFL), k -> {
+            double[] d = bodies.computeIfAbsent(columnKey(x, z), k -> {
                 double[] p = pureBody(l, x, z);
                 return p == null ? OFF : p;
             });
@@ -1160,7 +1177,7 @@ public final class FossilIsland {
         }
 
         boolean own(int x, int z) {
-            return owns.computeIfAbsent(((long) x << 32) ^ (z & 0xFFFFFFFFL), k -> ownHere(x, z));
+            return owns.computeIfAbsent(columnKey(x, z), k -> ownHere(x, z));
         }
 
         /** The other islands whose outlines, satellites or islets may reach this island's: found once. */
@@ -1185,7 +1202,9 @@ public final class FossilIsland {
             return true;
         }
 
-        private final Map<Long, Double> corners = new HashMap<>();
+        /** Corner densities per corner column, by row from the world's bottom; NaN where not yet worked out. */
+        private final Map<Long, double[]> corners = new HashMap<>();
+        private static final int ROWS = 64;
         /** The underside's lowest rock per column, as {@link Shape#underside} finds it. */
         final Map<Long, Double> unders = new HashMap<>();
 
@@ -1195,10 +1214,17 @@ public final class FossilIsland {
          * -1 off the outline and past the body's fade.
          */
         double density(int x, int y, int z) {
-            long key = ((long) (x >> 2) & 0x1FFFFF) << 42 | ((long) (y >> 3) & 0x1FFFFF) << 21 | ((long) (z >> 2) & 0x1FFFFF);
-            Double cached = corners.get(key);
-            if (cached != null) {
-                return cached;
+            int row = (y - WORLD_BOTTOM) >> 3;
+            if (row < 0 || row >= ROWS) {
+                return -1.0;
+            }
+            double[] column = corners.computeIfAbsent(columnKey(x, z), k -> {
+                double[] fresh = new double[ROWS];
+                Arrays.fill(fresh, Double.NaN);
+                return fresh;
+            });
+            if (!Double.isNaN(column[row])) {
+                return column[row];
             }
             double v = -1.0;
             double[] d = at(x, z);
@@ -1228,7 +1254,7 @@ public final class FossilIsland {
                     }
                 }
             }
-            corners.put(key, v);
+            column[row] = v;
             return v;
         }
 
@@ -1297,7 +1323,12 @@ public final class FossilIsland {
         return h ^ h >>> 33;
     }
 
-    private static final SharedIslandBuilds<Shape> SHARED = new SharedIslandBuilds<>(Shape::new);
+    /**
+     * The shapes, shared by every thread. A shape depends on the layout and the island band only, so it is kept across
+     * other config changes: it takes milliseconds to work out, and a changed chance would otherwise work every one out
+     * again.
+     */
+    private static final SharedIslandBuilds<Shape> SHARED = new SharedIslandBuilds<>(Shape::new, false);
 
     /** The island's shape, worked out once for every thread and kept on the layout. */
     static Shape shape(IslandLayout l) {
@@ -1316,8 +1347,31 @@ public final class FossilIsland {
      * which is still being decided.
      */
     public static boolean fits(IslandLayout l) {
-        return shape(l).fits;
+        if (l.typeShape instanceof Shape s) {
+            return s.fits;
+        }
+        long key = (SharedIslandBuilds.layoutStamp() * 31L
+                ^ (((long) l.cellX << 32) ^ (l.cellZ & 0xFFFFFFFFL))) * 0x9E3779B97F4A7C15L;
+        Boolean known = FITS.get(key);
+        if (known != null) {
+            return known;
+        }
+        boolean fits = shape(l).fits;
+        if (FITS.size() >= FITS_KEPT) {
+            FITS.clear();
+        }
+        FITS.put(key, fits);
+        return fits;
     }
+
+    /**
+     * Whether a fossil fits each island asked about lately, by world, layout config and cell: the type is worked out
+     * again on every new layout object and every config change, and the answer depends on neither, so the shape is not
+     * worked out again just for it once the shared one has been pushed out. Dropped whole past FITS_KEPT.
+     */
+    private static final java.util.concurrent.ConcurrentHashMap<Long, Boolean> FITS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final int FITS_KEPT = 1 << 16;
 
     // ---- terrain ---------------------------------------------------------------------------------------------
 
@@ -1722,6 +1776,7 @@ public final class FossilIsland {
     static void forgetShared() {
         SHARED.forget();
         SHARED_DECOR.forget();
+        FITS.clear();
     }
 
     /** The light engine for the room and the sockets, which also finds the gravel sites from its terrain. */

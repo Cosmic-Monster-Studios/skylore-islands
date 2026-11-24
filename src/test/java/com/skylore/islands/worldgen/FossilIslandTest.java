@@ -60,7 +60,13 @@ class FossilIslandTest {
         TerrainProbe.useSeed(TerrainProbe.SEED);
     }
 
+    private static List<IslandLayout> fossilCache;
+
+    /** Every fossil island in the test area, found once for the class: their shapes stay built on these layouts. */
     private static List<IslandLayout> fossils() {
+        if (fossilCache != null) {
+            return fossilCache;
+        }
         List<IslandLayout> out = new ArrayList<>();
         for (int cx = -HALF; cx < HALF; cx++) {
             for (int cz = -HALF; cz < HALF; cz++) {
@@ -70,6 +76,7 @@ class FossilIslandTest {
                 }
             }
         }
+        fossilCache = out;
         return out;
     }
 

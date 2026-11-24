@@ -23,6 +23,12 @@ class IslandTypeTest {
     private static final int[] TYPES = {IslandType.SHATTERED, IslandType.SPIRE, IslandType.GEODE, IslandType.FROZEN,
             IslandType.CAPSIZED, IslandType.HONEYCOMB, IslandType.FOSSIL, IslandType.ROOTED, IslandType.CASCADE};
 
+    /**
+     * Islands the tests that make the fossil certain look at, at most: each works out a fossil's whole shape (tens of
+     * milliseconds), so they take a bounded sample rather than every eligible island in the area.
+     */
+    private static final int FOSSIL_SAMPLE = 60;
+
     @BeforeEach
     void pack() {
         SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
@@ -141,6 +147,9 @@ class IslandTypeTest {
             }
             int held = 0;
             for (IslandLayout l : all) {
+                if (only == IslandType.FOSSIL && held >= FOSSIL_SAMPLE) {
+                    break;
+                }
                 if (!eligible(only, l) || !IslandCentre.ownsItsCentre(l)) {
                     continue;
                 }
@@ -321,7 +330,12 @@ class IslandTypeTest {
                 SkyloreConfig.setIslandTypeChanceOverride(type, type == only ? 1 : 0);
             }
             int kept = 0;
+            int fossilTried = 0;
             for (IslandLayout l : regularLayouts()) {
+                // A fossil candidate works its whole shape out: a bounded sample of the islands large enough for one.
+                if (only == IslandType.FOSSIL && l.baseRadius >= 70 && ++fossilTried > FOSSIL_SAMPLE) {
+                    break;
+                }
                 if (IslandType.candidate(l) != only) {
                     continue;
                 }
