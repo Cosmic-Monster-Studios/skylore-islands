@@ -309,7 +309,7 @@ public final class SpireIsland {
     }
 
     /** {@link #plainTop} at a block column, reading the warp directly. */
-    private static double plainTopAt(IslandLayout l, int x, int z) {
+    static double plainTopAt(IslandLayout l, int x, int z) {
         double n = Math.min(1.0, normDistAt(l, x, z));
         return plainTop(l, Math.cos(n * (Math.PI / 2.0)), IslandVolume.surfaceNoise2D(x, z), IslandSurface.topSurfaceNoise(x, z), x, z);
     }

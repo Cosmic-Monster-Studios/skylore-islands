@@ -11,8 +11,8 @@ import net.minecraft.world.level.levelgen.Heightmap;
 /**
  * Paints the blocks of the typed islands (see {@link IslandType}) over a freshly surfaced chunk: the top layers from
  * the top block down, a geode's chamber lining, a shattered island's crack walls, a capsized island's cliff, a honeycomb
- * island's tunnel lining and mouth patches, a fossil island's skull lining and bones, and the lowest blocks of each
- * column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's
+ * island's tunnel lining and mouth patches, a fossil island's skull lining and bones, the moss and rooted dirt round a
+ * rooted island's tree, and the lowest blocks of each column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's
  * {@code blockAt}), dispatched in {@link #blockFor}; this class only finds the columns and the blocks to replace.
  */
 public final class IslandTypeSurface {
@@ -33,6 +33,7 @@ public final class IslandTypeSurface {
             case IslandType.GEODE -> height >= 0 ? null
                     : depth >= 0 ? GeodeIsland.surfaceBlock(l, x, y, z, depth) : GeodeIsland.blockFor(l, x, y, z);
             case IslandType.SHATTERED -> height < 0 && depth < 0 ? ShatteredIsland.blockFor(l, x, y, z) : null;
+            case IslandType.ROOTED -> depth >= 0 ? RootedIsland.blockFor(l, x, y, z, depth) : null;
             default -> null;
         };
     }
@@ -42,6 +43,7 @@ public final class IslandTypeSurface {
         return switch (type) {
             case IslandType.FROZEN -> FrozenIsland.TOP_LAYERS;
             case IslandType.GEODE -> GeodeIsland.TOP_LAYERS;
+            case IslandType.ROOTED -> RootedIsland.TOP_LAYERS;
             default -> 0;
         };
     }

@@ -32,7 +32,7 @@ public abstract class PlacedFeatureMixin {
 
     /**
      * {@link #skylore$offBodies} bits: looked up, kept off volcano cones, kept off shattered and geode bodies, kept off
-     * frozen rims.
+     * frozen rims, kept off rooted canopies.
      */
     @Unique
     private static final byte SKYLORE$LOOKED_UP = 1;
@@ -42,6 +42,8 @@ public abstract class PlacedFeatureMixin {
     private static final byte SKYLORE$OFF_TYPED = 4;
     @Unique
     private static final byte SKYLORE$OFF_RIM = 8;
+    @Unique
+    private static final byte SKYLORE$OFF_CANOPY = 16;
 
     /**
      * Which island bodies this placed feature is kept off, as the bits above (0 not looked up yet). Placed features are
@@ -65,9 +67,10 @@ public abstract class PlacedFeatureMixin {
 
     /**
      * Surface lava lakes and geodes whose final position lies on a volcano's body are dropped there, and springs, lava
-     * lakes and geodes on a shattered or geode island's body, and ice spikes on a frozen island's rim; every other placed
-     * feature pays one byte read. The wrap sees the positions after every placement modifier has run. Springs and the
-     * rest kept off typed islands look positions up only in chunks near such an island.
+     * lakes and geodes on a shattered or geode island's body, ice spikes on a frozen island's rim, and trees and
+     * vegetation under a rooted island's canopy; every other placed feature pays one byte read. The wrap sees the
+     * positions after every placement modifier has run. Springs and the rest kept off typed islands look positions up
+     * only in chunks near such an island.
      */
     @WrapOperation(method = "placeWithContext",
             at = @At(value = "INVOKE", target = "Ljava/util/stream/Stream;forEach(Ljava/util/function/Consumer;)V"),
@@ -85,7 +88,8 @@ public abstract class PlacedFeatureMixin {
                     .map(r -> r.getKey((PlacedFeature) (Object) this)).orElse(null);
             off = (byte) (SKYLORE$LOOKED_UP | (Volcano.keepsOffCone(id) ? SKYLORE$OFF_CONE : 0)
                     | (IslandType.listedOffBody(id) ? SKYLORE$OFF_TYPED : 0)
-                    | (IslandType.keptOffFrozenRim(id) ? SKYLORE$OFF_RIM : 0));
+                    | (IslandType.keptOffFrozenRim(id) ? SKYLORE$OFF_RIM : 0)
+                    | (IslandType.keptOffCanopy(id) ? SKYLORE$OFF_CANOPY : 0));
             this.skylore$offBodies = off;
         }
         if (off != SKYLORE$LOOKED_UP) {
@@ -95,18 +99,22 @@ public abstract class PlacedFeatureMixin {
                 boolean cone = (off & SKYLORE$OFF_CONE) != 0;
                 boolean typed = (off & SKYLORE$OFF_TYPED) != 0;
                 boolean rim = (off & SKYLORE$OFF_RIM) != 0;
-                if (typed || rim) {
+                boolean canopy = (off & SKYLORE$OFF_CANOPY) != 0;
+                if (typed || rim || canopy) {
                     int near = IslandType.typesNearChunk(origin.getX() >> 4, origin.getZ() >> 4);
                     typed &= (near & IslandType.LISTED_OFF_TYPES) != 0;
                     rim &= (near & 1 << IslandType.FROZEN) != 0;
+                    canopy &= (near & 1 << IslandType.ROOTED) != 0;
                 }
-                if (cone || typed || rim) {
+                if (cone || typed || rim || canopy) {
                     boolean offCone = cone;
                     boolean offTyped = typed;
                     boolean offRim = rim;
+                    boolean offCanopy = canopy;
                     positions = positions.filter(p -> !(offCone && Volcano.onBodyAt(p.getX(), p.getZ()))
                             && !(offTyped && IslandType.keepsListedFeaturesOff(IslandType.bodyTypeAt(p.getX(), p.getZ())))
-                            && !(offRim && IslandType.frozenRimAt(p.getX(), p.getZ())));
+                            && !(offRim && IslandType.frozenRimAt(p.getX(), p.getZ()))
+                            && !(offCanopy && IslandType.underCanopyAt(p.getX(), p.getZ())));
                 }
             }
         }

@@ -96,4 +96,23 @@ class TerrainDebugCommandTest {
             SkyloreConfig.clearTestOverride();
         }
     }
+
+    /** The debug command lands over a rooted island's canopy, as it lands over a geode's dome. */
+    @Test
+    void debugLandsOverTheCanopy() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        try {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+            int[] hit = TerrainDebugCommand.findIslandOfType(com.skylore.islands.worldgen.IslandType.ROOTED, 0, 0,
+                    TerrainDebugCommand.TYPE_SEARCH_CELLS);
+            assertNotNull(hit, "a rooted island within " + TerrainDebugCommand.TYPE_SEARCH_CELLS + " cells");
+            var l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(hit[0], hit[2]);
+            assertNotNull(l);
+            assertTrue(com.skylore.islands.worldgen.IslandType.isRooted(l), "lands on a rooted island");
+            int canopyTop = com.skylore.islands.worldgen.RootedIsland.treeBox(l)[4];
+            assertTrue(hit[1] > canopyTop, "lands at " + hit[1] + ", the canopy's top at " + canopyTop);
+        } finally {
+            SkyloreConfig.clearTestOverride();
+        }
+    }
 }

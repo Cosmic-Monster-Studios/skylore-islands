@@ -243,6 +243,24 @@ public final class IslandType {
         return l != null && of(l) == FROZEN && FrozenIsland.spikeHangs(l, x, z);
     }
 
+    /**
+     * Whether the placed feature with this id stays off a rooted island's canopy: by name, so other mods' trees are kept
+     * off too, any whose path names a tree or ends in "_vegetation" (the vanilla forests' and mushroom fields' mixes).
+     */
+    public static boolean keptOffCanopy(net.minecraft.resources.ResourceLocation id) {
+        if (id == null) {
+            return false;
+        }
+        String path = id.getPath();
+        return path.contains("tree") || path.endsWith("_vegetation");
+    }
+
+    /** True when block column (x, z) is under a rooted island's canopy or within 2 blocks past it. */
+    public static boolean underCanopyAt(int x, int z) {
+        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return l != null && of(l) == ROOTED && RootedIsland.underCanopy(l, x, z);
+    }
+
     /** The type of the island whose main body holds block column (x, z); NONE over open void, islets and satellites. */
     public static int bodyTypeAt(int x, int z) {
         IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);

@@ -1,0 +1,815 @@
+package com.skylore.islands.worldgen;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.skylore.islands.config.SkyloreConfig;
+import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class RootedIslandTest {
+    private static final int HALF = 100;
+    /** Rooted islands the block-level tests walk, spread over the radius range. */
+    private static final int SAMPLE = 10;
+    private static final int[][] FACES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+
+    @BeforeAll
+    static void bootstrap() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
+    @BeforeEach
+    void pack() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        TerrainProbe.useSeed(TerrainProbe.SEED);
+    }
+
+    @AfterEach
+    void reset() {
+        SkyloreConfig.clearTestOverride();
+        for (int type = IslandType.SHATTERED; type <= IslandType.LAST; type++) {
+            SkyloreConfig.setIslandTypeChanceOverride(type, null);
+        }
+        TerrainProbe.useSeed(TerrainProbe.SEED);
+    }
+
+    private static List<IslandLayout> rootedCache;
+    private static List<IslandLayout> sampleCache;
+    private static final Map<Long, Terrain> TERRAIN = new HashMap<>();
+
+    /** Every rooted island in the test area, found once for the class: their shapes stay built on these layouts. */
+    private static List<IslandLayout> rooted() {
+        if (rootedCache != null) {
+            return rootedCache;
+        }
+        List<IslandLayout> out = new ArrayList<>();
+        for (int cx = -HALF; cx < HALF; cx++) {
+            for (int cz = -HALF; cz < HALF; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l != null && l.archetype >= 0 && IslandType.isRooted(l)) {
+                    out.add(l);
+                }
+            }
+        }
+        rootedCache = out;
+        return out;
+    }
+
+    /** SAMPLE rooted islands spread over the radius range, smallest and largest included. */
+    private static List<IslandLayout> sample() {
+        if (sampleCache != null) {
+            return sampleCache;
+        }
+        List<IslandLayout> all = new ArrayList<>(rooted());
+        assertTrue(all.size() >= SAMPLE, "rooted islands " + all.size());
+        all.sort((a, b) -> Integer.compare(a.baseRadius, b.baseRadius));
+        List<IslandLayout> out = new ArrayList<>();
+        for (int i = 0; i < SAMPLE; i++) {
+            out.add(all.get(i * (all.size() - 1) / (SAMPLE - 1)));
+        }
+        sampleCache = out;
+        return out;
+    }
+
+    private static String who(IslandLayout l) {
+        return "cell " + l.cellX + "," + l.cellZ + " radius " + l.baseRadius;
+    }
+
+    /** The island's terrain at block level, its density corners kept as they are worked out. */
+    private static Terrain terrain(IslandLayout l) {
+        return TERRAIN.computeIfAbsent(((long) l.cellX << 32) ^ (l.cellZ & 0xFFFFFFFFL), k -> new Terrain());
+    }
+
+    /** Terrain interpolated as the noise generator does it, between corners 4 apart across and 8 up. */
+    private static final class Terrain {
+        private final Map<Long, Double> corners = new HashMap<>();
+
+        private double corner(int x, int y, int z) {
+            return corners.computeIfAbsent(BlockPos.asLong(x, y, z), k -> TerrainProbe.corner(x, y, z));
+        }
+
+        boolean solid(int x, int y, int z) {
+            int x0 = Math.floorDiv(x, 4) * 4;
+            int z0 = Math.floorDiv(z, 4) * 4;
+            int y0 = TerrainProbe.MIN_Y + Math.floorDiv(y - TerrainProbe.MIN_Y, 8) * 8;
+            double tx = (x - x0) / 4.0;
+            double ty = (y - y0) / 8.0;
+            double tz = (z - z0) / 4.0;
+            double bottom = lerp(tz, lerp(tx, corner(x0, y0, z0), corner(x0 + 4, y0, z0)),
+                    lerp(tx, corner(x0, y0, z0 + 4), corner(x0 + 4, y0, z0 + 4)));
+            double top = lerp(tz, lerp(tx, corner(x0, y0 + 8, z0), corner(x0 + 4, y0 + 8, z0)),
+                    lerp(tx, corner(x0, y0 + 8, z0 + 4), corner(x0 + 4, y0 + 8, z0 + 4)));
+            return lerp(ty, bottom, top) > 0.0;
+        }
+
+        /** Highest solid block at or under {@code from}, down to {@code to}; Integer.MIN_VALUE for none. */
+        int topBelow(int x, int z, int from, int to) {
+            for (int y = from; y >= to; y--) {
+                if (solid(x, y, z)) {
+                    return y;
+                }
+            }
+            return Integer.MIN_VALUE;
+        }
+
+        /** Lowest solid block at or over {@code from}, up to {@code to}; Integer.MIN_VALUE for none. */
+        int lowestAbove(int x, int z, int from, int to) {
+            for (int y = from; y <= to; y++) {
+                if (solid(x, y, z)) {
+                    return y;
+                }
+            }
+            return Integer.MIN_VALUE;
+        }
+
+        private static double lerp(double t, double a, double b) {
+            return a + t * (b - a);
+        }
+    }
+
+    /** Highest tree block under the world top and the island's band; trunk 4 to 6 across and 30 to 50 tall over its base. */
+    @Test
+    void treeUnderCeiling() {
+        StringBuilder bad = new StringBuilder();
+        for (IslandLayout l : rooted()) {
+            int[] box = RootedIsland.treeBox(l);
+            double[] trunk = RootedIsland.trunk(l);
+            int base = (int) trunk[3];
+            int top = (int) trunk[4];
+            if (box[4] > 304 || box[4] > l.altitude + com.skylore.islands.worldgen.IslandLayout.Y_PAD_ABOVE) {
+                bad.append(who(l)).append(": top ").append(box[4]).append('\n');
+            }
+            int height = top - base + 1;
+            if (height < 30 || height > 50) {
+                bad.append(who(l)).append(": trunk ").append(height).append(" tall\n");
+            }
+            int mid = (base + top) / 2;
+            int cz = (int) Math.floor(trunk[1]);
+            int cx = (int) Math.floor(trunk[0]);
+            int acrossX = 0;
+            int acrossZ = 0;
+            for (int d = -8; d <= 8; d++) {
+                acrossX += isLog(RootedIsland.treeBlock(l, cx + d, mid, cz)) ? 1 : 0;
+                acrossZ += isLog(RootedIsland.treeBlock(l, cx, mid, cz + d)) ? 1 : 0;
+            }
+            if (acrossX < 4 || acrossX > 6 || acrossZ < 4 || acrossZ > 6) {
+                bad.append(who(l)).append(": trunk ").append(acrossX).append(" by ").append(acrossZ).append('\n');
+            }
+            if (RootedIsland.treeBlock(l, cx, top, cz) == null || RootedIsland.treeBlock(l, cx, base, cz) == null) {
+                bad.append(who(l)).append(": trunk cut\n");
+            }
+        }
+        assertTrue(rooted().size() >= SAMPLE, "rooted islands " + rooted().size());
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
+    private static boolean isLeaves(BlockState s) {
+        return s != null && s.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock;
+    }
+
+    private static boolean isLog(BlockState s) {
+        return s != null && s.hasProperty(net.minecraft.world.level.block.RotatedPillarBlock.AXIS);
+    }
+
+    /** The trunk's base is buried: every trunk column has ground at or over the base block. */
+    @Test
+    void trunkStandsInTheGround() {
+        StringBuilder bad = new StringBuilder();
+        for (IslandLayout l : sample()) {
+            Terrain t = terrain(l);
+            double[] trunk = RootedIsland.trunk(l);
+            int base = (int) trunk[3];
+            for (int x = (int) Math.floor(trunk[0] - 4); x <= trunk[0] + 4; x++) {
+                for (int z = (int) Math.floor(trunk[1] - 4); z <= trunk[1] + 4; z++) {
+                    if (RootedIsland.treeBlock(l, x, base, z) == null) {
+                        continue;
+                    }
+                    int ground = t.topBelow(x, z, base + 20, base - 20);
+                    if (ground < base) {
+                        bad.append(who(l)).append(": ground ").append(ground).append(" under base ").append(base)
+                                .append(" at ").append(x).append(',').append(z).append('\n');
+                    }
+                }
+            }
+        }
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
+    /**
+     * Every log and leaf over the tree's box joins the trunk's base through logs and leaves, face to face; the same blocks
+     * come out whether the box is asked block by block, chunk by chunk or in reverse order on a fresh layout.
+     */
+    @Test
+    void treeAllOfAPiece() {
+        StringBuilder bad = new StringBuilder();
+        for (IslandLayout l : sample()) {
+            int[] box = RootedIsland.treeBox(l);
+            Map<Long, BlockState> whole = new HashMap<>();
+            for (int x = box[0]; x <= box[3]; x++) {
+                for (int z = box[2]; z <= box[5]; z++) {
+                    for (int y = box[1]; y <= box[4]; y++) {
+                        BlockState s = RootedIsland.treeBlock(l, x, y, z);
+                        if (s != null) {
+                            whole.put(BlockPos.asLong(x, y, z), s);
+                        }
+                    }
+                }
+            }
+            Map<Long, BlockState> byChunk = new HashMap<>();
+            for (int cx = box[0] >> 4; cx <= box[3] >> 4; cx++) {
+                for (int cz = box[2] >> 4; cz <= box[5] >> 4; cz++) {
+                    int[] list = RootedIsland.treeInChunk(l, cx, cz);
+                    for (int i = 0; i < list.length; i += 4) {
+                        assertEquals(cx, list[i] >> 4);
+                        assertEquals(cz, list[i + 2] >> 4);
+                        byChunk.put(BlockPos.asLong(list[i], list[i + 1], list[i + 2]), RootedIsland.stateFor(l, list[i + 3]));
+                    }
+                }
+            }
+            assertEquals(whole, byChunk, "by chunk on " + who(l));
+            IslandLayout fresh = com.skylore.islands.worldgen.IslandLayout.layoutForCell(l.cellX, l.cellZ,
+                    SkyloreConfig.cellSize(), SkyloreConfig.minIslandAltitude(), SkyloreConfig.maxIslandAltitude(),
+                    SkyloreConfig.minIslandRadius(), SkyloreConfig.maxIslandRadius());
+            fresh.typeShape = null;
+            RootedIsland.forgetShapes();
+            Map<Long, BlockState> reversed = new HashMap<>();
+            for (int x = box[3]; x >= box[0]; x--) {
+                for (int z = box[5]; z >= box[2]; z--) {
+                    for (int y = box[4]; y >= box[1]; y--) {
+                        BlockState s = RootedIsland.treeBlock(fresh, x, y, z);
+                        if (s != null) {
+                            reversed.put(BlockPos.asLong(x, y, z), s);
+                        }
+                    }
+                }
+            }
+            assertEquals(whole, reversed, "reversed on " + who(l));
+
+            double[] trunk = RootedIsland.trunk(l);
+            long start = BlockPos.asLong((int) Math.floor(trunk[0]), (int) trunk[3], (int) Math.floor(trunk[1]));
+            assertTrue(whole.containsKey(start), "no trunk base on " + who(l));
+            Set<Long> seen = new HashSet<>();
+            ArrayDeque<Long> queue = new ArrayDeque<>();
+            seen.add(start);
+            queue.add(start);
+            while (!queue.isEmpty()) {
+                long p = queue.poll();
+                for (int[] f : FACES) {
+                    long n = BlockPos.asLong(BlockPos.getX(p) + f[0], BlockPos.getY(p) + f[1], BlockPos.getZ(p) + f[2]);
+                    BlockState s = whole.get(n);
+                    if (s != null && !s.is(Blocks.SHROOMLIGHT) && seen.add(n)) {
+                        queue.add(n);
+                    }
+                }
+            }
+            long leaves = whole.values().stream().filter(s -> isLeaves(s)).count();
+            long logs = whole.values().stream().filter(RootedIslandTest::isLog).count();
+            int loose = whole.size() - 1 - seen.size();
+            if (loose != 0) {
+                bad.append(who(l)).append(": ").append(loose).append(" loose of ").append(whole.size()).append('\n');
+            }
+            if (leaves < 300 || logs < 500) {
+                bad.append(who(l)).append(": leaves ").append(leaves).append(" logs ").append(logs).append('\n');
+            }
+            for (BlockState s : whole.values()) {
+                if (isLeaves(s)) {
+                    assertTrue(s.getValue(net.minecraft.world.level.block.LeavesBlock.PERSISTENT), "leaves decay");
+                }
+            }
+        }
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
+    /**
+     * Every tree, path, step and strand column is one of the island's own; every leaf column is within the canopy's
+     * radius of the trunk.
+     */
+    @Test
+    void treeAndRootsOnIslandColumns() {
+        StringBuilder bad = new StringBuilder();
+        for (IslandLayout l : sample()) {
+            int[] box = RootedIsland.treeBox(l);
+            double[] trunk = RootedIsland.trunk(l);
+            double canopy = RootedIsland.canopyRadius(l);
+            assertTrue(canopy <= Math.min(22.0, 0.4 * l.baseRadius) + 1e-9, "canopy " + canopy);
+            for (int x = box[0]; x <= box[3]; x++) {
+                for (int z = box[2]; z <= box[5]; z++) {
+                    boolean any = false;
+                    boolean leaf = false;
+                    for (int y = box[1]; y <= box[4]; y++) {
+                        BlockState s = RootedIsland.treeBlock(l, x, y, z);
+                        any |= s != null;
+                        leaf |= s != null && isLeaves(s);
+                    }
+                    if (any && !own(l, x, z)) {
+                        bad.append(who(l)).append(": tree off the island at ").append(x).append(',').append(z).append('\n');
+                    }
+                    if (leaf && Math.hypot(x + 0.5 - trunk[0], z + 0.5 - trunk[1]) > canopy) {
+                        bad.append(who(l)).append(": leaf past the canopy at ").append(x).append(',').append(z).append('\n');
+                    }
+                    if (RootedIsland.stepTop(l, x, z) != Integer.MIN_VALUE && !own(l, x, z)) {
+                        bad.append(who(l)).append(": step off the island\n");
+                    }
+                }
+            }
+            for (int[] path : RootedIsland.rootPaths(l)) {
+                for (int i = 0; i < path.length; i += 2) {
+                    if (!own(l, path[i], path[i + 1])) {
+                        bad.append(who(l)).append(": path off the island at ").append(path[i]).append(',')
+                                .append(path[i + 1]).append('\n');
+                    }
+                }
+            }
+            for (int[] c : strandColumns(l)) {
+                if (!own(l, c[0], c[1])) {
+                    bad.append(who(l)).append(": strand off the island\n");
+                }
+            }
+        }
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
+    private static boolean own(IslandLayout l, int x, int z) {
+        IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return at != null && at.cellX == l.cellX && at.cellZ == l.cellZ;
+    }
+
+    /** Every column with a strand: under the canopy or on a path. */
+    private static List<int[]> strandColumns(IslandLayout l) {
+        List<int[]> out = new ArrayList<>();
+        Set<Long> done = new HashSet<>();
+        int[] sq = RootedIsland.canopySquare(l);
+        for (int x = sq[0]; x <= sq[2]; x++) {
+            for (int z = sq[1]; z <= sq[3]; z++) {
+                if (done.add(com.skylore.islands.worldgen.IslandLayout.packedXZ(x, z)) && RootedIsland.strandLength(l, x, z) > 0) {
+                    out.add(new int[] {x, z});
+                }
+            }
+        }
+        for (int[] path : RootedIsland.rootPaths(l)) {
+            for (int i = 0; i < path.length; i += 2) {
+                if (done.add(com.skylore.islands.worldgen.IslandLayout.packedXZ(path[i], path[i + 1]))
+                        && RootedIsland.strandLength(l, path[i], path[i + 1]) > 0) {
+                    out.add(new int[] {path[i], path[i + 1]});
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 5 to 8 paths, each a chain of columns side by side from beside the trunk out to the island's outline. */
+    @Test
+    void rootsReachTheRim() {
+        StringBuilder bad = new StringBuilder();
+        for (IslandLayout l : rooted()) {
+            int[][] paths = RootedIsland.rootPaths(l);
+            if (paths.length < 5 || paths.length > 8) {
+                bad.append(who(l)).append(": ").append(paths.length).append(" paths\n");
+            }
+            double[] trunk = RootedIsland.trunk(l);
+            for (int[] path : paths) {
+                if (path.length < 2) {
+                    bad.append(who(l)).append(": empty path\n");
+                    continue;
+                }
+                if (!besideTrunk(l, path[0], path[1])) {
+                    bad.append(who(l)).append(": path starts away from the trunk at ").append(path[0]).append(',')
+                            .append(path[1]).append('\n');
+                }
+                for (int i = 2; i < path.length; i += 2) {
+                    if (Math.abs(path[i] - path[i - 2]) + Math.abs(path[i + 1] - path[i - 1]) != 1) {
+                        bad.append(who(l)).append(": path broken at ").append(path[i]).append(',').append(path[i + 1])
+                                .append('\n');
+                        break;
+                    }
+                    assertTrue(RootedIsland.rootPathAt(l, path[i], path[i + 1]));
+                }
+                int ex = path[path.length - 2];
+                int ez = path[path.length - 1];
+                boolean atOutline = !own(l, ex + 1, ez) || !own(l, ex - 1, ez) || !own(l, ex, ez + 1) || !own(l, ex, ez - 1);
+                if (!atOutline) {
+                    bad.append(who(l)).append(": path ends inside at ").append(ex).append(',').append(ez).append('\n');
+                }
+                // The outline is the island's own edge, out near its radius, or where another island's columns begin.
+                double n = normDist(l, ex, ez);
+                boolean neighbour = otherIsland(l, ex + 1, ez) || otherIsland(l, ex - 1, ez) || otherIsland(l, ex, ez + 1)
+                        || otherIsland(l, ex, ez - 1);
+                if (n < 0.85 && !neighbour) {
+                    bad.append(who(l)).append(": path ends at ").append(String.format("%.2f", n)).append(" of the radius, ")
+                            .append((int) Math.hypot(ex + 0.5 - trunk[0], ez + 0.5 - trunk[1])).append(" long\n");
+                }
+            }
+        }
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
+    private static boolean otherIsland(IslandLayout l, int x, int z) {
+        IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return at != null && !(at.cellX == l.cellX && at.cellZ == l.cellZ);
+    }
+
+    private static double normDist(IslandLayout l, int x, int z) {
+        double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
+        double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
+        double dx = wx - l.centerX;
+        double dz = wz - l.centerZ;
+        return Math.hypot(dx, dz) / Volcano.effectiveRadius(l, Math.atan2(dz, dx));
+    }
+
+    private static boolean besideTrunk(IslandLayout l, int x, int z) {
+        double[] t = RootedIsland.trunk(l);
+        int base = (int) t[3];
+        return isLog(RootedIsland.treeBlock(l, x + 1, base, z)) || isLog(RootedIsland.treeBlock(l, x - 1, base, z))
+                || isLog(RootedIsland.treeBlock(l, x, base, z + 1)) || isLog(RootedIsland.treeBlock(l, x, base, z - 1));
+    }
+
+    /**
+     * Strands are 15 to 40 long, and every strand's and rim root's lowest block stays 4 over the bottom of the island's
+     * band, which bounds random ticks and the chunk's band.
+     */
+    @Test
+    void strandsInBand() {
+        StringBuilder bad = new StringBuilder();
+        int strands = 0;
+        for (IslandLayout l : sample()) {
+            Terrain t = terrain(l);
+            int floor = l.altitude - com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW + 4;
+            List<int[]> columns = strandColumns(l);
+            if (columns.size() < 20) {
+                bad.append(who(l)).append(": ").append(columns.size()).append(" strands\n");
+            }
+            for (int[] c : columns) {
+                int len = RootedIsland.strandLength(l, c[0], c[1]);
+                if (len < 15 || len > 40) {
+                    bad.append(who(l)).append(": strand ").append(len).append('\n');
+                }
+                int lowest = t.lowestAbove(c[0], c[1], l.altitude - 200, l.altitude + 80);
+                if (lowest == Integer.MIN_VALUE) {
+                    continue;
+                }
+                strands++;
+                int bottom = RootedIsland.rootsBottom(l, c[0], c[1], lowest, TerrainProbe.MIN_Y);
+                if (bottom < floor || bottom <= TerrainProbe.MIN_Y) {
+                    bad.append(who(l)).append(": strand bottom ").append(bottom).append(" under ").append(floor).append('\n');
+                }
+            }
+        }
+        assertTrue(strands > 200, "strands " + strands);
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
+    /**
+     * Every strand and every root under a path's rim column hangs from island rock, one block under the next: the block
+     * it hangs from is solid at block level, and every root block is open air before it goes in.
+     */
+    @Test
+    void rootsHangFromRock() {
+        StringBuilder bad = new StringBuilder();
+        int rim = 0;
+        int hanging = 0;
+        for (IslandLayout l : sample()) {
+            Terrain t = terrain(l);
+            List<int[]> columns = new ArrayList<>(strandColumns(l));
+            for (int[] path : RootedIsland.rootPaths(l)) {
+                for (int i = 0; i < path.length; i += 2) {
+                    if (RootedIsland.rimRoots(l, path[i], path[i + 1]) > 0) {
+                        columns.add(new int[] {path[i], path[i + 1]});
+                        rim++;
+                    }
+                }
+            }
+            for (int[] c : columns) {
+                int lowest = t.lowestAbove(c[0], c[1], l.altitude - 200, l.altitude + 80);
+                if (lowest == Integer.MIN_VALUE) {
+                    continue;
+                }
+                int bottom = RootedIsland.rootsBottom(l, c[0], c[1], lowest, TerrainProbe.MIN_Y);
+                // The block it hangs from is rock with rock over it or beside it, not a lone speck.
+                boolean held = t.solid(c[0], lowest + 1, c[1]) || t.solid(c[0] + 1, lowest, c[1]) || t.solid(c[0] - 1, lowest, c[1])
+                        || t.solid(c[0], lowest, c[1] + 1) || t.solid(c[0], lowest, c[1] - 1);
+                if (!held) {
+                    bad.append(who(l)).append(": roots hang from a speck at ").append(c[0]).append(',').append(lowest)
+                            .append(',').append(c[1]).append('\n');
+                }
+                for (int y = lowest - 1; y >= bottom; y--) {
+                    hanging++;
+                    if (t.solid(c[0], y, c[1])) {
+                        bad.append(who(l)).append(": root in rock at ").append(c[0]).append(',').append(y).append(',')
+                                .append(c[1]).append('\n');
+                        break;
+                    }
+                }
+            }
+        }
+        assertTrue(rim > 50, "rim roots " + rim);
+        assertTrue(hanging > 2000, "hanging roots " + hanging);
+        assertTrue(bad.length() == 0, bad.toString());
+        // A hanging root survives under a mangrove root, which is sturdy underneath.
+        assertTrue(Blocks.MANGROVE_ROOTS.defaultBlockState().isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO,
+                Direction.DOWN));
+    }
+
+    /**
+     * The hollow is open at block level and lit: one cache on its floor, with solid under it; the floor's open blocks have
+     * block light from the shroomlight (sky light left out); and the way in through the doorway is open and climbs at
+     * most a block at a time from the ground outside, up the steps where the ground falls away.
+     */
+    @Test
+    void hollowLitWithOneCache() {
+        StringBuilder bad = new StringBuilder();
+        for (IslandLayout l : sample()) {
+            Terrain t = terrain(l);
+            RootedIsland.Shape s = RootedIsland.shape(l);
+            int[] cache = RootedIsland.hollowFloor(l);
+            assertTrue(RootedIsland.inHollow(l, cache[0], cache[1] + 1, cache[2]), "cache outside the hollow on " + who(l));
+            if (!solidAt(l, t, cache[0], cache[1], cache[2])) {
+                bad.append(who(l)).append(": nothing under the cache\n");
+            }
+            List<int[]> open = new ArrayList<>();
+            for (int x = s.hollowX - 3; x <= s.hollowX + 3; x++) {
+                for (int z = s.hollowZ - 3; z <= s.hollowZ + 3; z++) {
+                    for (int y = s.floorY + 1; y <= s.floorY + RootedIsland.HOLLOW; y++) {
+                        if (RootedIsland.inHollow(l, x, y, z)) {
+                            open.add(new int[] {x, y, z});
+                            if (solidAt(l, t, x, y, z)) {
+                                bad.append(who(l)).append(": hollow filled at ").append(x).append(',').append(y).append(',')
+                                        .append(z).append('\n');
+                            }
+                        }
+                    }
+                }
+            }
+            assertEquals(3 * 3 * 4, open.size(), "hollow and doorway blocks on " + who(l));
+            // Block light from the shroomlight through the open blocks round the hollow.
+            Map<Long, Integer> light = new HashMap<>();
+            ArrayDeque<int[]> queue = new ArrayDeque<>();
+            light.put(BlockPos.asLong(s.hollowX, s.floorY + RootedIsland.HOLLOW + 1, s.hollowZ), 15);
+            assertTrue(RootedIsland.treeBlock(l, s.hollowX, s.floorY + RootedIsland.HOLLOW + 1, s.hollowZ).is(Blocks.SHROOMLIGHT));
+            queue.add(new int[] {s.hollowX, s.floorY + RootedIsland.HOLLOW + 1, s.hollowZ, 15});
+            while (!queue.isEmpty()) {
+                int[] p = queue.poll();
+                if (p[3] <= 1) {
+                    continue;
+                }
+                for (int[] f : FACES) {
+                    int x = p[0] + f[0];
+                    int y = p[1] + f[1];
+                    int z = p[2] + f[2];
+                    long k = BlockPos.asLong(x, y, z);
+                    if (Math.abs(x - s.hollowX) > 8 || Math.abs(z - s.hollowZ) > 8 || solidAt(l, t, x, y, z)
+                            || light.getOrDefault(k, 0) >= p[3] - 1) {
+                        continue;
+                    }
+                    light.put(k, p[3] - 1);
+                    queue.add(new int[] {x, y, z, p[3] - 1});
+                }
+            }
+            for (int[] o : open) {
+                if (solidAt(l, t, o[0], o[1] - 1, o[2]) && light.getOrDefault(BlockPos.asLong(o[0], o[1], o[2]), 0) < 1) {
+                    bad.append(who(l)).append(": dark floor at ").append(o[0]).append(',').append(o[1]).append(',')
+                            .append(o[2]).append('\n');
+                }
+            }
+            // Walk in from outside along the doorway's middle: each column's top a block at most over the last, two open
+            // blocks over it.
+            int prev = Integer.MIN_VALUE;
+            for (int along = 9; along >= 0; along--) {
+                int x = s.hollowX + along * s.doorX;
+                int z = s.hollowZ + along * s.doorZ;
+                int top = along <= 2 ? s.floorY : Math.max(t.topBelow(x, z, s.floorY + 6, s.floorY - 30),
+                        RootedIsland.stepTop(l, x, z));
+                if (prev != Integer.MIN_VALUE && top > prev + 1) {
+                    bad.append(who(l)).append(": a ").append(top - prev).append("-block climb ").append(along)
+                            .append(" out\n");
+                }
+                if (solidAt(l, t, x, top + 1, z) || solidAt(l, t, x, top + 2, z)) {
+                    bad.append(who(l)).append(": no headroom ").append(along).append(" out\n");
+                }
+                if (along >= 3 && RootedIsland.rootOnTop(l, x, z)) {
+                    bad.append(who(l)).append(": a root on top in the doorway's lane\n");
+                }
+                prev = top;
+            }
+        }
+        assertTrue(bad.length() == 0, bad.toString());
+        assertEquals("skylore_islands:chests/rooted_cache", RootedIsland.ROOTED_CACHE_LOOT.location().toString());
+        assertEquals(5, SkyCaches.KIND_ROOTED);
+    }
+
+    /** On every rooted island in the area, no terrain stands in the hollow or its doorway, and its floor is solid. */
+    @Test
+    void hollowOpenOnEveryIsland() {
+        StringBuilder bad = new StringBuilder();
+        for (IslandLayout l : rooted()) {
+            Terrain t = new Terrain();
+            RootedIsland.Shape s = RootedIsland.shape(l);
+            for (int x = s.hollowX - 3; x <= s.hollowX + 3; x++) {
+                for (int z = s.hollowZ - 3; z <= s.hollowZ + 3; z++) {
+                    if (!RootedIsland.inHollow(l, x, s.floorY + 1, z)) {
+                        continue;
+                    }
+                    if (!solidAt(l, t, x, s.floorY, z)) {
+                        bad.append(who(l)).append(": open floor at ").append(x).append(',').append(z).append('\n');
+                    }
+                    for (int y = s.floorY + 1; y <= s.floorY + RootedIsland.HOLLOW; y++) {
+                        if (t.solid(x, y, z)) {
+                            bad.append(who(l)).append(": hollow filled at ").append(x).append(',').append(y).append(',')
+                                    .append(z).append('\n');
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
+    /** Terrain or a tree block at (x, y, z). */
+    private static boolean solidAt(IslandLayout l, Terrain t, int x, int y, int z) {
+        return t.solid(x, y, z) || RootedIsland.treeBlock(l, x, y, z) != null;
+    }
+
+    @Test
+    void lootTableNamesRealItems() throws Exception {
+        try (InputStream in = RootedIslandTest.class.getResourceAsStream(
+                "/data/skylore_islands/loot_table/chests/rooted_cache.json")) {
+            assertNotNull(in);
+            JsonObject root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
+            assertEquals("minecraft:chest", root.get("type").getAsString());
+            int items = 0;
+            for (JsonElement pool : root.getAsJsonArray("pools")) {
+                for (JsonElement entry : pool.getAsJsonObject().getAsJsonArray("entries")) {
+                    JsonObject e = entry.getAsJsonObject();
+                    if (!e.get("type").getAsString().equals("minecraft:item")) {
+                        continue;
+                    }
+                    String name = e.get("name").getAsString();
+                    assertTrue(BuiltInRegistries.ITEM.containsKey(ResourceLocation.parse(name)), name);
+                    items++;
+                }
+            }
+            assertTrue(items >= 8);
+        }
+    }
+
+    /**
+     * Trees and vegetation (by name, other mods' included) are kept off the canopy's reach, grass and flowers are not;
+     * the reach covers the canopy and ends 2 past it.
+     */
+    @Test
+    void noOtherTreesUnderCanopy() {
+        for (String id : new String[] {"minecraft:trees_plains", "minecraft:dark_forest_vegetation",
+                "minecraft:mangrove_vegetation", "biomesoplenty:trees_maple"}) {
+            assertTrue(IslandType.keptOffCanopy(ResourceLocation.parse(id)), id);
+        }
+        for (String id : new String[] {"minecraft:patch_grass_plain", "minecraft:flower_default", "skylore_islands:island_decor"}) {
+            assertFalse(IslandType.keptOffCanopy(ResourceLocation.parse(id)), id);
+        }
+        assertFalse(IslandType.keptOffCanopy(null));
+        for (IslandLayout l : sample()) {
+            double[] trunk = RootedIsland.trunk(l);
+            double canopy = RootedIsland.canopyRadius(l);
+            for (int a = 0; a < 16; a++) {
+                double angle = a * Math.PI / 8;
+                for (double d = 0; d <= canopy + 5; d += 0.5) {
+                    int x = (int) Math.floor(trunk[0] + d * Math.cos(angle));
+                    int z = (int) Math.floor(trunk[1] + d * Math.sin(angle));
+                    double r = Math.hypot(x + 0.5 - trunk[0], z + 0.5 - trunk[1]);
+                    if (r <= canopy) {
+                        assertTrue(IslandType.underCanopyAt(x, z), "not under the canopy at " + r + " on " + who(l));
+                    } else if (r > canopy + 2) {
+                        assertFalse(IslandType.underCanopyAt(x, z), "under the canopy at " + r + " on " + who(l));
+                    }
+                }
+            }
+        }
+        // Ordinary islands have no canopy.
+        IslandLayout plain = TerrainProbe.findLayout(i -> !i.mega && IslandType.of(i) == IslandType.NONE && i.baseRadius > 60, 20);
+        long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(plain.centerX, plain.centerZ);
+        assertFalse(IslandType.underCanopyAt((int) c[0], (int) c[1]));
+    }
+
+    /** The tree takes air, snow layers, leaves and vanilla plants only: never fluid, ground, logs or blocks with contents. */
+    @Test
+    void treeReplacesOnlyOpenOrPlants() {
+        for (BlockState s : new BlockState[] {Blocks.AIR.defaultBlockState(), Blocks.SNOW.defaultBlockState(),
+                Blocks.OAK_LEAVES.defaultBlockState(), Blocks.SHORT_GRASS.defaultBlockState(), Blocks.POPPY.defaultBlockState(),
+                Blocks.TALL_GRASS.defaultBlockState(), Blocks.OAK_SAPLING.defaultBlockState(), Blocks.FERN.defaultBlockState()}) {
+            assertTrue(RootedIsland.treeReplaces(s), s.toString());
+        }
+        for (BlockState s : new BlockState[] {Blocks.WATER.defaultBlockState(), Blocks.LAVA.defaultBlockState(),
+                Blocks.STONE.defaultBlockState(), Blocks.DIRT.defaultBlockState(), Blocks.GRASS_BLOCK.defaultBlockState(),
+                Blocks.OAK_LOG.defaultBlockState(), Blocks.CHEST.defaultBlockState(), Blocks.SEAGRASS.defaultBlockState(),
+                Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.BEE_NEST.defaultBlockState(),
+                Blocks.OAK_LEAVES.defaultBlockState().setValue(net.minecraft.world.level.block.LeavesBlock.WATERLOGGED, true)}) {
+            assertFalse(RootedIsland.treeReplaces(s), s.toString());
+        }
+    }
+
+    /**
+     * Paint is a pure function of the layout and the block: the same in any order and from a fresh layout object. Moss and
+     * rooted dirt lie under the canopy, rooted dirt on every path's top block, nothing past the canopy off the paths.
+     */
+    @Test
+    void paintIsPerBlock() {
+        int moss = 0;
+        int dirt = 0;
+        for (IslandLayout l : sample()) {
+            double[] trunk = RootedIsland.trunk(l);
+            double canopy = RootedIsland.canopyRadius(l);
+            int y = l.altitude + 40;
+            Map<Long, BlockState> forward = new HashMap<>();
+            int r = (int) canopy + 6;
+            int cx = (int) Math.floor(trunk[0]);
+            int cz = (int) Math.floor(trunk[1]);
+            for (int x = cx - r; x <= cx + r; x++) {
+                for (int z = cz - r; z <= cz + r; z++) {
+                    for (int depth = 0; depth < RootedIsland.TOP_LAYERS; depth++) {
+                        BlockState s = RootedIsland.blockFor(l, x, y - depth, z, depth);
+                        if (s != null) {
+                            forward.put(BlockPos.asLong(x, y - depth, z), s);
+                            moss += s.is(Blocks.MOSS_BLOCK) ? 1 : 0;
+                            dirt += s.is(Blocks.ROOTED_DIRT) ? 1 : 0;
+                        }
+                        boolean path = RootedIsland.rootPathAt(l, x, z);
+                        if (path && depth == 0) {
+                            assertTrue(s != null && s.is(Blocks.ROOTED_DIRT), "path top not rooted dirt on " + who(l));
+                        }
+                        if (!path && Math.hypot(x + 0.5 - trunk[0], z + 0.5 - trunk[1]) > canopy) {
+                            assertEquals(null, s, "paint past the canopy on " + who(l));
+                        }
+                    }
+                }
+            }
+            IslandLayout fresh = com.skylore.islands.worldgen.IslandLayout.layoutForCell(l.cellX, l.cellZ,
+                    SkyloreConfig.cellSize(), SkyloreConfig.minIslandAltitude(), SkyloreConfig.maxIslandAltitude(),
+                    SkyloreConfig.minIslandRadius(), SkyloreConfig.maxIslandRadius());
+            fresh.typeShape = null;
+            Map<Long, BlockState> backward = new HashMap<>();
+            for (int x = cx + r; x >= cx - r; x--) {
+                for (int z = cz + r; z >= cz - r; z--) {
+                    for (int depth = RootedIsland.TOP_LAYERS - 1; depth >= 0; depth--) {
+                        BlockState s = RootedIsland.blockFor(fresh, x, y - depth, z, depth);
+                        if (s != null) {
+                            backward.put(BlockPos.asLong(x, y - depth, z), s);
+                        }
+                    }
+                }
+            }
+            assertEquals(forward, backward, who(l));
+        }
+        assertTrue(moss > 1000, "moss " + moss);
+        assertTrue(dirt > 1000, "rooted dirt " + dirt);
+    }
+
+    /** Shape build cost per island, for the record. */
+    @Test
+    void shapeBuildCost() {
+        List<IslandLayout> all = rooted();
+        long worst = 0;
+        long total = 0;
+        int blocks = 0;
+        for (IslandLayout l : all) {
+            l.typeShape = null;
+        }
+        RootedIsland.forgetShapes();
+        for (IslandLayout l : all) {
+            long start = System.nanoTime();
+            RootedIsland.treeBox(l);
+            long took = System.nanoTime() - start;
+            worst = Math.max(worst, took);
+            total += took;
+            blocks = Math.max(blocks, RootedIsland.shape(l).tree.size());
+        }
+        System.out.printf("rooted shapes: %d islands, mean %.2f ms, worst %.2f ms, most tree blocks %d%n", all.size(),
+                total / 1e6 / all.size(), worst / 1e6, blocks);
+    }
+}

@@ -45,6 +45,7 @@ public final class SkyCaches {
     private static final int KIND_SATELLITE = 2;
     private static final int KIND_SPIRE = 3;
     public static final int KIND_HONEYCOMB = 4;
+    public static final int KIND_ROOTED = 5;
     /** Cache sits this far under the island surface. */
     private static final int BURY_DEPTH = 3;
     /** Unwarp must land within this many blocks of the warped centre (squared, x1000). */

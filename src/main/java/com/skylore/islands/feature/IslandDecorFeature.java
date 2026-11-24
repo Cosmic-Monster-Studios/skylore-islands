@@ -9,12 +9,14 @@ import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.IslandType;
+import com.skylore.islands.worldgen.RootedIsland;
 import com.skylore.islands.worldgen.SkyCaches;
 import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.VolcanoSurface;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
@@ -29,6 +31,7 @@ import net.minecraft.world.level.block.entity.BeehiveBlockEntity;
 import net.minecraft.world.level.block.entity.BrushableBlockEntity;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
@@ -180,7 +183,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
     // ---- typed islands ---------------------------------------------------------------------------------------
 
     /** Bit {@code 1 << type} for each type whose islands this feature decorates here. */
-    private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL;
+    private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL | 1 << IslandType.ROOTED;
 
     /**
      * The decoration of the typed islands reaching this chunk, each by its own type. Nothing to do, after one compare,
@@ -197,6 +200,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             placed |= switch (IslandType.of(l)) {
                 case IslandType.HONEYCOMB -> placeHoneycomb(level, l, chunkX, chunkZ);
                 case IslandType.FOSSIL -> placeFossil(level, l, chunkX, chunkZ);
+                case IslandType.ROOTED -> placeRooted(level, l, chunkX, chunkZ);
                 default -> false;
             };
         }
@@ -296,6 +300,157 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             }
         }
         return placed;
+    }
+
+    /**
+     * A rooted island's tree, roots and cache inside this chunk, in that order. The tree takes only air, snow layers,
+     * leaves and vanilla plants, and its hollow is cleared of plants. Each path column gets a mangrove root on its top
+     * block, and roots under its lowest block on the rim; strands of mangrove roots tipped with hanging roots hang from
+     * the lowest block of their columns, through air only. Mangrove roots step up from the ground to the hollow's doorway.
+     * Heights come from the chunk: the ground under the surface heightmap and each column's lowest block.
+     */
+    private static boolean placeRooted(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int chunkX,
+            int chunkZ) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = false;
+        int[] tree = RootedIsland.treeInChunk(l, chunkX, chunkZ);
+        for (int i = 0; i < tree.length; i += 4) {
+            pos.set(tree[i], tree[i + 1], tree[i + 2]);
+            BlockState there = level.getBlockState(pos);
+            if (RootedIsland.treeReplaces(there)) {
+                replacePlant(level, pos, there, RootedIsland.stateFor(l, tree[i + 3]));
+                placed = true;
+            }
+        }
+        int[] hollow = RootedIsland.hollowBlocks(l);
+        for (int i = 0; i < hollow.length; i += 3) {
+            if (hollow[i] >> 4 != chunkX || hollow[i + 2] >> 4 != chunkZ) {
+                continue;
+            }
+            pos.set(hollow[i], hollow[i + 1], hollow[i + 2]);
+            BlockState there = level.getBlockState(pos);
+            if (!there.isAir() && RootedIsland.treeReplaces(there)) {
+                replacePlant(level, pos, there, Blocks.AIR.defaultBlockState());
+            }
+        }
+        BlockState root = Blocks.MANGROVE_ROOTS.defaultBlockState();
+        int[] steps = RootedIsland.stepColumns(l);
+        for (int i = 0; i < steps.length; i += 2) {
+            int x = steps[i];
+            int z = steps[i + 1];
+            if (x >> 4 != chunkX || z >> 4 != chunkZ) {
+                continue;
+            }
+            int ground = groundBelow(level, x, z, pos);
+            if (ground == Integer.MIN_VALUE) {
+                continue;
+            }
+            for (int y = ground + 1; y <= RootedIsland.stepTop(l, x, z); y++) {
+                BlockState there = level.getBlockState(pos.set(x, y, z));
+                if (!RootedIsland.treeReplaces(there)) {
+                    break;
+                }
+                replacePlant(level, pos, there, root);
+                placed = true;
+            }
+        }
+        int[] paths = RootedIsland.pathsInChunk(l, chunkX, chunkZ);
+        for (int i = 0; i < paths.length; i += 4) {
+            int x = paths[i];
+            int z = paths[i + 2];
+            if (RootedIsland.rootOnTop(l, x, z)) {
+                int ground = groundBelow(level, x, z, pos);
+                if (ground != Integer.MIN_VALUE) {
+                    BlockState there = level.getBlockState(pos.set(x, ground + 1, z));
+                    if (RootedIsland.treeReplaces(there)) {
+                        replacePlant(level, pos, there, root);
+                        placed = true;
+                    }
+                }
+            }
+            placed |= hangRoots(level, l, x, z, pos);
+        }
+        int[] square = RootedIsland.canopySquare(l);
+        int minX = Math.max(square[0], chunkX << 4);
+        int minZ = Math.max(square[1], chunkZ << 4);
+        int maxX = Math.min(square[2], (chunkX << 4) + 15);
+        int maxZ = Math.min(square[3], (chunkZ << 4) + 15);
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                // Path columns hung theirs above.
+                if (!RootedIsland.rootPathAt(l, x, z)) {
+                    placed |= hangRoots(level, l, x, z, pos);
+                }
+            }
+        }
+        int[] cache = RootedIsland.hollowFloor(l);
+        if (cache[0] >> 4 == chunkX && cache[2] >> 4 == chunkZ) {
+            SkyCaches.placeOpen(level, l, cache[0], cache[1], cache[2], SkyCaches.KIND_ROOTED, RootedIsland.ROOTED_CACHE_LOOT);
+            placed = true;
+        }
+        return placed;
+    }
+
+    /**
+     * The strand or rim roots under column (x, z), if it has any: mangrove roots down from its lowest block, which must
+     * be sturdy underneath and dry, through open air only, a strand tipped with hanging roots.
+     */
+    private static boolean hangRoots(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int x, int z,
+            BlockPos.MutableBlockPos pos) {
+        int strand = RootedIsland.strandLength(l, x, z);
+        if (strand == 0 && RootedIsland.rimRoots(l, x, z) == 0) {
+            return false;
+        }
+        int lowest = lowestBlock(level, x, z,
+                l.altitude - com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW,
+                l.altitude + com.skylore.islands.worldgen.IslandLayout.Y_PAD_ABOVE, pos);
+        if (lowest == Integer.MIN_VALUE) {
+            return false;
+        }
+        BlockState anchor = level.getBlockState(pos.set(x, lowest, z));
+        if (!anchor.getFluidState().isEmpty() || !anchor.isFaceSturdy(level, pos, Direction.DOWN)) {
+            return false;
+        }
+        int bottom = RootedIsland.rootsBottom(l, x, z, lowest, level.getMinBuildHeight());
+        boolean placed = false;
+        for (int y = lowest - 1; y >= bottom; y--) {
+            if (!level.getBlockState(pos.set(x, y, z)).isAir()) {
+                break;
+            }
+            level.setBlock(pos, (strand > 0 && y == bottom ? Blocks.HANGING_ROOTS : Blocks.MANGROVE_ROOTS).defaultBlockState(), 2);
+            placed = true;
+        }
+        return placed;
+    }
+
+    /** The lowest block of column (x, z) from {@code from} up to {@code to}, skipping sections of air only. */
+    private static int lowestBlock(WorldGenLevel level, int x, int z, int from, int to, BlockPos.MutableBlockPos pos) {
+        ChunkAccess chunk = level.getChunk(x >> 4, z >> 4);
+        int y = Math.max(from, level.getMinBuildHeight());
+        int top = Math.min(to, level.getMaxBuildHeight() - 1);
+        while (y <= top) {
+            int section = chunk.getSectionIndex(y);
+            if (chunk.getSection(section).hasOnlyAir()) {
+                y = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(section) + 1);
+                continue;
+            }
+            if (!chunk.getBlockState(pos.set(x, y, z)).isAir()) {
+                return y;
+            }
+            y++;
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    /** Puts {@code with} where {@code there} stood, taking the other half of a double plant with it. */
+    private static void replacePlant(WorldGenLevel level, BlockPos.MutableBlockPos pos, BlockState there, BlockState with) {
+        level.setBlock(pos, with, 2);
+        if (there.hasProperty(DoublePlantBlock.HALF)) {
+            BlockPos other = pos.above(there.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.LOWER ? 1 : -1);
+            if (level.getBlockState(other).is(there.getBlock())) {
+                level.setBlock(other, Blocks.AIR.defaultBlockState(), 2);
+            }
+        }
     }
 
     // ---- volcano smoke vents --------------------------------------------------------------------------------
