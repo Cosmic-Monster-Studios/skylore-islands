@@ -91,6 +91,8 @@ public final class FossilIsland {
     private static final double[] SOCKET_FALLS = {0.15, 0.3, 0.45, 0.6, 0.8, 1.0};
     /** Each socket splays at most this many radians off the ray. */
     private static final double SPLAY_MAX = 0.9;
+    /** Rays with open sockets tried for room for the ribs, at most. */
+    private static final int SKULL_TRIES = 4;
     /** Rays from the middle tried for the skull, each this many radians round from the last. */
     private static final int HEADINGS = 16;
     private static final double HEADING_STEP = 2.0 * Math.PI * 7.0 / 16.0;
@@ -134,19 +136,27 @@ public final class FossilIsland {
     /** Rib radius: thin or thick by hash, about 3 or 5 blocks across. */
     static final double RIB_THIN = 1.75;
     static final double RIB_THICK = 2.3;
-    /** A rib keeps at least this share of its length out of the designed body, over the top or under the belly. */
+    /** A rib keeps at least this share of its length clear of the designed body, over the top or under the belly. */
     private static final double RIB_AIR = 0.4;
     /** Ribs stand at least this far apart along the spine where there is room. */
     private static final double RIB_SPACING = 6.5;
-    /** A rib's widest point stays inside this share of the outline. */
+    /** A rib's widest point stays inside this share of the outline; so does all of it, coming back in. */
     private static final double RIB_EDGE_NORM = 0.92;
-    /**
-     * How far inward of the spine a rib's circle is centred, as shares of its reach, tried in this order: at 1 it leaves
-     * the spine 30 degrees down and bends deep enough to get under the belly however deep the belly is.
-     */
-    private static final double[] RIB_TILTS = {1.0, 0.5, 1.5, 0.0};
-    /** A rib ends this far back into the belly. */
-    private static final double RIB_EMBED = 2.0;
+    /** Under the belly a rib's top runs this far under the underside's lowest rock: in the open, hugging it. */
+    private static final double RIB_GAP = 0.0;
+    /** A rib follows the underside only where it drops less than this many blocks per block. */
+    private static final double RIB_STEEP = 1.5;
+    /** The underside is searched for this far from the designed belly, up or down. */
+    private static final int UNDER_SEARCH = 16;
+    /** A rib's arc rises at most this far over the spine's axis before it bends down. */
+    private static final double RIB_RISE = 12.0;
+    /** A rib's widest point is at least this far out from the spine. */
+    private static final double RIB_REACH_MIN = 8.0;
+    /** Back under the belly a rib runs at least this far in, and at most this share of its reach (plus a block). */
+    private static final double RIB_UNDER_MIN = 10.0;
+    private static final double RIB_UNDER_MAX = 1.5;
+    /** A rib ends this far up into the belly's rock. */
+    private static final double RIB_EMBED = 3.0;
     /** Bones keep this far from the room's and sockets' designed walls: out of the lit space, out of the light flood. */
     private static final double BONE_CLEAR = LIGHT_REACH + 2.0;
     /** Ground this far past a bone's surface is calcite or dripstone, by hash. */
@@ -241,9 +251,14 @@ public final class FossilIsland {
         private final int[][] cubes;
         /** The gravel sites, the lights and the bones by chunk, found once; null until asked. */
         volatile Decor decor;
+        /** True when the skull's sockets open and at least RIBS_MIN ribs come back into the body: else no fossil. */
+        final boolean fits;
+        /** The island's designed body and own columns while the shape is worked out; dropped after. */
+        private Body b;
 
         Shape(IslandLayout l) {
             altitude = l.altitude;
+            b = new Body(l);
             long h = mix(l.cellHash ^ 0x6C62272E07BB0142L);
             double side = (h & 1L) == 0 ? 1.0 : -1.0;
             roomA = ROOM_MIN + 0.5 * Math.floorMod(h >>> 24, 3L);
@@ -253,16 +268,38 @@ public final class FossilIsland {
             double ribR = (h >>> 48 & 1L) == 0 ? RIB_THIN : RIB_THICK;
             long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
 
-            // The skull and its sockets: on a ray out from the middle, the sockets looking out along it; the first of
-            // HEADINGS rays from the hash whose sockets open cleanly.
+            // The skull and its sockets on a ray out from the middle, the sockets looking out along it, and the spine's
+            // line through the skull, turned off the ray so the island's middle lies SPINE_OFFSETS of the skull's
+            // distance to one side of it and the ribs reach out on the other. Rays are tried from the hash's heading
+            // until one whose sockets open cleanly has a line with room for RIBS_MIN ribs that come back into the body,
+            // the hash's side first; at most SKULL_TRIES rays with open sockets are tried.
             double heading = ((h >>> 8) & 0xFFFF) * (2.0 * Math.PI / 65536.0);
             double[] skull = null;
-            for (int k = 0; k < HEADINGS && skull == null; k++) {
+            Line best = null;
+            for (int k = 0, tried = 0; k < HEADINGS && tried < SKULL_TRIES
+                    && (best == null || best.ribs.size() < RIBS_MIN); k++) {
                 double a = heading + k * HEADING_STEP;
-                skull = skullOnRay(l, c[0], c[1], Math.cos(a), Math.sin(a), gap);
+                double[] found = skullOnRay(l, c[0], c[1], Math.cos(a), Math.sin(a), gap);
+                if (found == null) {
+                    continue;
+                }
+                tried++;
+                double far = Math.hypot(found[0] - c[0], found[1] - c[1]);
+                for (int j = 0; j < 2 * SPINE_OFFSETS.length && (best == null || best.ribs.size() < RIBS_MIN); j++) {
+                    double sd = j < SPINE_OFFSETS.length ? side : -side;
+                    double turn = -sd * Math.asin(far > 1.0 ? SPINE_OFFSETS[j % SPINE_OFFSETS.length] : 0.0);
+                    Line line = line(l, found[0], found[1], found[3] * Math.cos(turn) - found[4] * Math.sin(turn),
+                            found[3] * Math.sin(turn) + found[4] * Math.cos(turn), sd, tailLen, ribR, ribsWanted,
+                            best == null ? RIBS_MIN : best.ribs.size() + 1);
+                    if (best == null || line.ribs.size() > best.ribs.size()) {
+                        best = line;
+                        skull = found;
+                    }
+                }
             }
+            boolean opens = skull != null;
             if (skull == null) {
-                // No ray fits a skull: an island this odd keeps a sealed room at its middle with no sockets.
+                // No ray fits a skull: the island stays ordinary (see fits), the fields only need values.
                 int floor = Math.floorDiv(l.altitude - FLOOR_PHASE, 8) * 8 + FLOOR_PHASE;
                 skull = new double[5 + 18];
                 skull[0] = c[0];
@@ -275,6 +312,7 @@ public final class FossilIsland {
                     skull[5 + o + 1] = floor + 4.0;
                     skull[5 + o + 2] = c[1];
                 }
+                best = line(l, c[0], c[1], skull[3], skull[4], side, tailLen, ribR, 0, 0);
             }
             skullX = skull[0];
             skullZ = skull[1];
@@ -292,23 +330,6 @@ public final class FossilIsland {
                 sex[i] = skull[o + 6];
                 sey[i] = skull[o + 7];
                 sez[i] = skull[o + 8];
-            }
-
-            // The spine's line through the skull, turned off the ray so the island's middle lies SPINE_OFFSETS of the
-            // skull's distance to one side of it and the ribs reach out on the other: the first, furthest over, that
-            // leaves room for RIBS_MIN ribs that break out of the body, else the one with the most.
-            double far = Math.hypot(skullX - c[0], skullZ - c[1]);
-            Line best = null;
-            for (double share : SPINE_OFFSETS) {
-                double turn = -side * Math.asin(far > 1.0 ? share : 0.0);
-                Line line = line(l, hx * Math.cos(turn) - hz * Math.sin(turn), hx * Math.sin(turn) + hz * Math.cos(turn),
-                        side, tailLen, ribR, ribsWanted);
-                if (best == null || line.ribs.size() > best.ribs.size()) {
-                    best = line;
-                }
-                if (line.ribs.size() >= RIBS_MIN) {
-                    break;
-                }
             }
             ux = best.ux;
             uz = best.uz;
@@ -329,6 +350,8 @@ public final class FossilIsland {
                 }
             }
             ribCount = best.ribs.size();
+            fits = opens && ribCount >= RIBS_MIN;
+            b = null;
 
             boneCount = s.n;
             bax = Arrays.copyOf(s.ax, boneCount);
@@ -455,14 +478,15 @@ public final class FossilIsland {
          * where its tail rises, and of those that break out of the body as many as wanted, at least RIB_SPACING apart
          * where there are enough, closer where not.
          */
-        private Line line(IslandLayout l, double tx, double tz, double side, int tailLen, double ribR, int ribsWanted) {
+        private Line line(IslandLayout l, double skullX, double skullZ, double tx, double tz, double side, int tailLen,
+                double ribR, int ribsWanted, int minRibs) {
             Line out = new Line();
             out.ux = tx;
             out.uz = tz;
             out.vx = -tz * side;
             out.vz = tx * side;
             double headT = -(roomA + BONE_CLEAR + SPINE_R + 1.0);
-            double tailT = Math.min(-tailReach(l, skullX, skullZ, -tx, -tz), headT - 2.0);
+            double tailT = Math.min(-tailReach(skullX, skullZ, -tx, -tz), headT - 2.0);
             int points = Math.max(2, (int) Math.ceil((headT - tailT) / 2.0) + 1);
             out.x = new double[points];
             out.y = new double[points];
@@ -472,12 +496,12 @@ public final class FossilIsland {
                 double t = headT - (headT - tailT) * k / (points - 1);
                 double x = skullX + tx * t;
                 double z = skullZ + tz * t;
-                double y = l.altitude + smoothTop(l, x, z) - SPINE_DEPTH;
+                double y = l.altitude + smoothTop(x, z) - SPINE_DEPTH;
                 double fromTail = t - tailT;
                 if (fromTail < tailLen) {
                     out.tailFrom = Math.min(out.tailFrom, k);
                     double rise = smoothstep(1.0 - fromTail / tailLen);
-                    double tip = l.altitude + topAt(l, x, z) + TAIL_ABOVE;
+                    double tip = l.altitude + topThick(x, z) + TAIL_ABOVE;
                     y += (tip - y) * rise;
                 }
                 out.x[k] = x;
@@ -486,103 +510,197 @@ public final class FossilIsland {
             }
             double ribFrom = headT - 4.0;
             double ribTo = tailT + tailLen + 2.0;
-            List<Double> at = new ArrayList<>();
-            List<Segments> arcs = new ArrayList<>();
-            for (double t = ribFrom; t >= ribTo; t -= RIB_SPACING / 3.0) {
+            // Tried from the head back, a third of a spacing apart; after each rib the next try is a full spacing on, at
+            // least RIB_SPACING and twice a rib's thickness, so each reads as a rib of its own. Given up once too few
+            // tries are left to reach RIBS_MIN.
+            out.ribs = new ArrayList<>();
+            double spacing = Math.max(RIB_SPACING, 4.0 * ribR);
+            for (double t = ribFrom; t >= ribTo && out.ribs.size() < ribsWanted; ) {
+                if (out.ribs.size() + Math.floor((t - ribTo) / spacing) + 1 < Math.min(RIBS_MIN, minRibs)) {
+                    break;
+                }
                 double f = (headT - t) / Math.max(1e-6, headT - tailT) * (points - 1);
                 int k = Math.max(0, Math.min(points - 2, (int) Math.floor(f)));
                 double w = Math.max(0.0, Math.min(1.0, f - k));
                 double y = out.y[k] + (out.y[k + 1] - out.y[k]) * w;
-                Segments arc = null;
-                for (int k2 = 0; k2 < RIB_TILTS.length && arc == null; k2++) {
-                    arc = rib(l, skullX + tx * t, y, skullZ + tz * t, ribR, out.vx, out.vz, RIB_TILTS[k2]);
-                }
+                Segments arc = rib(l, skullX + tx * t, y, skullZ + tz * t, ribR, out.vx, out.vz);
                 if (arc != null) {
-                    at.add(t);
-                    arcs.add(arc);
+                    out.ribs.add(arc);
+                    t -= spacing;
+                } else {
+                    t -= RIB_SPACING / 3.0;
                 }
-            }
-            List<Integer> chosen = new ArrayList<>();
-            for (double spacing : new double[] {RIB_SPACING, RIB_SPACING * 0.75, 0.0}) {
-                chosen.clear();
-                double last = Double.POSITIVE_INFINITY;
-                for (int k = 0; k < at.size() && chosen.size() < ribsWanted; k++) {
-                    if (last - at.get(k) >= spacing) {
-                        chosen.add(k);
-                        last = at.get(k);
-                    }
-                }
-                if (chosen.size() >= RIBS_MIN) {
-                    break;
-                }
-            }
-            out.ribs = new ArrayList<>();
-            for (int k : chosen) {
-                out.ribs.add(arcs.get(k));
             }
             return out;
         }
 
         /**
-         * A rib from the spine's axis at (x, y, z), reaching out along (wx, wz): a circle in the upright plane across the
-         * spine through the spine's axis, out to RIB_EDGE_NORM of the outline at its widest. Its centre lies {@code tilt}
-         * times that reach inward of the spine and under it, so the rib leaves the spine sloping down (level for tilt 0)
-         * and bends deep enough to get out under the belly near the rim; it then curves back in under the belly and ends
-         * RIB_EMBED into the rock (or over the band floor, or once round). Cut off at the first point off the island's own
-         * columns. Null when it never gets under the belly or keeps less than RIB_AIR of its length out of the body.
+         * A rib from the spine's axis at (x, y, z), reaching out along (wx, wz), in the upright plane across the spine.
+         * First a circular arc down through the body to its widest point, near the rim (RIB_EDGE_NORM of the outline) and
+         * RIB_GAP past its radius under the belly there, where the arc turns straight down; then back in under the belly,
+         * following it RIB_GAP past the rib's radius, until enough of the rib is in the open; then up into the belly,
+         * ending RIB_EMBED into its rock. Where the arc would rise more than RIB_RISE over the spine, its widest point is
+         * taken further in. Null when it can't come back in on the island's own columns, under the world top.
          */
-        private Segments rib(IslandLayout l, double x, double y, double z, double r, double wx, double wz, double tilt) {
-            double reach = march(l, x, z, wx, wz, RIB_EDGE_NORM) - r - 1.0;
-            if (reach < 6.0) {
-                return null;
+        private Segments rib(IslandLayout l, double x, double y, double z, double r, double wx, double wz) {
+            double gap = r + RIB_GAP;
+            double full = march(x, z, wx, wz, RIB_EDGE_NORM) - r - 1.0;
+            for (double reach = full; reach >= RIB_REACH_MIN; reach -= 2.0) {
+                double under = underAcross(x + wx * reach, z + wz * reach, wz, -wx, r);
+                double inner = underside(x + wx * (reach - 2.0), z + wz * (reach - 2.0));
+                double outer = underside(x + wx * (reach + 2.0), z + wz * (reach + 2.0));
+                // The widest point is where the rib comes straight down, the rib's thickness either side of it: the
+                // underside there is about level, not a spire, a dip or the rim rising, or the arc's foot would hang far
+                // under the rock beside it.
+                if (Double.isNaN(under) || Double.isNaN(inner) || Double.isNaN(outer)
+                        || Math.abs(inner - under) > 2.0 * RIB_STEEP || Math.abs(outer - under) > 2.0 * RIB_STEEP) {
+                    continue;
+                }
+                double ey = under - gap;
+                double drop = y - ey;
+                if (drop <= 0.0) {
+                    return null;
+                }
+                // The circle through the spine's axis with its widest point at (reach, ey): centre (c, ey).
+                double c = (reach * reach - drop * drop) / (2.0 * reach);
+                double rho = reach - c;
+                if (rho - drop > RIB_RISE) {
+                    continue;
+                }
+                return ribFrom(l, x, y, z, r, wx, wz, gap, c, rho, ey);
             }
-            double c = -tilt * reach;
-            double rho = reach - c;
-            double k = Math.sqrt(rho * rho - c * c);
-            double cy = y - k;
-            double low = Math.max(l.altitude - com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW + BAND_MARGIN,
-                    WORLD_BOTTOM + 1) + r + 1.0;
+            return null;
+        }
+
+        /** The rib for {@link #rib} once its arc is chosen: centre (c, ey) in the plane, radius rho. */
+        private Segments ribFrom(IslandLayout l, double x, double y, double z, double r, double wx, double wz, double gap,
+                double c, double rho, double ey) {
             Segments s = new Segments();
-            double stride = 1.0 / rho;
-            double start = Math.atan2(k, -c);
-            double px = x;
-            double py = y;
-            double pz = z;
-            boolean below = false;
+            double[] p = {x, y, z};
             int out = 0;
             int all = 0;
-            for (double phi = start - stride; phi >= start - 1.5 * Math.PI; phi -= stride) {
-                double off = c + rho * Math.cos(phi);
+            double stride = 1.0 / rho;
+            for (double phi = Math.atan2(y - ey, -c) - stride; ; phi -= stride) {
+                double a = Math.max(0.0, phi);
+                double off = c + rho * Math.cos(a);
                 double nx = x + wx * off;
-                double ny = cy + rho * Math.sin(phi);
+                double ny = ey + rho * Math.sin(a);
                 double nz = z + wz * off;
-                if (ny < low || !ownAround(l, nx, nz, r)) {
-                    break;
-                }
-                double[] body = HoneycombIsland.designedBody(l, (int) Math.round(nx), (int) Math.round(nz));
-                if (body == null) {
-                    break;
-                }
-                double bottom = l.altitude - body[2];
-                boolean done = false;
-                if (ny < bottom) {
-                    below = true;
-                } else if (below && ny >= bottom + RIB_EMBED && ny <= l.altitude + body[1]) {
-                    done = true;
+                double[] d = body((int) Math.round(nx), (int) Math.round(nz));
+                if (d == null || !ownAround(nx, nz, r) || ny + r > CEILING - 1
+                        || ny - r < Math.max(l.altitude - com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW
+                                + BAND_MARGIN, WORLD_BOTTOM + 1)) {
+                    return null;
                 }
                 all++;
-                out += ny < bottom || ny > l.altitude + body[1] ? 1 : 0;
-                if (Math.abs(nx - px) + Math.abs(ny - py) + Math.abs(nz - pz) >= 1.5 || done) {
-                    s.add(px, py, pz, nx, ny, nz, r, 0);
-                    px = nx;
-                    py = ny;
-                    pz = nz;
-                }
-                if (done) {
+                out += ny + r < l.altitude - d[2] - 1.0 || ny - r > l.altitude + d[1] + 1.0 ? 1 : 0;
+                extend(s, p, nx, ny, nz, r, a == 0.0);
+                if (a == 0.0) {
                     break;
                 }
             }
-            return below && out >= RIB_AIR * all ? s : null;
+            // Back in under the belly, then up into it.
+            double reach = c + rho;
+            int under = 0;
+            int steepRun = 0;
+            double last = underside(x + wx * reach, z + wz * reach);
+            double low = Math.max(l.altitude - com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW + BAND_MARGIN,
+                    WORLD_BOTTOM + 1);
+            for (double off = reach - 1.0; off > reach - RIB_UNDER_MAX * reach - 1.0; off -= 1.0) {
+                double nx = x + wx * off;
+                double nz = z + wz * off;
+                double bottom = underAcross(nx, nz, wz, -wx, r);
+                if (Double.isNaN(bottom) || !ownAround(nx, nz, r) || bottom - gap - r < low) {
+                    return null;
+                }
+                // Where the underside drops steeply the rib, thick across it, would reach far under its rock: it passes
+                // over a lone steep block, and turns up into the belly before a run of them.
+                boolean steep = !Double.isNaN(last) && Math.abs(bottom - last) > RIB_STEEP;
+                last = bottom;
+                steepRun = steep ? steepRun + 1 : 0;
+                if (!steep) {
+                    all++;
+                    // In the open where the column on the rib's axis has its rock no lower than where the rib hangs.
+                    out += underside(nx, nz) >= bottom - 1.0 ? 1 : 0;
+                    under++;
+                    extend(s, p, nx, bottom - gap, nz, r, false);
+                }
+                // Up into the belly once enough is in the open.
+                if (steepRun >= 2 || under >= RIB_UNDER_MIN && out >= RIB_AIR * all) {
+                    if (under < RIB_UNDER_MIN || out < RIB_AIR * all) {
+                        return null;
+                    }
+                    double ex = x + wx * (off - 2.0);
+                    double ez = z + wz * (off - 2.0);
+                    // Into the rock over the higher of here and there, so a spire's tip there doesn't draw it down.
+                    double end = Math.max(underAcross(ex, ez, wz, -wx, r), last);
+                    if (Double.isNaN(end) || !ownAround(ex, ez, r)) {
+                        return null;
+                    }
+                    extend(s, p, ex, end + RIB_EMBED, ez, r, true);
+                    return s;
+                }
+            }
+            return null;
+        }
+
+        /** Adds a segment from the rib's last point {@code p} to (x, y, z) once it is long enough, or at the end. */
+        private void extend(Segments s, double[] p, double x, double y, double z, double r, boolean last) {
+            if (Math.abs(x - p[0]) + Math.abs(y - p[1]) + Math.abs(z - p[2]) >= 1.5 || last) {
+                s.add(p[0], p[1], p[2], x, y, z, r, 0);
+                p[0] = x;
+                p[1] = y;
+                p[2] = z;
+            }
+        }
+
+        /**
+         * The highest of the underside's lowest rock (see {@link #underside}) at block column (x, z) and the columns a
+         * rib of radius {@code r} covers either side along unit (ax, az): a rib hung under it is close under the rock in
+         * every column it crosses. NaN where any of them has none.
+         */
+        private double underAcross(double x, double z, double ax, double az, double r) {
+            double e = r + 0.5;
+            return Math.max(underside(x, z), Math.max(underside(x + ax * e, z + az * e), underside(x - ax * e, z - az * e)));
+        }
+
+        /**
+         * The y of the lowest rock block of the island's underside at block column (x, z), as the terrain will have it:
+         * the island's own body density (see {@link Body#density}) at the corners round it, interpolated as the noise
+         * generator does, searched down from over the designed belly. NaN off the outline or where no underside is found.
+         */
+        private double underside(double x, double z) {
+            int cx = (int) Math.round(x);
+            int cz = (int) Math.round(z);
+            return b.unders.computeIfAbsent(((long) cx << 32) ^ (cz & 0xFFFFFFFFL), k -> findUnderside(cx, cz));
+        }
+
+        private double findUnderside(int cx, int cz) {
+            double[] d = body(cx, cz);
+            if (d == null) {
+                return Double.NaN;
+            }
+            // From the designed underside, down through rock or up through the open to where they meet.
+            int y = (int) Math.round(altitude - d[3]);
+            int limit = UNDER_SEARCH;
+            if (b.solid(cx, y, cz)) {
+                while (limit-- > 0 && b.solid(cx, y - 1, cz)) {
+                    y--;
+                }
+            } else {
+                while (limit-- > 0 && !b.solid(cx, y, cz)) {
+                    y++;
+                }
+            }
+            if (limit < 0 || !b.solid(cx, y, cz)) {
+                return Double.NaN;
+            }
+            for (int k = 2; k <= 6; k++) {
+                if (b.solid(cx, y - k, cz)) {
+                    return Double.NaN;
+                }
+            }
+            return y;
         }
 
         /**
@@ -592,11 +710,11 @@ public final class FossilIsland {
          * y, rx, rz, then a, b and opening per socket}, or null when no place on the ray does.
          */
         private double[] skullOnRay(IslandLayout l, double cx0, double cz0, double rx, double rz, double gap) {
-            double fwd = march(l, cx0, cz0, rx, rz, SKULL_NORM);
+            double fwd = march(cx0, cz0, rx, rz, SKULL_NORM);
             for (double t = fwd; t > 0.0; t -= 3.0) {
                 double cx = cx0 + rx * t;
                 double cz = cz0 + rz * t;
-                double[] here = HoneycombIsland.designedBody(l, (int) Math.round(cx), (int) Math.round(cz));
+                double[] here = body((int) Math.round(cx), (int) Math.round(cz));
                 if (here == null || here[0] < SKULL_NORM_MIN) {
                     break;
                 }
@@ -608,10 +726,10 @@ public final class FossilIsland {
                 double bellyMin = Double.POSITIVE_INFINITY;
                 for (int a = 0; a < 8; a++) {
                     for (double d : new double[] {0.0, roomA, roomA + 2.0}) {
-                        double[] b = HoneycombIsland.designedBody(l, (int) Math.round(cx + d * Math.cos(a * Math.PI / 4.0)),
+                        double[] bb = body((int) Math.round(cx + d * Math.cos(a * Math.PI / 4.0)),
                                 (int) Math.round(cz + d * Math.sin(a * Math.PI / 4.0)));
-                        topMin = Math.min(topMin, b == null ? Double.NEGATIVE_INFINITY : b[1]);
-                        bellyMin = Math.min(bellyMin, b == null ? 0.0 : b[2]);
+                        topMin = Math.min(topMin, bb == null ? Double.NEGATIVE_INFINITY : bb[1]);
+                        bellyMin = Math.min(bellyMin, bb == null ? 0.0 : bb[2]);
                     }
                 }
                 // The sockets' roofs stay under the top from the room on, so the floor sits under that.
@@ -644,7 +762,7 @@ public final class FossilIsland {
                 double d = roomA + WALL_INSIDE;
                 int x = (int) Math.round(cx + d * Math.cos(a * Math.PI / 8.0));
                 int z = (int) Math.round(cz + d * Math.sin(a * Math.PI / 8.0));
-                if (HoneycombIsland.designedBody(l, x, z) == null || !HoneycombIsland.ownColumn(l, x, z)) {
+                if (body(x, z) == null || !own(x, z)) {
                     return false;
                 }
             }
@@ -664,8 +782,8 @@ public final class FossilIsland {
             for (double fall : SOCKET_FALLS) {
                 double flat = 1.0 / Math.sqrt(1.0 + fall * fall);
                 // Along the ray first: where it opens, to splay the two so they open apart by about the gap.
-                double exit = HoneycombIsland.exitAlong(l, ax, ay, az, rx * flat, -fall * flat, rz * flat);
-                if (exit < 0.0 || !HoneycombIsland.underTheTop(l, ax, ay, az, rx * flat, -fall * flat, rz * flat, exit,
+                double exit = exitAlong(ax, ay, az, rx * flat, -fall * flat, rz * flat);
+                if (exit < 0.0 || !underTheTop(ax, ay, az, rx * flat, -fall * flat, rz * flat, exit,
                         SOCKET_R, TOP_KEPT)) {
                     continue;
                 }
@@ -703,15 +821,15 @@ public final class FossilIsland {
                 double dx = hx * flat;
                 double dy = -fall * flat;
                 double dz = hz * flat;
-                double exit = HoneycombIsland.exitAlong(l, ax, ay, az, dx, dy, dz);
-                if (exit < 0.0 || !HoneycombIsland.underTheTop(l, ax, ay, az, dx, dy, dz, exit, SOCKET_R, TOP_KEPT)) {
+                double exit = exitAlong(ax, ay, az, dx, dy, dz);
+                if (exit < 0.0 || !underTheTop(ax, ay, az, dx, dy, dz, exit, SOCKET_R, TOP_KEPT)) {
                     return null;
                 }
                 double ex = ax + dx * exit;
                 double ey = ay + dy * exit;
                 double ez = az + dz * exit;
                 // The last block in the body is on the island's own column (the first past it may be off the outline).
-                if (!HoneycombIsland.ownColumn(l, (int) Math.round(ex - dx), (int) Math.round(ez - dz))
+                if (!own((int) Math.round(ex - dx), (int) Math.round(ez - dz))
                         || ey < l.altitude && HoneycombIsland.nearSpire(l, ex, ez, SOCKET_R + 3.0)) {
                     return null;
                 }
@@ -728,6 +846,104 @@ public final class FossilIsland {
                 out[o + 8] = ez;
             }
             return out;
+        }
+
+        /** The designed body at block column (x, z) (see {@link #pureBody}), null off the outline. */
+        private double[] body(int x, int z) {
+            return b.at(x, z);
+        }
+
+        /**
+         * True when block column (x, z) is on the island's main body and on no other island's body, satellite or islet:
+         * read from the outlines alone (as {@link IslandCentre} reads them), never through the full column lookup,
+         * which asks for the island's type while it is still being decided.
+         */
+        private boolean own(int x, int z) {
+            return b.own(x, z);
+        }
+
+        /**
+         * Whole blocks along horizontal unit (dx, dz) from column (x, z) that stay on the island's own body within
+         * {@code norm} of its outline; 0 when the first block out already leaves it.
+         */
+        private double march(double x, double z, double dx, double dz, double norm) {
+            double last = 0.0;
+            for (int k = 1; k <= 600; k++) {
+                int px = (int) Math.round(x + dx * k);
+                int pz = (int) Math.round(z + dz * k);
+                double[] d = body(px, pz);
+                if (d == null || d[0] > norm || !own(px, pz)) {
+                    break;
+                }
+                last = k;
+            }
+            return last;
+        }
+
+        /**
+         * How far the spine runs from column (x, z) along horizontal unit (dx, dz): to the furthest block within
+         * TAIL_NORM of the outline before it leaves the island's own body or passes SPINE_NORM (it may cross a waist).
+         */
+        private double tailReach(double x, double z, double dx, double dz) {
+            double last = 0.0;
+            for (int k = 1; k <= 600; k++) {
+                int px = (int) Math.round(x + dx * k);
+                int pz = (int) Math.round(z + dz * k);
+                double[] d = body(px, pz);
+                if (d == null || d[0] > SPINE_NORM || !own(px, pz)) {
+                    break;
+                }
+                if (d[0] <= TAIL_NORM) {
+                    last = k;
+                }
+            }
+            return last;
+        }
+
+        private double topThick(double x, double z) {
+            double[] d = body((int) Math.round(x), (int) Math.round(z));
+            return d == null ? 0.0 : d[1];
+        }
+
+        /** The designed top thickness averaged over a cross four blocks round (x, z), so the steps don't jag the spine. */
+        private double smoothTop(double x, double z) {
+            return (topThick(x, z) + topThick(x + 4, z) + topThick(x - 4, z) + topThick(x, z + 4) + topThick(x, z - 4)) / 5.0;
+        }
+
+        /** True when the columns a bone of radius {@code r} round (x, z) covers are all the island's own. */
+        private boolean ownAround(double x, double z, double r) {
+            double e = r + 0.5;
+            return own((int) Math.round(x), (int) Math.round(z)) && own((int) Math.round(x + e), (int) Math.round(z))
+                    && own((int) Math.round(x - e), (int) Math.round(z)) && own((int) Math.round(x), (int) Math.round(z + e))
+                    && own((int) Math.round(x), (int) Math.round(z - e));
+        }
+
+        /** As {@link HoneycombIsland#exitAlong}, over the fossil's own designed body. */
+        private double exitAlong(double x, double y, double z, double dx, double dy, double dz) {
+            for (int k = 1; k <= 200; k++) {
+                double[] d = body((int) Math.round(x + dx * k), (int) Math.round(z + dz * k));
+                double py = y + dy * k - altitude;
+                if (d == null || py > d[1] || py < -d[3]) {
+                    return k;
+                }
+            }
+            return -1.0;
+        }
+
+        /** As {@link HoneycombIsland#underTheTop}, over the fossil's own designed body, the roof {@code kept} under the top. */
+        private boolean underTheTop(double x, double y, double z, double dx, double dy, double dz, double exit, double rad,
+                double kept) {
+            double roof = rad / HoneycombIsland.VERTICAL + kept;
+            for (int k = 0; k <= exit; k++) {
+                double[] d = body((int) Math.round(x + dx * k), (int) Math.round(z + dz * k));
+                if (d == null) {
+                    return true;
+                }
+                if (y + dy * k - altitude + roof > d[1]) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /** The segments that may reach block column (x, z) or its halo. */
@@ -866,62 +1082,180 @@ public final class FossilIsland {
     // ---- helpers ---------------------------------------------------------------------------------------------
 
     /**
-     * Whole blocks along horizontal unit (dx, dz) from column (x, z) that stay on the island's own body within
-     * {@code norm} of its outline; 0 when the first block out already leaves it.
+     * The fossil island's designed body at block column (x, z): {normDist, top thickness, belly depth under the
+     * altitude with its detail noise, the same with the stalactite spires}, or null off the outline. Worked out from
+     * the fossil's own top and the plain belly, never through the type: the shape is worked out while the type is still
+     * being decided.
      */
-    static double march(IslandLayout l, double x, double z, double dx, double dz, double norm) {
-        double last = 0.0;
-        for (int k = 1; k <= 600; k++) {
-            int px = (int) Math.round(x + dx * k);
-            int pz = (int) Math.round(z + dz * k);
-            double[] body = HoneycombIsland.designedBody(l, px, pz);
-            if (body == null || body[0] > norm || !HoneycombIsland.ownColumn(l, px, pz)) {
-                break;
-            }
-            last = k;
+    static double[] pureBody(IslandLayout l, int x, int z) {
+        double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
+        double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
+        double dx = wx - l.centerX;
+        double dz = wz - l.centerZ;
+        double n = Math.hypot(dx, dz) / Volcano.effectiveRadius(l, Math.atan2(dz, dx));
+        if (n >= 1.0) {
+            return null;
         }
-        return last;
+        double smooth = Math.cos(n * (Math.PI / 2.0));
+        double macro = IslandVolume.surfaceNoise2D(x, z);
+        double top = top(l, smooth, macro, IslandSurface.topSurfaceNoise(x, z), x, z);
+        double raw = IslandVolume.bottomBase(l, smooth, macro);
+        double spire = com.skylore.islands.worldgen.IslandLayout.isLargeLand(l)
+                ? IslandVolume.spireDepth(x, z, smooth, raw) : 0.0;
+        double belly = raw + com.skylore.islands.worldgen.density.CellularIslandDensityFunction.FastNoise.noise3D(x * 0.06,
+                (l.altitude - raw) * 0.06, z * 0.06, 301) * IslandVolume.DETAIL_NOISE * smooth;
+        return new double[] {n, top, belly, belly + spire};
     }
 
     /**
-     * How far the spine runs from column (x, z) along horizontal unit (dx, dz): to the furthest block within TAIL_NORM
-     * of the outline before it leaves the island's own body or passes SPINE_NORM (it may cross a narrower waist).
+     * The other islands that may hold a column of {@code l}'s outline: those of the cells within reach of its centre and
+     * the far ones reaching them, whose own reach meets {@code l}'s.
      */
-    private static double tailReach(IslandLayout l, double x, double z, double dx, double dz) {
-        double last = 0.0;
-        for (int k = 1; k <= 600; k++) {
-            int px = (int) Math.round(x + dx * k);
-            int pz = (int) Math.round(z + dz * k);
-            double[] body = HoneycombIsland.designedBody(l, px, pz);
-            if (body == null || body[0] > SPINE_NORM || !HoneycombIsland.ownColumn(l, px, pz)) {
-                break;
-            }
-            if (body[0] <= TAIL_NORM) {
-                last = k;
+    private static IslandLayout[] neighbours(IslandLayout l) {
+        int cellSize = SkyloreConfig.cellSize();
+        int minAlt = SkyloreConfig.minIslandAltitude();
+        int maxAlt = SkyloreConfig.maxIslandAltitude();
+        int minRad = SkyloreConfig.minIslandRadius();
+        int maxRad = SkyloreConfig.maxIslandRadius();
+        int reach = com.skylore.islands.worldgen.IslandLayout.maxHorizontalReach(maxRad);
+        double mine = l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE;
+        java.util.LinkedHashSet<IslandLayout> found = new java.util.LinkedHashSet<>();
+        int span = reach / cellSize + 2;
+        int cellX = Math.floorDiv(l.centerX, cellSize);
+        int cellZ = Math.floorDiv(l.centerZ, cellSize);
+        for (int ox = -span; ox <= span; ox++) {
+            for (int oz = -span; oz <= span; oz++) {
+                IslandLayout other = com.skylore.islands.worldgen.IslandLayout.layoutForCell(cellX + ox, cellZ + oz, cellSize,
+                        minAlt, maxAlt, minRad, maxRad);
+                if (other == null || other.cellX == l.cellX && other.cellZ == l.cellZ) {
+                    continue;
+                }
+                double theirs = other.baseRadius * (other.mega ? com.skylore.islands.worldgen.IslandLayout.MEGA_RADIUS_SCALE
+                        : com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) * 1.45 + 60.0;
+                if (Math.hypot(other.centerX - l.centerX, other.centerZ - l.centerZ) <= mine + theirs) {
+                    found.add(other);
+                }
             }
         }
-        return last;
+        return found.toArray(new IslandLayout[0]);
+    }
+
+    /** The designed body and own columns of one island, kept per column while its shape is worked out. */
+    private static final class Body {
+        private static final double[] OFF = new double[0];
+        private final IslandLayout l;
+        private final Map<Long, double[]> bodies = new HashMap<>();
+        private final Map<Long, Boolean> owns = new HashMap<>();
+
+        Body(IslandLayout l) {
+            this.l = l;
+        }
+
+        double[] at(int x, int z) {
+            double[] d = bodies.computeIfAbsent(((long) x << 32) ^ (z & 0xFFFFFFFFL), k -> {
+                double[] p = pureBody(l, x, z);
+                return p == null ? OFF : p;
+            });
+            return d == OFF ? null : d;
+        }
+
+        boolean own(int x, int z) {
+            return owns.computeIfAbsent(((long) x << 32) ^ (z & 0xFFFFFFFFL), k -> ownHere(x, z));
+        }
+
+        /** The other islands whose outlines, satellites or islets may reach this island's: found once. */
+        private IslandLayout[] others;
+
+        private boolean ownHere(int x, int z) {
+            double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
+            double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
+            double dx = wx - l.centerX;
+            double dz = wz - l.centerZ;
+            if (Volcano.bodyNorm(l, dx, dz, Math.atan2(dz, dx)) < 0.0) {
+                return false;
+            }
+            if (others == null) {
+                others = neighbours(l);
+            }
+            for (IslandLayout other : others) {
+                if (com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(other, wx, wz)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private final Map<Long, Double> corners = new HashMap<>();
+        /** The underside's lowest rock per column, as {@link Shape#underside} finds it. */
+        final Map<Long, Double> unders = new HashMap<>();
+
+        /**
+         * The island's own body density at a terrain corner (x, z multiples of 4, y of 8 from the world's bottom), as
+         * {@link IslandVolume} works it out for a fossil's body away from the skull (no features, no other islands):
+         * -1 off the outline and past the body's fade.
+         */
+        double density(int x, int y, int z) {
+            long key = ((long) (x >> 2) & 0x1FFFFF) << 42 | ((long) (y >> 3) & 0x1FFFFF) << 21 | ((long) (z >> 2) & 0x1FFFFF);
+            Double cached = corners.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            double v = -1.0;
+            double[] d = at(x, z);
+            if (d != null) {
+                double smooth = Math.cos(d[0] * (Math.PI / 2.0));
+                double bottomBase = d[3] - (d[2] - IslandVolume.bottomBase(l, smooth, IslandVolume.surfaceNoise2D(x, z)));
+                double top = d[1];
+                double dy = y - l.altitude;
+                if (dy <= top + IslandVolume.FADE_BLOCKS && dy >= -(bottomBase + IslandVolume.DETAIL_NOISE * smooth)
+                        - IslandVolume.FADE_BLOCKS) {
+                    double noise = com.skylore.islands.worldgen.density.CellularIslandDensityFunction.FastNoise.noise3D(
+                            x * 0.04, y * 0.04, z * 0.04, 501) * IslandVolume.BODY_NOISE;
+                    if (dy > top) {
+                        v = noise - (dy - top) / IslandVolume.FADE_BLOCKS;
+                    } else {
+                        double detail = com.skylore.islands.worldgen.density.CellularIslandDensityFunction.FastNoise.noise3D(
+                                x * 0.06, y * 0.06, z * 0.06, 301) * IslandVolume.DETAIL_NOISE;
+                        double bottom = bottomBase + detail * smooth;
+                        if (dy >= -bottom) {
+                            double vert = dy > 0.0 ? 1.0 - dy / Math.max(1.0, top) : 1.0 - (-dy) / Math.max(1.0, bottom);
+                            double edge = Math.min(top - dy, dy + bottom);
+                            v = Math.max(smooth * vert + noise, noise + (edge < IslandVolume.FADE_BLOCKS
+                                    ? edge / IslandVolume.FADE_BLOCKS : IslandVolume.rimDeepRamp(d[0])));
+                        } else {
+                            v = noise - (-dy - bottom) / IslandVolume.FADE_BLOCKS;
+                        }
+                    }
+                }
+            }
+            corners.put(key, v);
+            return v;
+        }
+
+        /** True for rock of the island's own body at block (x, y, z), interpolated between corners as the terrain is. */
+        boolean solid(int x, int y, int z) {
+            int x0 = Math.floorDiv(x, 4) * 4;
+            int z0 = Math.floorDiv(z, 4) * 4;
+            int y0 = WORLD_BOTTOM + Math.floorDiv(y - WORLD_BOTTOM, 8) * 8;
+            double tx = (x - x0) / 4.0;
+            double tz = (z - z0) / 4.0;
+            double ty = (y - y0) / 8.0;
+            double bottom = lerp(tz, lerp(tx, density(x0, y0, z0), density(x0 + 4, y0, z0)),
+                    lerp(tx, density(x0, y0, z0 + 4), density(x0 + 4, y0, z0 + 4)));
+            double top = lerp(tz, lerp(tx, density(x0, y0 + 8, z0), density(x0 + 4, y0 + 8, z0)),
+                    lerp(tx, density(x0, y0 + 8, z0 + 4), density(x0 + 4, y0 + 8, z0 + 4)));
+            return lerp(ty, bottom, top) > 0.0;
+        }
+
+        private static double lerp(double t, double a, double b) {
+            return a + t * (b - a);
+        }
     }
 
     /** The designed top thickness at column (x, z), 0 off the body. */
     static double topAt(IslandLayout l, double x, double z) {
-        double[] b = HoneycombIsland.designedBody(l, (int) Math.round(x), (int) Math.round(z));
+        double[] b = pureBody(l, (int) Math.round(x), (int) Math.round(z));
         return b == null ? 0.0 : b[1];
-    }
-
-    /** The designed top thickness averaged over a cross four blocks round (x, z), so the steps don't jag the spine. */
-    private static double smoothTop(IslandLayout l, double x, double z) {
-        return (topAt(l, x, z) + topAt(l, x + 4, z) + topAt(l, x - 4, z) + topAt(l, x, z + 4) + topAt(l, x, z - 4)) / 5.0;
-    }
-
-    /** True when the columns a bone of radius {@code r} round (x, z) covers are all the island's own. */
-    private static boolean ownAround(IslandLayout l, double x, double z, double r) {
-        double e = r + 0.5;
-        return HoneycombIsland.ownColumn(l, (int) Math.round(x), (int) Math.round(z))
-                && HoneycombIsland.ownColumn(l, (int) Math.round(x + e), (int) Math.round(z))
-                && HoneycombIsland.ownColumn(l, (int) Math.round(x - e), (int) Math.round(z))
-                && HoneycombIsland.ownColumn(l, (int) Math.round(x), (int) Math.round(z + e))
-                && HoneycombIsland.ownColumn(l, (int) Math.round(x), (int) Math.round(z - e));
     }
 
     private static double smoothstep(double t) {
@@ -965,31 +1299,24 @@ public final class FossilIsland {
 
     private static final SharedIslandBuilds<Shape> SHARED = new SharedIslandBuilds<>(Shape::new);
 
-    /**
-     * The island's shape, worked out once for every thread and kept on the layout. The first ask may come from inside
-     * the terrain's column walk, which is still reading this thread's list of nearby islands; working the shape out
-     * looks up island columns, which refills that list, so it is put back as it was afterwards.
-     */
+    /** The island's shape, worked out once for every thread and kept on the layout. */
     static Shape shape(IslandLayout l) {
         if (l.typeShape instanceof Shape s) {
             return s;
         }
-        IslandLayout[] nearby = com.skylore.islands.worldgen.IslandLayout.NEARBY_LAYOUTS.get();
-        IslandLayout[] nearbyKept = nearby.clone();
-        long[] metaKept = com.skylore.islands.worldgen.IslandLayout.NEARBY_META.get().clone();
-        long[] footprintKept = com.skylore.islands.worldgen.IslandLayout.FOOTPRINT_CACHE.get().clone();
-        Shape s;
-        try {
-            s = SHARED.get(l);
-        } finally {
-            System.arraycopy(nearbyKept, 0, nearby, 0, nearbyKept.length);
-            com.skylore.islands.worldgen.IslandLayout.NEARBY_LAYOUTS.set(nearby);
-            System.arraycopy(metaKept, 0, com.skylore.islands.worldgen.IslandLayout.NEARBY_META.get(), 0, metaKept.length);
-            System.arraycopy(footprintKept, 0, com.skylore.islands.worldgen.IslandLayout.FOOTPRINT_CACHE.get(), 0,
-                    footprintKept.length);
-        }
+        Shape s = SHARED.get(l);
         l.typeShape = s;
         return s;
+    }
+
+    /**
+     * True when a fossil fits island {@code l}: its skull's sockets open cleanly and at least RIBS_MIN ribs come back
+     * into the body. The shape is worked out here, once for every thread and kept on the layout (a chance changed later
+     * leaves it as it is), from the outlines and the island's own body alone, so it never asks for the island's type,
+     * which is still being decided.
+     */
+    public static boolean fits(IslandLayout l) {
+        return shape(l).fits;
     }
 
     // ---- terrain ---------------------------------------------------------------------------------------------

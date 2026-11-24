@@ -818,7 +818,9 @@ class FossilIslandTest {
                         .append(", first ").append(first).append('\n');
             }
         }
-        assertTrue(allSnowed > 20, "floors under open sky " + allSnowed);
+        // The sockets keep rock over them up to their openings, so only the openings' floors see the sky: a few, but the
+        // snow case must be met at all.
+        assertTrue(allSnowed >= 5, "floors under open sky " + allSnowed);
         assertTrue(bad.length() == 0, bad + "counts:\n" + counts);
     }
 
@@ -838,7 +840,85 @@ class FossilIslandTest {
 
     // ---- the shape over every fossil, and building it cold -------------------------------------------------------
 
-    /** Every fossil island in the test area gets real sockets (not the sealed room kept for no fit) and 6 to 10 ribs. */
+    /** Bone blocks may hang at most this far under the lowest rock over their column. */
+    private static final int MAX_HANG = 10;
+
+    /**
+     * On every fossil island found, each rib comes back into the body: its far end lies in rock or against it at block
+     * level. And no bone block hangs more than MAX_HANG blocks under the lowest rock over its column: the ribs hug the
+     * belly rather than dangling into the void.
+     */
+    @Test
+    void ribsComeBackIntoTheBody() {
+        StringBuilder bad = new StringBuilder();
+        int islands = 0;
+        int ribs = 0;
+        for (IslandLayout l : fossils()) {
+            islands++;
+            FossilIsland.Shape s = FossilIsland.shape(l);
+            for (int i = 0; i < s.boneCount; i++) {
+                int k = s.bpart[i];
+                if (k < 0 || i + 1 < s.boneCount && s.bpart[i + 1] == k) {
+                    continue;
+                }
+                ribs++;
+                int x = (int) Math.round(s.bbx[i]);
+                int y = (int) Math.round(s.bby[i]);
+                int z = (int) Math.round(s.bbz[i]);
+                boolean rock = false;
+                for (int[] f : FACES) {
+                    rock |= TerrainProbe.solid(x + f[0], y + f[1], z + f[2]);
+                }
+                if (!rock && !TerrainProbe.solid(x, y, z)) {
+                    bad.append(who(l)).append(": rib ").append(k).append(" ends in the open at ").append(x).append(',')
+                            .append(y).append(',').append(z).append(" dy ").append(y - l.altitude).append('\n');
+                }
+            }
+            // The lowest bone block of each column, and the rock over it.
+            int[] b = FossilIsland.boneBox(l);
+            Map<Long, Integer> lowest = new HashMap<>();
+            for (int cx = b[0] >> 4; cx <= b[3] >> 4; cx++) {
+                for (int cz = b[2] >> 4; cz <= b[5] >> 4; cz++) {
+                    int[] in = FossilIsland.bonesInChunk(l, cx, cz);
+                    for (int o = 0; o < in.length; o += 4) {
+                        lowest.merge(((long) in[o] << 32) ^ (in[o + 2] & 0xFFFFFFFFL), in[o + 1], Math::min);
+                    }
+                }
+            }
+            int hanging = 0;
+            String first = null;
+            for (Map.Entry<Long, Integer> e : lowest.entrySet()) {
+                int x = (int) (e.getKey() >> 32);
+                int z = (int) (long) e.getKey().intValue();
+                int y = e.getValue();
+                boolean near = false;
+                for (int h = y; h <= y + MAX_HANG && !near; h++) {
+                    near = TerrainProbe.solid(x, h, z);
+                }
+                if (near) {
+                    continue;
+                }
+                int over = -1;
+                for (int h = y + MAX_HANG + 1; h <= Math.min(TerrainProbe.MAX_Y - 1, l.altitude + 64) && over < 0; h++) {
+                    over = TerrainProbe.solid(x, h, z) ? h : -1;
+                }
+                if (over >= 0) {
+                    hanging++;
+                    if (first == null) {
+                        first = x + "," + y + "," + z + " dy " + (y - l.altitude) + " hangs " + (over - y);
+                    }
+                }
+            }
+            if (hanging > 0) {
+                bad.append(who(l)).append(": ").append(hanging).append(" columns of bone hang more than ").append(MAX_HANG)
+                        .append(" under the rock over them, first ").append(first).append('\n');
+            }
+        }
+        assertTrue(islands >= 100 && ribs >= 600, islands + " islands, " + ribs + " ribs");
+        assertTrue(bad.length() == 0, bad.length() > 6000 ? bad.substring(0, 6000) + "..." : bad.toString());
+    }
+
+    /** Every fossil island in the test area gets real sockets and 6 to 10 ribs. */
     @Test
     void everyFossilHasSocketsAndRibs() {
         StringBuilder bad = new StringBuilder();
@@ -1087,9 +1167,11 @@ class FossilIslandTest {
     /**
      * Every block of rock or bone on the island's own columns is joined through rock or bone to the island's core: the
      * skull, the sockets and the bones cut nothing loose to float, at the rim, under the belly or round the eyes. The
-     * warp's wavering outline leaves the odd loose block on any island, so the fossil islands may show as many loose
-     * pieces as the same islands do with every type's chance at 0 (counted over the same box), or a small allowance,
-     * and at most that allowance of pieces the ordinary islands don't have.
+     * warp's wavering outline leaves the odd loose block on any island, and the ordinary island's own features (kept
+     * off a fossil) move its noise a little, so pieces are counted near the fossil's parts only: within NEAR_PART of the
+     * skull's walls or a bone. There the fossil islands may show as many loose pieces as the same islands do with every
+     * type's chance at 0 (counted over the same places), or a small allowance, and at most that allowance of pieces the
+     * ordinary islands don't have.
      */
     @Test
     void noLooseBlocksOffRimsOrBelly() {
@@ -1098,7 +1180,7 @@ class FossilIslandTest {
         for (IslandLayout l : sample()) {
             Terrain t = terrain(l);
             boxes.add(t.box());
-            fossilLoose.addAll(loosePieces(t));
+            fossilLoose.addAll(loosePieces(t, FossilIsland.shape(l)));
         }
         for (int type = IslandType.SHATTERED; type <= IslandType.LAST; type++) {
             SkyloreConfig.setIslandTypeChanceOverride(type, 0);
@@ -1108,7 +1190,7 @@ class FossilIslandTest {
         for (IslandLayout f : sample()) {
             IslandLayout l = TerrainProbe.layoutOfCell(f.cellX, f.cellZ);
             assertEquals(IslandType.NONE, IslandType.of(l), who(l));
-            ordinaryLoose.addAll(loosePieces(new Terrain(l, boxes.get(k++), false)));
+            ordinaryLoose.addAll(loosePieces(new Terrain(l, boxes.get(k++), false), FossilIsland.shape(f)));
         }
         List<String> fresh = new ArrayList<>(fossilLoose);
         fresh.removeAll(ordinaryLoose);
@@ -1121,7 +1203,7 @@ class FossilIslandTest {
      * The loose pieces of the island in {@code t}: groups of rock or bone on its own columns not joined through rock or
      * bone to its core (the columns round its centre and round each satellite's and islet's centre).
      */
-    private static List<String> loosePieces(Terrain t) {
+    private static List<String> loosePieces(Terrain t, FossilIsland.Shape near) {
         IslandLayout l = t.l;
         BitSet joined = new BitSet();
         int[] stack = new int[1 << 16];
@@ -1165,7 +1247,7 @@ class FossilIslandTest {
                         continue;
                     }
                     int idx = t.index(x, y, z);
-                    if (joined.get(idx) || counted.get(idx)) {
+                    if (joined.get(idx) || counted.get(idx) || !nearPart(near, x, y, z)) {
                         continue;
                     }
                     int before = counted.cardinality();
@@ -1178,6 +1260,22 @@ class FossilIslandTest {
             }
         }
         return out;
+    }
+
+    /** Blocks this close to the skull's walls or a bone's surface count as near the fossil's parts. */
+    private static final double NEAR_PART = 8.0;
+
+    /** True within NEAR_PART of the skull's designed walls or of a bone's surface. */
+    private static boolean nearPart(FossilIsland.Shape s, int x, int y, int z) {
+        if (s.skullDistance(x, y, z) <= NEAR_PART) {
+            return true;
+        }
+        for (int i : s.near(x, y, z)) {
+            if (s.boneDistance(i, x, y, z) - s.brad[i] <= NEAR_PART) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Marks in {@code seen} every block of rock or bone joined to the {@code top} blocks on {@code stack}. */

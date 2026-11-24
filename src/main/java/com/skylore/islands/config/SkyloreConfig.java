@@ -190,7 +190,7 @@ public class SkyloreConfig {
     public static final int DEFAULT_FROZEN_CHANCE = 52;
     public static final int DEFAULT_CAPSIZED_CHANCE = 16;
     public static final int DEFAULT_HONEYCOMB_CHANCE = 21;
-    public static final int DEFAULT_FOSSIL_CHANCE = 34;
+    public static final int DEFAULT_FOSSIL_CHANCE = 22;
     public static final int DEFAULT_ROOTED_CHANCE = 22;
     public static final int DEFAULT_CASCADE_CHANCE = 28;
 

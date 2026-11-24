@@ -317,7 +317,7 @@ public final class IslandType {
         if (radius >= MIN_RADIUS_HONEYCOMB && radius <= MAX_RADIUS_HONEYCOMB && passes(h2, 16, SkyloreConfig.honeycombChance())) {
             return HONEYCOMB;
         }
-        if (radius >= MIN_RADIUS_FOSSIL && passes(h2, 32, SkyloreConfig.fossilChance())) {
+        if (radius >= MIN_RADIUS_FOSSIL && passes(h2, 32, SkyloreConfig.fossilChance()) && FossilIsland.fits(l)) {
             return FOSSIL;
         }
         if (radius >= MIN_RADIUS_ROOTED && radius <= MAX_RADIUS_ROOTED && passes(h2, 48, SkyloreConfig.rootedChance())

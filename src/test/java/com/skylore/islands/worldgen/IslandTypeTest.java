@@ -124,7 +124,7 @@ class IslandTypeTest {
         return switch (type) {
             case IslandType.CAPSIZED -> r >= 45 && r <= 110 && CapsizedIsland.fits(l);
             case IslandType.HONEYCOMB -> r >= 60 && r <= 140;
-            case IslandType.FOSSIL -> r >= 70;
+            case IslandType.FOSSIL -> r >= 70 && FossilIsland.fits(l);
             case IslandType.ROOTED -> r >= 50 && r <= 130 && RootedIsland.fits(l);
             case IslandType.CASCADE -> r >= 70 && CascadeIsland.fits(l);
             default -> throw new IllegalArgumentException("type " + type);
@@ -191,7 +191,7 @@ class IslandTypeTest {
                             assertTrue(CapsizedIsland.fits(l), "too high" + at);
                         }
                         case IslandType.HONEYCOMB -> assertTrue(l.baseRadius >= 60 && l.baseRadius <= 140, "radius " + l.baseRadius + at);
-                        case IslandType.FOSSIL -> assertTrue(l.baseRadius >= 70, "radius " + l.baseRadius + at);
+                        case IslandType.FOSSIL -> assertTrue(l.baseRadius >= 70 && FossilIsland.fits(l), "radius " + l.baseRadius + at);
                         case IslandType.ROOTED -> {
                             assertTrue(l.baseRadius >= 50 && l.baseRadius <= 130, "radius " + l.baseRadius + at);
                             assertTrue(RootedIsland.fits(l), "canopy too high" + at);
@@ -337,7 +337,11 @@ class IslandTypeTest {
             }
             String name = IslandType.name(only);
             assertTrue(kept > 0, "no " + name + " candidate kept");
-            assertTrue(dropped[only] > 0, "no " + name + " candidate with a covered centre found");
+            // A fossil only fits where its skull, spine and ribs lie on columns no other island's body covers, so an island
+            // whose centre another body covers is rarely a fossil candidate at all; the check above still holds for any.
+            if (only != IslandType.FOSSIL) {
+                assertTrue(dropped[only] > 0, "no " + name + " candidate with a covered centre found");
+            }
         }
     }
 
