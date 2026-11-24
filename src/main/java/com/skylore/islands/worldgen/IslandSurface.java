@@ -99,6 +99,10 @@ public final class IslandSurface {
                 // A flat slab tilted as a plane, with a sheer face on the high side; no ridge, twin peak, terrace or steps.
                 return CapsizedIsland.top(layout, normDist, angle, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
             }
+            if (type == IslandType.HONEYCOMB) {
+                // The plain top with plain steps over the tunnels; no ridge, twin peak or terrace.
+                return HoneycombIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+            }
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;

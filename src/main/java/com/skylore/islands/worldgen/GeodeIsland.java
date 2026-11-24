@@ -187,7 +187,8 @@ public final class GeodeIsland {
     /**
      * One column's chamber and crack: the {@link IslandFeatures.CarveOut} part is the chamber (floor's top block dy,
      * ceiling dy, signed blocks of warped space past the chamber's side wall), the rest the nearest crack. Other types
-     * put their own cut on a column by extending it, as a capsized island's face does ({@link CapsizedIsland.Face}).
+     * put their own cut on a column by extending it: a capsized island's face ({@link CapsizedIsland.Face}), a
+     * honeycomb island's tunnels ({@link HoneycombIsland.Tubes}).
      */
     public static class Chamber extends IslandFeatures.CarveOut {
         /** Signed blocks out of the nearest crack's open slit (negative inside), +infinity away from every crack. */

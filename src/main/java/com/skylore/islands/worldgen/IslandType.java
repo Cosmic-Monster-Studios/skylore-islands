@@ -135,8 +135,16 @@ public final class IslandType {
      */
     public static final int NEAR_CHUNK_PAD = 32;
 
-    /** The last chunk {@link #typesNearChunk} answered on this thread: its key and its mask. */
-    private static final ThreadLocal<long[]> NEAR_CHUNK = ThreadLocal.withInitial(() -> new long[]{Long.MIN_VALUE, 0L});
+    /** The last chunk {@link #typesNearChunk} answered on this thread: its key, its mask and its typed layouts. */
+    private static final class NearChunk {
+        long key = Long.MIN_VALUE;
+        int mask;
+        IslandLayout[] layouts = NO_LAYOUTS;
+    }
+
+    private static final IslandLayout[] NO_LAYOUTS = new IslandLayout[0];
+
+    private static final ThreadLocal<NearChunk> NEAR_CHUNK = ThreadLocal.withInitial(NearChunk::new);
 
     /**
      * Bit {@code 1 << type} set for the type of every typed island that may hold a column within
@@ -145,20 +153,30 @@ public final class IslandType {
      * kept, so every placement in a chunk but the first pays one compare.
      */
     public static int typesNearChunk(int chunkX, int chunkZ) {
+        return nearChunk(chunkX, chunkZ).mask;
+    }
+
+    /**
+     * The typed islands that may hold a column within {@link #NEAR_CHUNK_PAD} of chunk (chunkX, chunkZ), from the same
+     * kept answer as {@link #typesNearChunk}; empty for chunks away from every typed island.
+     */
+    public static IslandLayout[] typedNearChunk(int chunkX, int chunkZ) {
+        return nearChunk(chunkX, chunkZ).layouts;
+    }
+
+    private static NearChunk nearChunk(int chunkX, int chunkZ) {
         long key = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt()
                 ^ com.skylore.islands.worldgen.IslandLayout.packedXZ(chunkX, chunkZ)
                 ^ SkyloreConfig.generation() * 0x9E3779B97F4A7C15L;
-        long[] slot = NEAR_CHUNK.get();
-        if (slot[0] == key) {
-            return (int) slot[1];
+        NearChunk slot = NEAR_CHUNK.get();
+        if (slot.key != key) {
+            computeNearChunk(slot, chunkX, chunkZ);
+            slot.key = key;
         }
-        int mask = computeTypesNearChunk(chunkX, chunkZ);
-        slot[0] = key;
-        slot[1] = mask;
-        return mask;
+        return slot;
     }
 
-    private static int computeTypesNearChunk(int chunkX, int chunkZ) {
+    private static void computeNearChunk(NearChunk slot, int chunkX, int chunkZ) {
         int cellSize = SkyloreConfig.cellSize();
         int minAlt = SkyloreConfig.minIslandAltitude();
         int maxAlt = SkyloreConfig.maxIslandAltitude();
@@ -170,6 +188,7 @@ public final class IslandType {
         int maxZ = (chunkZ << 4) + 15 + NEAR_CHUNK_PAD;
         int reach = com.skylore.islands.worldgen.IslandLayout.maxHorizontalReach(maxRad);
         int mask = 0;
+        IslandLayout[] layouts = NO_LAYOUTS;
         for (int cx = Math.floorDiv(minX - reach, cellSize) - 1; cx <= Math.floorDiv(maxX + reach, cellSize) + 1; cx++) {
             for (int cz = Math.floorDiv(minZ - reach, cellSize) - 1; cz <= Math.floorDiv(maxZ + reach, cellSize) + 1; cz++) {
                 IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutForCell(cx, cz, cellSize, minAlt, maxAlt, minRad, maxRad);
@@ -179,10 +198,13 @@ public final class IslandType {
                 int type = of(l);
                 if (type != NONE && com.skylore.islands.worldgen.IslandLayout.chunkHitsLayout(l, minX, minZ, maxX, maxZ)) {
                     mask |= 1 << type;
+                    layouts = java.util.Arrays.copyOf(layouts, layouts.length + 1);
+                    layouts[layouts.length - 1] = l;
                 }
             }
         }
-        return mask;
+        slot.mask = mask;
+        slot.layouts = layouts;
     }
 
     /** Whether the placed feature with this id is one ever kept off a typed body; null (unregistered) never is. */

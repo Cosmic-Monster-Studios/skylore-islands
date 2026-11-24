@@ -127,6 +127,17 @@ public abstract class DarkSpaceLights {
     /** True when the flood may take open block (x, y, z) of the box into the space. */
     abstract boolean mayEnter(int x, int y, int z);
 
+    /** True when the solid block at (x, y, z) holds glow lichen on its faces; every block by default. */
+    boolean holds(int x, int y, int z) {
+        return true;
+    }
+
+    /** {@link #holds} for solid block {@code idx} of the box. */
+    private boolean holdsAt(int idx) {
+        int col = idx / sizeY;
+        return holds(col / sizeZ + minX, idx % sizeY + minY, col % sizeZ + minZ);
+    }
+
     /** Lights placed before the lattice; none by default. */
     void placeFirst() {
     }
@@ -296,7 +307,7 @@ public abstract class DarkSpaceLights {
 
     /** True when space block {@code idx} can take a light standing on the ground. */
     final boolean canStand(int idx) {
-        return ground.get(idx) && !reserved.get(idx) && !occupied.get(idx);
+        return ground.get(idx) && !reserved.get(idx) && !occupied.get(idx) && holdsAt(idx - 1);
     }
 
     /**
@@ -308,22 +319,27 @@ public abstract class DarkSpaceLights {
             return -1;
         }
         fillAround(idx);
-        if (around[3] >= 0 && isSolid(around[3])) {
+        if (holder(around[3])) {
             return DOWN;
         }
-        if (around[0] >= 0 && isSolid(around[0])) {
+        if (holder(around[0])) {
             return EAST;
         }
-        if (around[1] >= 0 && isSolid(around[1])) {
+        if (holder(around[1])) {
             return WEST;
         }
-        if (around[4] >= 0 && isSolid(around[4])) {
+        if (holder(around[4])) {
             return SOUTH;
         }
-        if (around[5] >= 0 && isSolid(around[5])) {
+        if (holder(around[5])) {
             return NORTH;
         }
-        return around[2] >= 0 && isSolid(around[2]) ? UP : -1;
+        return holder(around[2]) ? UP : -1;
+    }
+
+    /** True for a block of the box ({@code idx} not -1) that is solid and holds lichen. */
+    private boolean holder(int idx) {
+        return idx >= 0 && isSolid(idx) && holdsAt(idx);
     }
 
     /** Places a light of {@code kind} in space block {@code idx}. */

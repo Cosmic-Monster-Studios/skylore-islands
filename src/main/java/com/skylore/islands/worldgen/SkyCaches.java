@@ -36,10 +36,15 @@ public final class SkyCaches {
     public static final ResourceKey<LootTable> SPIRE_CACHE_LOOT = ResourceKey.create(Registries.LOOT_TABLE,
             ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "chests/spire_cache"));
 
+    /** The cache in a honeycomb island's chamber: one per island. */
+    public static final ResourceKey<LootTable> HONEYCOMB_CACHE_LOOT = ResourceKey.create(Registries.LOOT_TABLE,
+            ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "chests/honeycomb_cache"));
+
     private static final long CACHE_SALT = 0x5C1CAC4EL;
     private static final int KIND_ISLET = 1;
     private static final int KIND_SATELLITE = 2;
     private static final int KIND_SPIRE = 3;
+    public static final int KIND_HONEYCOMB = 4;
     /** Cache sits this far under the island surface. */
     private static final int BURY_DEPTH = 3;
     /** Unwarp must land within this many blocks of the warped centre (squared, x1000). */
@@ -190,6 +195,26 @@ public final class SkyCaches {
             level.setBlock(post, Blocks.MOSSY_COBBLESTONE_WALL.defaultBlockState(), 2);
             level.setBlock(post.above(), Blocks.LANTERN.defaultBlockState(), 2);
         }
+    }
+
+    /**
+     * A cache standing in the open on the designed floor block at (x, floorY, z), one block over it: in a chamber,
+     * where {@link #findGround} (which scans down from well over the floor) would find the roof. No burial and no post.
+     * Placed only where the block is still open (air or a snow layer).
+     */
+    public static void placeOpen(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout layout, int x, int floorY,
+            int z, int kind, ResourceKey<LootTable> loot) {
+        BlockPos cachePos = new BlockPos(x, floorY + 1, z);
+        BlockState there = level.getBlockState(cachePos);
+        if (!there.isAir() && !there.is(Blocks.SNOW)) {
+            return;
+        }
+        long seed = CellularIslandDensityFunction.worldSeed() ^ layout.cellHash ^ ((long) kind << 40);
+        RandomSource random = RandomSource.create(seed);
+        BlockState cache = SkyloreBlocks.SKY_CACHE.get().defaultBlockState()
+                .setValue(WreckContainerBlock.FACING, FACINGS[random.nextInt(FACINGS.length)]);
+        level.setBlock(cachePos, cache, 2);
+        RandomizableContainer.setBlockEntityLootTable(level, random, cachePos, loot);
     }
 
     /**

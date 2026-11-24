@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /** Run with ./gradlew benchTest. Prints median ns per chunk of corner density evaluation. */
@@ -24,6 +25,7 @@ class TerrainBenchTest {
         IslandLayout normal = TerrainProbe.findLayout(l -> !l.mega && l.baseRadius >= 60, 40);
         assertNotNull(mega);
         assertNotNull(normal);
+        assertEquals(IslandType.NONE, IslandType.of(normal), "the normal island has a type");
         report("mega", mega);
         report("normal", normal);
     }
@@ -31,7 +33,7 @@ class TerrainBenchTest {
     @Test
     void benchTypedIslands() {
         TerrainProbe.useSeed(TerrainProbe.SEED);
-        for (int type = IslandType.SHATTERED; type <= IslandType.CAPSIZED; type++) {
+        for (int type = IslandType.SHATTERED; type <= IslandType.HONEYCOMB; type++) {
             int wanted = type;
             IslandLayout l = TerrainProbe.findLayout(i -> !i.mega && IslandType.of(i) == wanted, 60);
             assertNotNull(l, IslandType.name(type));

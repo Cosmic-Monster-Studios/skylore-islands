@@ -1,10 +1,14 @@
 package com.skylore.islands.feature;
 
 import com.mojang.serialization.Codec;
+import com.skylore.islands.worldgen.DarkSpaceLights;
 import com.skylore.islands.worldgen.GeodeIsland;
+import com.skylore.islands.worldgen.HoneycombIsland;
 import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandScope;
+import com.skylore.islands.worldgen.IslandType;
+import com.skylore.islands.worldgen.SkyCaches;
 import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.VolcanoSurface;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
@@ -15,9 +19,11 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BeehiveBlock;
 import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
+import net.minecraft.world.level.block.entity.BeehiveBlockEntity;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -75,6 +81,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             boolean nether = Level.NETHER.equals(server.dimension());
             boolean vents = !nether && placeVents(level, chunkMinX, chunkMinZ);
             vents |= !nether && placeGeodeDecor(level, chunkMinX, chunkMinZ);
+            vents |= !nether && placeTypedDecor(level, chunkMinX, chunkMinZ);
             if (sites.length == 0) {
                 return vents;
             }
@@ -160,6 +167,77 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             BlockState light = GeodeIsland.lightBlock(lights[i + 3]);
             pos.set(lights[i], lights[i + 1], lights[i + 2]);
             if (GeodeIsland.lightFits(level.getBlockState(pos)) && light.canSurvive(level, pos)) {
+                level.setBlock(pos, light, 2);
+                placed = true;
+            }
+        }
+        return placed;
+    }
+
+    // ---- typed islands ---------------------------------------------------------------------------------------
+
+    /** Bit {@code 1 << type} for each type whose islands this feature decorates here. */
+    private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB;
+
+    /**
+     * The decoration of the typed islands reaching this chunk, each by its own type. Nothing to do, after one compare,
+     * for chunks away from them.
+     */
+    private static boolean placeTypedDecor(WorldGenLevel level, int chunkMinX, int chunkMinZ) {
+        int chunkX = chunkMinX >> 4;
+        int chunkZ = chunkMinZ >> 4;
+        if ((IslandType.typesNearChunk(chunkX, chunkZ) & DECOR_TYPES) == 0) {
+            return false;
+        }
+        boolean placed = false;
+        for (CellularIslandDensityFunction.IslandLayout l : IslandType.typedNearChunk(chunkX, chunkZ)) {
+            placed |= switch (IslandType.of(l)) {
+                case IslandType.HONEYCOMB -> placeHoneycomb(level, l, chunkX, chunkZ);
+                default -> false;
+            };
+        }
+        return placed;
+    }
+
+    /**
+     * A honeycomb island's nests, cache and lights inside this chunk, in that order: the lights were worked out to keep
+     * clear of the nests and the cache. A nest takes only a wall block (never fluid) with an open block in front.
+     */
+    private static boolean placeHoneycomb(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int chunkX,
+            int chunkZ) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = false;
+        int[] nests = HoneycombIsland.nestsInChunk(l, chunkX, chunkZ);
+        for (int i = 0; i < nests.length; i += 4) {
+            Direction facing = Direction.from2DDataValue(nests[i + 3]);
+            BlockState wall = level.getBlockState(pos.set(nests[i], nests[i + 1], nests[i + 2]));
+            if (wall.isAir() || !wall.getFluidState().isEmpty()
+                    || !DarkSpaceLights.lightFits(level.getBlockState(pos.relative(facing)))) {
+                continue;
+            }
+            pos.set(nests[i], nests[i + 1], nests[i + 2]);
+            long[] contents = HoneycombIsland.nestContents(l, nests[i], nests[i + 1], nests[i + 2]);
+            level.setBlock(pos, Blocks.BEE_NEST.defaultBlockState().setValue(BeehiveBlock.FACING, facing)
+                    .setValue(BeehiveBlock.HONEY_LEVEL, (int) contents[0]), 2);
+            if (level.getBlockEntity(pos) instanceof BeehiveBlockEntity hive) {
+                SplittableRandom random = new SplittableRandom(contents[2]);
+                for (int b = 0; b < contents[1]; b++) {
+                    hive.storeBee(BeehiveBlockEntity.Occupant.create(random.nextInt(599)));
+                }
+            }
+            placed = true;
+        }
+        int[] cache = HoneycombIsland.chamberFloor(l);
+        if (cache.length > 0 && cache[0] >> 4 == chunkX && cache[2] >> 4 == chunkZ) {
+            SkyCaches.placeOpen(level, l, cache[0], cache[1], cache[2], SkyCaches.KIND_HONEYCOMB,
+                    SkyCaches.HONEYCOMB_CACHE_LOOT);
+            placed = true;
+        }
+        int[] lights = HoneycombIsland.lightsInChunk(l, chunkX, chunkZ);
+        for (int i = 0; i < lights.length; i += DarkSpaceLights.LIGHT_STRIDE) {
+            BlockState light = DarkSpaceLights.lightBlock(lights[i + 3]);
+            pos.set(lights[i], lights[i + 1], lights[i + 2]);
+            if (DarkSpaceLights.lightFits(level.getBlockState(pos)) && light.canSurvive(level, pos)) {
                 level.setBlock(pos, light, 2);
                 placed = true;
             }
