@@ -109,8 +109,44 @@ public final class IslandLayout {
 
         CellularIslandDensityFunction.IslandLayout layout = new CellularIslandDensityFunction.IslandLayout(cx, cz, cx * cellSize + offset[0], cz * cellSize + offset[1],
                 altitude, baseRadius, archetype, isMega, cellHash);
+        // A rooted island sitting too high for its tree comes down; every other island keeps its altitude.
+        int capped = IslandType.rootedAltitude(layout, minAlt);
+        if (capped != altitude) {
+            layout = new CellularIslandDensityFunction.IslandLayout(cx, cz, layout.centerX, layout.centerZ, capped,
+                    baseRadius, archetype, isMega, cellHash);
+        }
         cache.put(key, layout);
         return layout;
+    }
+
+    /**
+     * The island in cell (cx, cz) by its outline alone, altitude left at 0, or null: what {@link #layoutForCell} builds
+     * before the altitude, never cached. For deciding a layout's altitude from its neighbours' outlines without asking
+     * for their layouts, whose altitudes may be being decided further up.
+     */
+    static CellularIslandDensityFunction.IslandLayout outlineForCell(int cx, int cz, int cellSize, int minRad, int maxRad) {
+        long cellHash = hashCoordinates(cx, cz, placementSalt());
+        if (!doesCellHaveIsland(cx, cz, cellHash)) {
+            return null;
+        }
+        int archetype = getArchetype(cellHash);
+        boolean isMega = isMegaIsland(cellHash);
+        int baseRadius = getBaseRadius(cellHash, minRad, maxRad, archetype, isMega);
+        int[] offset = pairAwareOffset(cx, cz, cellHash, cellSize, baseRadius);
+        return new CellularIslandDensityFunction.IslandLayout(cx, cz, cx * cellSize + offset[0], cz * cellSize + offset[1],
+                0, baseRadius, archetype, isMega, cellHash);
+    }
+
+    /** True when the layout's skip radius reaches within FAR_CELL_PAD of the cell, as {@link #farLayoutsForCell} asks. */
+    static boolean reachesCell(CellularIslandDensityFunction.IslandLayout layout, int cellX, int cellZ, int cellSize) {
+        double minX = (double) cellX * cellSize - FAR_CELL_PAD;
+        double minZ = (double) cellZ * cellSize - FAR_CELL_PAD;
+        double maxX = (double) (cellX + 1) * cellSize + FAR_CELL_PAD;
+        double maxZ = (double) (cellZ + 1) * cellSize + FAR_CELL_PAD;
+        double dx = layout.centerX - Math.max(minX, Math.min(maxX, layout.centerX));
+        double dz = layout.centerZ - Math.max(minZ, Math.min(maxZ, layout.centerZ));
+        double reach = layoutSkipRadius(layout);
+        return dx * dx + dz * dz <= reach * reach;
     }
 
     public static boolean doesCellHaveIsland(int cx, int cz, long cellHash) {
@@ -439,10 +475,18 @@ public final class IslandLayout {
         return layout != null && layout.archetype == 4;
     }
 
-    /** Top of the Y band an island's columns can reach: Y_PAD_ABOVE over the altitude, or a spire's top. */
+    /**
+     * Top of the Y band an island's columns can reach: Y_PAD_ABOVE over the altitude, a spire's top, or the top of a
+     * rooted island's tree.
+     */
     static int padTopY(CellularIslandDensityFunction.IslandLayout layout) {
         int top = layout.altitude + Y_PAD_ABOVE;
-        return IslandType.isSpire(layout) ? Math.max(top, SpireIsland.reachTopY(layout)) : top;
+        int type = IslandType.of(layout);
+        if (type == IslandType.NONE) {
+            return top;
+        }
+        return type == IslandType.SPIRE ? Math.max(top, SpireIsland.reachTopY(layout))
+                : type == IslandType.ROOTED ? Math.max(top, RootedIsland.bandTopY(layout)) : top;
     }
 
     /** Inclusive block Y-band covering sampled island columns in this chunk, or null. */

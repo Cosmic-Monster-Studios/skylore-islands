@@ -52,6 +52,42 @@ public final class IslandCentre {
         return true;
     }
 
+    /**
+     * {@link #ownsItsCentre} worked out from the neighbours' outlines alone, never their layouts: the same answer, for
+     * use while {@code l}'s own altitude is being decided, when asking for a neighbour's layout could come back round to
+     * this one. The same cells are read, the far ones kept only where their reach meets the centre's cell.
+     */
+    static boolean ownsItsCentreByOutline(CellularIslandDensityFunction.IslandLayout l) {
+        int cellSize = SkyloreConfig.cellSize();
+        int minRad = SkyloreConfig.minIslandRadius();
+        int maxRad = SkyloreConfig.maxIslandRadius();
+        long[] col = IslandLayout.unwarp(l.centerX, l.centerZ);
+        int x = (int) col[0];
+        int z = (int) col[1];
+        double wx = x + IslandLayout.warpOffsetX(x, z);
+        double wz = z + IslandLayout.warpOffsetZ(x, z);
+        int cellX = Math.floorDiv((int) wx, cellSize);
+        int cellZ = Math.floorDiv((int) wz, cellSize);
+        int ring = Math.max(1, IslandLayout.farCellRing(cellSize, minRad, maxRad));
+        for (int ox = -ring; ox <= ring; ox++) {
+            for (int oz = -ring; oz <= ring; oz++) {
+                if (cellX + ox == l.cellX && cellZ + oz == l.cellZ) {
+                    continue;
+                }
+                CellularIslandDensityFunction.IslandLayout other = IslandLayout.outlineForCell(cellX + ox, cellZ + oz,
+                        cellSize, minRad, maxRad);
+                if (other == null) {
+                    continue;
+                }
+                boolean inner = Math.abs(ox) <= 1 && Math.abs(oz) <= 1;
+                if ((inner || IslandLayout.reachesCell(other, cellX, cellZ, cellSize)) && bodyCovers(other, l, wx, wz)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /** True when {@code other}, a different island from {@code l}, has warped point (wx, wz) on its main body. */
     private static boolean bodyCovers(CellularIslandDensityFunction.IslandLayout other,
             CellularIslandDensityFunction.IslandLayout l, double wx, double wz) {

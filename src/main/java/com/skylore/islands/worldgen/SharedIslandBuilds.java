@@ -38,8 +38,8 @@ final class SharedIslandBuilds<T> {
     private final boolean byGeneration;
 
     /**
-     * The world and every config value the layouts are made from, but not the config generation, which any change
-     * bumps (a type's chance, say).
+     * The world and every config value the layouts are made from (the chances a rooted island's altitude reads among
+     * them), but not the config generation, which any change bumps (the cascade chance, say).
      */
     static long layoutStamp() {
         long h = CellularIslandDensityFunction.worldSeed() * 0x9E3779B97F4A7C15L ^ CellularIslandDensityFunction.layoutSalt();
@@ -48,6 +48,7 @@ final class SharedIslandBuilds<T> {
         h = h * 31 + SkyloreConfig.maxIslandAltitude();
         h = h * 31 + SkyloreConfig.minIslandRadius();
         h = h * 31 + SkyloreConfig.maxIslandRadius();
+        h = h * 31 + IslandType.altitudeKey();
         return h * 31 + SkyloreConfig.islandDensity();
     }
 

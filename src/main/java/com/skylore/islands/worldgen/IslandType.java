@@ -379,6 +379,81 @@ public final class IslandType {
         return NONE;
     }
 
+    /**
+     * The altitude a new layout keeps: its own, unless it is sure to be rooted and sits too high for the shortest tree,
+     * when it comes down to the highest altitude that fits ({@link RootedIsland#highestAltitude}). Called while the
+     * layout is being made, so it reads the hash, the outline and the chances only: the island must pass the same
+     * exclusions as {@link #candidate}, no earlier type's roll may pass (whether or not that type would fit, since a
+     * lower altitude could let it fit), the rooted roll must pass, and no other body may cover its centre (judged from
+     * the neighbours' outlines). Then {@link #compute} gives ROOTED at the lowered altitude, and every other island is
+     * left exactly as it was. An island too high for any altitude over {@code minAlt} keeps its own and stays unrooted.
+     */
+    static int rootedAltitude(IslandLayout l, int minAlt) {
+        int cap = RootedIsland.highestAltitude(l);
+        if (l.altitude <= cap || cap < minAlt || !rollsRootedAlone(l) || !IslandCentre.ownsItsCentreByOutline(l)) {
+            return l.altitude;
+        }
+        return cap;
+    }
+
+    /** True when {@link #candidate}'s rolls pick rooted and no earlier type's roll passes, every fit left out. */
+    static boolean rollsRootedAlone(IslandLayout l) {
+        int radius = l.baseRadius;
+        if (radius < MIN_RADIUS_ROOTED || radius > MAX_RADIUS_ROOTED) {
+            return false;
+        }
+        if (l.mega || CellularIslandDensityFunction.usingNetherLayout()
+                || !(l.archetype == 0 || l.archetype == 2 || l.archetype == 3)
+                || (l.cellX == 0 && l.cellZ == 0)
+                || OceanBowlContinentalnessDensityFunction.isMushroomIsland(l)
+                || Volcano.hashRollPasses(l)) {
+            return false;
+        }
+        long h2 = mix(l.cellHash ^ 0x9E3779B97F4A7C15L);
+        if (!passes(h2, 48, SkyloreConfig.rootedChance())) {
+            return false;
+        }
+        long h = l.cellHash ^ 0x2545F4914F6CDD1DL;
+        h *= 0xC2B2AE3D27D4EB4FL;
+        h ^= h >>> 33;
+        return !(radius >= MIN_RADIUS_SHATTERED && passes(h, 0, SkyloreConfig.shatteredChance()))
+                && !(radius >= MIN_RADIUS_SPIRE && radius <= MAX_RADIUS_DOME && passes(h, 16, SkyloreConfig.spireChance()))
+                && !(radius >= MIN_RADIUS_GEODE && radius <= MAX_RADIUS_DOME && passes(h, 32, SkyloreConfig.geodeChance()))
+                && !passes(h, 48, SkyloreConfig.frozenChance())
+                && !(radius >= MIN_RADIUS_CAPSIZED && radius <= MAX_RADIUS_CAPSIZED
+                        && passes(h2, 0, SkyloreConfig.capsizedChance()))
+                && !(radius >= MIN_RADIUS_HONEYCOMB && radius <= MAX_RADIUS_HONEYCOMB
+                        && passes(h2, 16, SkyloreConfig.honeycombChance()))
+                && !(radius >= MIN_RADIUS_FOSSIL && passes(h2, 32, SkyloreConfig.fossilChance()));
+    }
+
+    /** The last {@link #altitudeKey} and the config generation it was worked out under. */
+    private record AltitudeKey(int generation, long key) {
+    }
+
+    private static volatile AltitudeKey altitudeKey = new AltitudeKey(0, 0L);
+
+    /**
+     * Every config value {@link #rootedAltitude} reads besides the layout's own, as one number, worked out once per
+     * config generation: caches keyed by the layout config take it in, since a layout's altitude depends on them.
+     */
+    static long altitudeKey() {
+        int generation = SkyloreConfig.generation();
+        AltitudeKey known = altitudeKey;
+        if (known.generation() == generation) {
+            return known.key();
+        }
+        long h = SkyloreConfig.mushroomIslandChance();
+        int[] chances = {SkyloreConfig.volcanoChance(), SkyloreConfig.shatteredChance(), SkyloreConfig.spireChance(),
+                SkyloreConfig.geodeChance(), SkyloreConfig.frozenChance(), SkyloreConfig.capsizedChance(),
+                SkyloreConfig.honeycombChance(), SkyloreConfig.fossilChance(), SkyloreConfig.rootedChance()};
+        for (int c : chances) {
+            h = h * 31 + c;
+        }
+        altitudeKey = new AltitudeKey(generation, h);
+        return h;
+    }
+
     /** The same mix as the first roll's, for the rolls of the later types. */
     private static long mix(long h) {
         h *= 0xC2B2AE3D27D4EB4FL;
