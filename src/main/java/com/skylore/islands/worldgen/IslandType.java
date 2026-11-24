@@ -145,6 +145,7 @@ public final class IslandType {
     private static final IslandLayout[] NO_LAYOUTS = new IslandLayout[0];
 
     private static final ThreadLocal<NearChunk> NEAR_CHUNK = ThreadLocal.withInitial(NearChunk::new);
+    private static final ThreadLocal<NearChunk> NEAR_COLUMN = ThreadLocal.withInitial(NearChunk::new);
 
     /**
      * Bit {@code 1 << type} set for the type of every typed island that may hold a column within
@@ -153,7 +154,7 @@ public final class IslandType {
      * kept, so every placement in a chunk but the first pays one compare.
      */
     public static int typesNearChunk(int chunkX, int chunkZ) {
-        return nearChunk(chunkX, chunkZ).mask;
+        return nearChunk(NEAR_CHUNK, chunkX, chunkZ).mask;
     }
 
     /**
@@ -161,14 +162,14 @@ public final class IslandType {
      * kept answer as {@link #typesNearChunk}; empty for chunks away from every typed island.
      */
     public static IslandLayout[] typedNearChunk(int chunkX, int chunkZ) {
-        return nearChunk(chunkX, chunkZ).layouts;
+        return nearChunk(NEAR_CHUNK, chunkX, chunkZ).layouts;
     }
 
-    private static NearChunk nearChunk(int chunkX, int chunkZ) {
+    private static NearChunk nearChunk(ThreadLocal<NearChunk> slots, int chunkX, int chunkZ) {
         long key = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt()
                 ^ com.skylore.islands.worldgen.IslandLayout.packedXZ(chunkX, chunkZ)
                 ^ SkyloreConfig.generation() * 0x9E3779B97F4A7C15L;
-        NearChunk slot = NEAR_CHUNK.get();
+        NearChunk slot = slots.get();
         if (slot.key != key) {
             computeNearChunk(slot, chunkX, chunkZ);
             slot.key = key;
@@ -281,15 +282,20 @@ public final class IslandType {
 
     /**
      * True when block (x, y, z) is under a rooted island's canopy, or within its reach past it: near the top on the
-     * rooted island's own columns, at any height on columns past its outline (another island's or void), which the
-     * canopy can reach on an irregular island.
+     * rooted island's own columns; on columns past its outline (another island's or void), which the canopy can reach on
+     * an irregular island, only near the tree and high enough for a tree grown there to reach the leaves.
      */
     public static boolean underCanopyAt(int x, int y, int z) {
         IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
         if (l != null && of(l) == ROOTED && RootedIsland.underCanopy(l, x, z)) {
             return RootedIsland.underCanopy(l, x, y, z);
         }
-        return underOtherCanopy(l, x, z);
+        for (IslandLayout r : typedNearColumn(x >> 4, z >> 4)) {
+            if (!same(l, r) && of(r) == ROOTED && RootedIsland.reachesTree(r, x, y, z)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** True when block column (x, z) is under a rooted island's canopy or within its reach past it, whoever owns it. */
@@ -304,13 +310,24 @@ public final class IslandType {
      * reach gets there, since the reach stays inside an island's skip radius.
      */
     private static boolean underOtherCanopy(IslandLayout own, int x, int z) {
-        for (IslandLayout l : typedNearChunk(x >> 4, z >> 4)) {
-            boolean same = own != null && l.cellX == own.cellX && l.cellZ == own.cellZ;
-            if (!same && of(l) == ROOTED && RootedIsland.underCanopy(l, x, z)) {
+        for (IslandLayout l : typedNearColumn(x >> 4, z >> 4)) {
+            if (!same(own, l) && of(l) == ROOTED && RootedIsland.underCanopy(l, x, z)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean same(IslandLayout own, IslandLayout l) {
+        return own != null && l.cellX == own.cellX && l.cellZ == own.cellZ;
+    }
+
+    /**
+     * The typed islands near the chunk of a placed position, kept in a slot of their own, so a position past its
+     * origin's chunk leaves the origin's kept answer for the next placement.
+     */
+    private static IslandLayout[] typedNearColumn(int chunkX, int chunkZ) {
+        return nearChunk(NEAR_COLUMN, chunkX, chunkZ).layouts;
     }
 
     /** The type of the island whose main body holds block column (x, z); NONE over open void, islets and satellites. */

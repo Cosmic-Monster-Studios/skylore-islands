@@ -134,12 +134,19 @@ public final class RootedIsland {
     private static final int LANE_MIN = 6;
     private static final int LANE_MAX = 24;
     /**
-     * Placed trees and vegetation are kept off columns within this far past the canopy radius: past the foliage of any
-     * vanilla tree (a dark oak's or a fancy oak's reaches 5 from its trunk) and most modded ones, so no other tree's
-     * leaves meet ours and the canopy's edge comes out the same whatever order the chunks are decorated in. Springs and
-     * lava lakes are kept off the same reach, so no fire or water gets into the tree.
+     * Placed trees and vegetation are kept off columns within this far past the canopy radius on the island, and within
+     * this far of a column of the tree past its outline: past the foliage of any vanilla tree (a dark oak's or a fancy
+     * oak's reaches 5 from its trunk) and most modded ones, so no other tree's leaves meet ours and the canopy's edge
+     * comes out the same whatever order the chunks are decorated in. Springs and lava lakes are kept off the whole circle
+     * this far past the canopy radius, so no fire or water gets into the tree.
      */
     static final int UNDER_CANOPY_PAD = 8;
+    /**
+     * Past the island's outline, trees and vegetation are kept off from this far under the tree's lowest leaf up to its
+     * top: the tallest modded trees growing from there could reach the leaves. Lower down, rock caps a neighbour's caves
+     * and its underside hangs away from the tree, so their plants stay.
+     */
+    static final int TALL_TREE = 48;
     /**
      * Trees and vegetation are kept off only from this far under the designed top up: the caves and the underside below
      * keep their plants.
@@ -248,6 +255,17 @@ public final class RootedIsland {
         /** How many tree blocks there are, the hollow's light included. */
         int blocks;
         final int[] box;
+        /** The tree's lowest leaf block's y. */
+        int lowLeafY;
+        /**
+         * Columns within UNDER_CANOPY_PAD of a column holding a tree block, one bit each, row by row over reachW columns
+         * across from (reachX, reachZ).
+         */
+        private long[] reach;
+        private int reachX;
+        private int reachZ;
+        private int reachW;
+        private int reachD;
         /** Path columns and their flags; each path's columns in order from the trunk out; path columns by chunk. */
         final Long2ByteOpenHashMap paths = new Long2ByteOpenHashMap();
         final int[][] pathChains;
@@ -337,6 +355,72 @@ public final class RootedIsland {
             overGround = null;
             corners = null;
             box = boxOf();
+            buildReach();
+        }
+
+        /** Works out the lowest leaf and the columns within UNDER_CANOPY_PAD of the tree, from the kept blocks. */
+        private void buildReach() {
+            int pad = UNDER_CANOPY_PAD;
+            reachX = box[0] - pad;
+            reachZ = box[2] - pad;
+            reachW = box[3] - box[0] + 1 + 2 * pad;
+            reachD = box[5] - box[2] + 1 + 2 * pad;
+            long[] cols = new long[(reachW * reachD + 63) >>> 6];
+            int low = Integer.MAX_VALUE;
+            for (var e : treeByChunk.long2ObjectEntrySet()) {
+                int chunkX = (int) (e.getLongKey() >> 32);
+                int chunkZ = (int) e.getLongKey();
+                for (int packed : e.getValue()) {
+                    int bit = (unpackZ(packed, chunkZ) - reachZ) * reachW + unpackX(packed, chunkX) - reachX;
+                    cols[bit >>> 6] |= 1L << bit;
+                    if ((packed & 7) == LEAVES) {
+                        low = Math.min(low, unpackY(packed));
+                    }
+                }
+            }
+            lowLeafY = low == Integer.MAX_VALUE ? box[1] : low;
+            reach = new long[cols.length];
+            for (int k = pad; k < reachD - pad; k++) {
+                for (int i = pad; i < reachW - pad; i++) {
+                    int bit = k * reachW + i;
+                    if ((cols[bit >>> 6] >>> bit & 1L) == 0) {
+                        continue;
+                    }
+                    // Only a column at the tree's edge widens the reach: one with a column of no tree block beside it.
+                    if (inner(cols, i, k)) {
+                        set(reach, i, k);
+                        continue;
+                    }
+                    for (int dk = -pad; dk <= pad; dk++) {
+                        for (int di = -pad; di <= pad; di++) {
+                            if (di * di + dk * dk <= pad * pad) {
+                                set(reach, i + di, k + dk);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private boolean inner(long[] cols, int i, int k) {
+            return has(cols, i + 1, k) && has(cols, i - 1, k) && has(cols, i, k + 1) && has(cols, i, k - 1);
+        }
+
+        private boolean has(long[] bits, int i, int k) {
+            int bit = k * reachW + i;
+            return (bits[bit >>> 6] >>> bit & 1L) != 0;
+        }
+
+        private void set(long[] bits, int i, int k) {
+            int bit = k * reachW + i;
+            bits[bit >>> 6] |= 1L << bit;
+        }
+
+        /** True when column (x, z) lies within UNDER_CANOPY_PAD of a column holding a tree block. */
+        boolean nearTree(int x, int z) {
+            int i = x - reachX;
+            int k = z - reachZ;
+            return i >= 0 && k >= 0 && i < reachW && k < reachD && has(reach, i, k);
         }
 
         /**
@@ -424,6 +508,7 @@ public final class RootedIsland {
             for (int[] chain : pathChains) {
                 bytes += 16 + 4L * chain.length;
             }
+            bytes += 16 + 8L * reach.length;
             bytes += table(treeByChunk.size()) * 12L + table(pathsByChunk.size()) * 12L + table(paths.size()) * 9L;
             return bytes;
         }
@@ -1015,8 +1100,10 @@ public final class RootedIsland {
     }
 
     /**
-     * The shapes, shared by every thread. A shape depends on the layout and the island outlines only, so it is kept
-     * across other config changes, such as a type's chance.
+     * The shapes, shared by every thread. A shape depends on the layout, the island outlines and the terrain density on
+     * its own columns. It is kept across other config changes, such as a type's chance: the density there can change
+     * with a neighbour's type only where that neighbour's body overlaps the island, so a live chance change can leave a
+     * leaf or two over a cave there, never over the void.
      */
     private static final SharedIslandBuilds<Shape> SHARED = new SharedIslandBuilds<>(Shape::new, false);
 
@@ -1163,8 +1250,18 @@ public final class RootedIsland {
     }
 
     /**
-     * True when block column (x, z) lies within reach of the canopy, where no spring or lava lake is placed at any height
-     * and no tree or vegetation near the top.
+     * True when block (x, y, z), on a column past the island's outline, could reach the tree: within UNDER_CANOPY_PAD of
+     * a column holding a tree block, from TALL_TREE under the lowest leaf up to the tree's top. No other tree or
+     * vegetation is placed there.
+     */
+    public static boolean reachesTree(IslandLayout l, int x, int y, int z) {
+        Shape s = shape(l);
+        return y >= s.lowLeafY - TALL_TREE && y <= s.box[4] && s.nearTree(x, z);
+    }
+
+    /**
+     * True when block column (x, z) lies within reach of the canopy, where no spring or lava lake is placed at any height,
+     * and, on the island's own columns, no tree or vegetation near the top.
      */
     public static boolean underCanopy(IslandLayout l, int x, int z) {
         Shape s = shape(l);

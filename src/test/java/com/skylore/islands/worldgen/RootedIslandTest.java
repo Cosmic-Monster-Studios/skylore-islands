@@ -242,8 +242,10 @@ class RootedIslandTest {
                 for (int e = -20; e <= 20; e++) {
                     areaMid += isLog(RootedIsland.treeBlock(l, cx + d, mid, cz + e)) ? 1 : 0;
                     // The hollow counts as trunk: it is cut into the foot.
-                    areaFoot += isLog(RootedIsland.treeBlock(l, cx + d, surface, cz + e))
-                            || RootedIsland.inHollow(l, cx + d, surface, cz + e) ? 1 : 0;
+                    // Under the flared foot only, so a buttress fin's logs past it never count as flare.
+                    areaFoot += RootedIsland.inFootprint(l, cx + d, cz + e)
+                            && (isLog(RootedIsland.treeBlock(l, cx + d, surface, cz + e))
+                            || RootedIsland.inHollow(l, cx + d, surface, cz + e)) ? 1 : 0;
                 }
             }
             if (acrossX < 12 || acrossX > 18 || acrossZ < 12 || acrossZ > 18) {
@@ -538,8 +540,8 @@ class RootedIslandTest {
     }
 
     /**
-     * Buttress fins stand over the ground where the root paths leave the trunk: on most paths the first column carries
-     * at least four logs over its block-level ground.
+     * Buttress fins stand over the ground where the root paths leave the trunk: on most paths a column half the trunk's
+     * radius out past the flared foot carries at least four logs over its block-level ground.
      */
     @Test
     void buttressFinsStandOverTheGround() {
@@ -549,14 +551,21 @@ class RootedIslandTest {
             double[] trunk = RootedIsland.trunk(l);
             int[][] paths = RootedIsland.rootPaths(l);
             int finned = 0;
+            int out = (int) Math.round(trunk[2] / 2);
             for (int[] path : paths) {
-                if (path.length < 2) {
+                int k = out;
+                while (2 * k + 1 < path.length && RootedIsland.inFootprint(l, path[2 * k], path[2 * k + 1])) {
+                    k++;
+                }
+                if (2 * k + 1 >= path.length) {
                     continue;
                 }
-                int ground = t.topBelow(path[0], path[1], (int) trunk[5] + 10, (int) trunk[3] - 30);
+                int x = path[2 * k];
+                int z = path[2 * k + 1];
+                int ground = t.topBelow(x, z, (int) trunk[5] + 10, (int) trunk[3] - 30);
                 int logs = 0;
                 for (int y = ground + 1; y <= ground + 16; y++) {
-                    logs += isLog(RootedIsland.treeBlock(l, path[0], y, path[1])) ? 1 : 0;
+                    logs += isLog(RootedIsland.treeBlock(l, x, y, z)) ? 1 : 0;
                 }
                 finned += logs >= 4 ? 1 : 0;
             }
@@ -919,8 +928,6 @@ class RootedIslandTest {
                         assertTrue(IslandType.underCanopyAt(x, z), "not under the canopy at " + r + " on " + who(l));
                         if (!mine) {
                             past++;
-                            assertTrue(IslandType.underCanopyAt(x, l.altitude + 40, z), "past the outline on " + who(l));
-                            assertTrue(IslandType.underCanopyAt(x, l.altitude - 60, z), "past the outline on " + who(l));
                         }
                     } else if (r > reach + 1 && mine) {
                         assertFalse(IslandType.underCanopyAt(x, z), "under the canopy at " + r + " on " + who(l));
@@ -941,6 +948,133 @@ class RootedIslandTest {
         IslandLayout plain = TerrainProbe.findLayout(i -> !i.mega && IslandType.of(i) == IslandType.NONE && i.baseRadius > 60, 20);
         long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(plain.centerX, plain.centerZ);
         assertFalse(IslandType.underCanopyAt((int) c[0], (int) c[1]));
+    }
+
+    /**
+     * Past the island's outline, trees and vegetation are kept off every column within UNDER_CANOPY_PAD of the tree's
+     * columns, from TALL_TREE under the lowest leaf up to the tree's top, where a tree grown there could reach the
+     * leaves; under that, and away from the tree, a neighbour's caves and underside keep their plants. Walked over the
+     * test area and over the game's default spacing. In both, the columns past the outline near a tree are void, islets
+     * and satellites: another island's body stays 16 or more past the canopy's radius. The keep-off asks only whether a
+     * column is the rooted island's own, so another island's column is treated as these are.
+     */
+    @Test
+    void keptOffPastTheOutlineOnlyWhereATreeCouldReach() {
+        StringBuilder bad = new StringBuilder();
+        int[] n = new int[3];
+        walkPastTheOutline(rooted(), bad, n);
+        assertTrue(bad.length() == 0, bad.toString());
+        assertTrue(n[0] > 0 && n[1] > 0 && n[2] > 0, "past the outline: " + n[0] + " near, " + n[2] + " away");
+
+        SkyloreConfig.setTestOverride(384, 20, 260, 45, 170);
+        List<IslandLayout> close = new ArrayList<>();
+        for (int cx = -NEIGHBOUR_HALF; cx < NEIGHBOUR_HALF; cx++) {
+            for (int cz = -NEIGHBOUR_HALF; cz < NEIGHBOUR_HALF; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l != null && l.archetype >= 0 && IslandType.isRooted(l)) {
+                    close.add(l);
+                }
+            }
+        }
+        n = new int[3];
+        walkPastTheOutline(close, bad, n);
+        assertTrue(bad.length() == 0, bad.toString());
+        assertTrue(n[0] > 0 && n[1] > 0 && n[2] > 0, "past the outline at the default spacing: " + n[0] + " near on "
+                + close.size() + " rooted islands");
+    }
+
+    /** Cells each way walked for rooted islands at the game's default spacing. */
+    private static final int NEIGHBOUR_HALF = 40;
+
+    /**
+     * Walks the columns past each island's outline round its tree; counts into {@code n} the columns near the tree, the
+     * heights under the leaves checked there and the columns away from it.
+     */
+    private static void walkPastTheOutline(List<IslandLayout> islands, StringBuilder bad, int[] n) {
+        int pad = RootedIsland.UNDER_CANOPY_PAD;
+        for (IslandLayout l : islands) {
+            RootedIsland.Shape s = RootedIsland.shape(l);
+            int[] box = RootedIsland.treeBox(l);
+            int low = s.lowLeafY;
+            assertTrue(low > box[1] && low <= box[4], "lowest leaf " + low + " on " + who(l));
+            List<IslandLayout> others = new ArrayList<>();
+            for (IslandLayout r : islands) {
+                if (r != l && Math.abs(r.centerX - l.centerX) < 400 && Math.abs(r.centerZ - l.centerZ) < 400) {
+                    others.add(r);
+                }
+            }
+            // The tree's columns, read from its blocks chunk by chunk, on a grid round its box.
+            int edge = 2 * pad + 6;
+            int gx = box[0] - edge;
+            int gz = box[2] - edge;
+            int gw = box[3] - box[0] + 1 + 2 * edge;
+            int gd = box[5] - box[2] + 1 + 2 * edge;
+            boolean[] treeColumns = new boolean[gw * gd];
+            for (int cx = box[0] >> 4; cx <= box[3] >> 4; cx++) {
+                for (int cz = box[2] >> 4; cz <= box[5] >> 4; cz++) {
+                    int[] blocks = RootedIsland.treeInChunk(l, cx, cz);
+                    for (int i = 0; i < blocks.length; i += 4) {
+                        treeColumns[(blocks[i + 2] - gz) * gw + blocks[i] - gx] = true;
+                    }
+                }
+            }
+            for (int x = box[0] - pad - 3; x <= box[3] + pad + 3; x++) {
+                for (int z = box[2] - pad - 3; z <= box[5] + pad + 3; z++) {
+                    if (own(l, x, z) || otherRootedHolds(l, x, z)) {
+                        continue;
+                    }
+                    double nearest = Double.MAX_VALUE;
+                    for (int dx = -pad - 2; dx <= pad + 2; dx++) {
+                        for (int dz = -pad - 2; dz <= pad + 2; dz++) {
+                            if (treeColumns[(z + dz - gz) * gw + x + dx - gx]) {
+                                nearest = Math.min(nearest, Math.hypot(dx, dz));
+                            }
+                        }
+                    }
+                    if (nearest <= pad) {
+                        n[0]++;
+                        // A tree grown here, up to TALL_TREE tall, could reach the leaves: kept off.
+                        for (int y : new int[] {low - RootedIsland.TALL_TREE, low - 20, low, box[4]}) {
+                            if (!IslandType.underCanopyAt(x, y, z)) {
+                                bad.append(who(l)).append(": a tree may grow into the leaves at ").append(x).append(',')
+                                        .append(y).append(',').append(z).append('\n');
+                            }
+                        }
+                        // Well under the leaves, in a neighbour's cave or under its underside: its plants stay.
+                        for (int y : new int[] {low - RootedIsland.TALL_TREE - 10, low - RootedIsland.TALL_TREE - 60}) {
+                            n[1]++;
+                            if (IslandType.underCanopyAt(x, y, z) && !otherTreeReaches(others, x, y, z)) {
+                                bad.append(who(l)).append(": kept off well under the leaves at ").append(x).append(',')
+                                        .append(y).append(',').append(z).append('\n');
+                            }
+                        }
+                        assertTrue(IslandType.underCanopyAt(x, z), "spring allowed near the tree on " + who(l));
+                    } else if (nearest > pad + 1.5) {
+                        n[2]++;
+                        if (IslandType.underCanopyAt(x, low, z) && !otherTreeReaches(others, x, low, z)) {
+                            bad.append(who(l)).append(": kept off away from the tree at ").append(x).append(',')
+                                    .append(z).append('\n');
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** True when the tree of one of {@code others}, rooted islands, could be reached from (x, y, z). */
+    private static boolean otherTreeReaches(List<IslandLayout> others, int x, int y, int z) {
+        for (IslandLayout r : others) {
+            if (RootedIsland.reachesTree(r, x, y, z)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when column (x, z) is held by a rooted island other than {@code l}, which keeps its own canopy. */
+    private static boolean otherRootedHolds(IslandLayout l, int x, int z) {
+        IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return at != null && !(at.cellX == l.cellX && at.cellZ == l.cellZ) && IslandType.of(at) == IslandType.ROOTED;
     }
 
     /** The tree takes air, snow layers, leaves and plants of any mod only: never fluid, solid blocks or blocks with contents. */
