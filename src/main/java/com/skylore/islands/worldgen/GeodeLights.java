@@ -35,13 +35,13 @@ final class GeodeLights {
     private static final int LICHEN_LIGHT = 7;
     private static final int CLUSTER_LIGHT = 5;
     /**
-     * The floor lattice: columns where x - LATTICE_STEP * z is a multiple of LATTICE, which puts each one's nearest
-     * neighbours at (6, 7) and (7, -6). The diamonds six steps round them tile a flat floor exactly; where the floor
-     * steps, the dark blocks left are filled like the rest.
+     * The floor lattice: columns where x - LATTICE_SHEAR * z is a multiple of LATTICE, which puts each one's nearest
+     * neighbours at (6, 7) and (7, -6). The diamonds of blocks six moves round them tile a flat floor exactly; where the
+     * floor rises or falls a block, the dark blocks left are filled like the rest.
      */
     private static final int LATTICE = 85;
-    private static final int LATTICE_STEP = 13;
-    /** Lichen added for a dark block goes within six steps of it, so it lights it. */
+    private static final int LATTICE_SHEAR = 13;
+    /** Lichen added for a dark block goes within six moves of it, so it lights it. */
     private static final int FILL_REACH = LICHEN_LIGHT - 1;
     /** Loose clusters per chamber: CLUSTERS_MIN to CLUSTERS_MIN + CLUSTERS_SPREAD - 1. */
     private static final int CLUSTERS_MIN = 3;
@@ -135,9 +135,9 @@ final class GeodeLights {
         light = new byte[sizeX * sizeZ * sizeY];
         marks = new int[light.length];
         int[] b = GeodeIsland.buddingSites(l);
-        int[][] steps = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        int[][] offsets = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
         for (int i = 0; i < b.length; i += 3) {
-            for (int[] s : steps) {
+            for (int[] s : offsets) {
                 if (inside(b[i] + s[0], b[i + 1] + s[1], b[i + 2] + s[2])) {
                     clusterSpots.set(index(b[i] + s[0], b[i + 1] + s[1], b[i + 2] + s[2]));
                 }
@@ -145,8 +145,12 @@ final class GeodeLights {
         }
     }
 
+    /** Builds started since the class loaded (test hook). */
+    static final java.util.concurrent.atomic.AtomicInteger BUILDS = new java.util.concurrent.atomic.AtomicInteger();
+
     /** The lights of {@code l} as (x, y, z, kind) per light: the open block it goes in and what it is. */
     static int[] compute(IslandLayout l) {
+        BUILDS.incrementAndGet();
         GeodeLights g = new GeodeLights(l);
         if (!g.floodChamber()) {
             return new int[0];
@@ -326,7 +330,7 @@ final class GeodeLights {
         spread(idx, kind == GeodeIsland.LIGHT_CLUSTER ? CLUSTER_LIGHT : LICHEN_LIGHT);
     }
 
-    /** Raises the light round {@code idx} from a source of {@code level} there, one less per step through open blocks. */
+    /** Raises the light round {@code idx} from a source of {@code level} there, one less per move through open blocks. */
     private void spread(int idx, int level) {
         if (light[idx] >= level) {
             return;
@@ -386,7 +390,7 @@ final class GeodeLights {
         h ^= h >>> 31;
         int offset = (int) Math.floorMod(h, (long) LATTICE);
         for (int z = minZ; z < minZ + sizeZ; z++) {
-            for (int x = minX + Math.floorMod(LATTICE_STEP * z - offset - minX, LATTICE); x < minX + sizeX; x += LATTICE) {
+            for (int x = minX + Math.floorMod(LATTICE_SHEAR * z - offset - minX, LATTICE); x < minX + sizeX; x += LATTICE) {
                 int idx = floorOf(x, z);
                 if (idx >= 0 && canStand(idx)) {
                     add(idx, GeodeIsland.LIGHT_LICHEN + DOWN);
@@ -396,37 +400,43 @@ final class GeodeLights {
     }
 
     /**
-     * For each ground block still dark, in order, lichen within reach of it where it lights the most dark ground. Only
-     * dark blocks are tried: one already lit sits nearer a light, so it lights less of the dark.
+     * For each ground block still dark, in order, lichen within reach of it where it lights the most dark ground. Dark
+     * blocks are tried first: one already lit sits nearer a light, so it lights less of the dark.
      */
     private void fillDark() {
         for (int idx = ground.nextSetBit(0); idx >= 0; idx = ground.nextSetBit(idx + 1)) {
-            if (light[idx] > 0) {
-                continue;
-            }
-            int best = -1;
-            int bestFace = -1;
-            int bestScore = -1;
-            for (int c : within(idx, FILL_REACH)) {
-                int face = light[c] == 0 ? faceFor(c) : -1;
-                if (face < 0) {
-                    continue;
-                }
-                int score = darkGroundLitFrom(c);
-                if (score > bestScore) {
-                    bestScore = score;
-                    best = c;
-                    bestFace = face;
-                }
-            }
-            if (best >= 0) {
-                add(best, GeodeIsland.LIGHT_LICHEN + bestFace);
+            if (light[idx] == 0 && !lightUp(idx, true)) {
+                lightUp(idx, false);
             }
         }
     }
 
-    /** The open blocks within {@code steps} steps of {@code idx} through open blocks, nearest first, {@code idx} first. */
-    private int[] within(int idx, int steps) {
+    /** Lichen within reach of dark block {@code idx} where it lights the most dark ground; false when none can go. */
+    private boolean lightUp(int idx, boolean darkOnly) {
+        int best = -1;
+        int bestFace = -1;
+        int bestScore = -1;
+        for (int c : within(idx, FILL_REACH)) {
+            int face = darkOnly && light[c] > 0 ? -1 : faceFor(c);
+            if (face < 0) {
+                continue;
+            }
+            int score = darkGroundLitFrom(c);
+            if (score > bestScore) {
+                bestScore = score;
+                best = c;
+                bestFace = face;
+            }
+        }
+        if (best < 0) {
+            return false;
+        }
+        add(best, GeodeIsland.LIGHT_LICHEN + bestFace);
+        return true;
+    }
+
+    /** The open blocks within {@code moves} moves of {@code idx} through open blocks, nearest first, {@code idx} first. */
+    private int[] within(int idx, int moves) {
         int[] found = new int[256];
         int[] depth = new int[256];
         int count = 0;
@@ -435,7 +445,7 @@ final class GeodeLights {
         found[count] = idx;
         depth[count++] = 0;
         for (int head = 0; head < count; head++) {
-            if (depth[head] == steps) {
+            if (depth[head] == moves) {
                 continue;
             }
             fillAround(found[head]);

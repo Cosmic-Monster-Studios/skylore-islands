@@ -482,15 +482,23 @@ public final class GeodeIsland {
 
     /**
      * The island's chamber lights as (x, y, z, kind) per light, each in an open block of the chamber beside the solid
-     * face it sits on (see {@link GeodeLights}). Chosen from the layout and cached on it.
+     * face it sits on (see {@link GeodeLights}). Chosen from the layout, worked out once for every thread (it takes
+     * 10 to 30 ms) and cached on the layout.
      */
     public static int[] lightSites(IslandLayout l) {
         int[] cached = l.geodeLights;
         if (cached == null) {
-            cached = GeodeLights.compute(l);
+            cached = SHARED_LIGHTS.get(l);
             l.geodeLights = cached;
         }
         return cached;
+    }
+
+    private static final SharedIslandBuilds<int[]> SHARED_LIGHTS = new SharedIslandBuilds<>(GeodeLights::compute);
+
+    /** Drops the shared lights, so the next {@link #lightSites} on a layout without them works them out (test hook). */
+    static void forgetSharedLights() {
+        SHARED_LIGHTS.forget();
     }
 
     /** The block a light of {@code kind} is. */

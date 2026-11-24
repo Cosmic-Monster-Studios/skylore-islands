@@ -1192,15 +1192,39 @@ class GeodeIslandTest {
         assertTrue(clusters >= 3 * sample().size(), "clusters " + clusters);
     }
 
+    /** Another thread, with its own copy of the layout, gets the lights already worked out rather than working them out again. */
+    @Test
+    void lightSitesSharedAcrossThreads() throws Exception {
+        IslandLayout l = sample().get(0);
+        l.geodeLights = null;
+        GeodeIsland.forgetSharedLights();
+        int builds = GeodeLights.BUILDS.get();
+        int[] mine = GeodeIsland.lightSites(l);
+        assertEquals(builds + 1, GeodeLights.BUILDS.get());
+        int[][] theirs = new int[1][];
+        IslandLayout[] copy = new IslandLayout[1];
+        Thread other = new Thread(() -> {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+            copy[0] = TerrainProbe.layoutOfCell(l.cellX, l.cellZ);
+            theirs[0] = GeodeIsland.lightSites(copy[0]);
+        });
+        other.start();
+        other.join();
+        assertTrue(copy[0] != l, "the other thread had the same layout object");
+        org.junit.jupiter.api.Assertions.assertArrayEquals(mine, theirs[0]);
+        assertEquals(builds + 1, GeodeLights.BUILDS.get());
+    }
+
     /**
-     * The sites are a pure function of the layout, and each chunk is handed exactly the sites whose column is inside
-     * it, whatever order the chunks come in.
+     * The sites are a pure function of the layout, worked out once however many chunks ask, and each chunk is handed
+     * exactly the sites whose column is inside it, whatever order the chunks come in.
      */
     @Test
     void lightSitesDeterministic() {
         for (IslandLayout l : List.of(sample().get(0), sample().get(SEALED_SAMPLE - 1))) {
             int[] first = GeodeIsland.lightSites(l).clone();
             l.geodeLights = null;
+            GeodeIsland.forgetSharedLights();
             org.junit.jupiter.api.Assertions.assertArrayEquals(first, GeodeIsland.lightSites(l));
             java.util.Set<List<Integer>> want = new java.util.HashSet<>();
             for (int i = 0; i < first.length; i += GeodeIsland.LIGHT_STRIDE) {
@@ -1214,13 +1238,20 @@ class GeodeIslandTest {
             int n = half * 2 / 16 + 2;
             for (boolean reverse : new boolean[] {false, true}) {
                 l.geodeLights = null;
+                GeodeIsland.forgetSharedLights();
+                int builds = GeodeLights.BUILDS.get();
+                java.util.Set<List<Integer>> geodeCells = new java.util.HashSet<>();
                 java.util.Set<List<Integer>> got = new java.util.HashSet<>();
                 int handed = 0;
                 for (int a = 0; a < n * n; a++) {
                     int i = reverse ? n * n - 1 - a : a;
                     int chunkX = cx0 + i / n;
                     int chunkZ = cz0 + i % n;
-                    int[] s = GeodeIsland.lightsInChunk(GeodeIsland.geodesNearChunk(chunkX, chunkZ), chunkX, chunkZ);
+                    IslandLayout[] near = GeodeIsland.geodesNearChunk(chunkX, chunkZ);
+                    for (IslandLayout g : near) {
+                        geodeCells.add(List.of(g.cellX, g.cellZ));
+                    }
+                    int[] s = GeodeIsland.lightsInChunk(near, chunkX, chunkZ);
                     for (int k = 0; k < s.length; k += GeodeIsland.LIGHT_STRIDE) {
                         assertEquals(chunkX, Math.floorDiv(s[k], 16));
                         assertEquals(chunkZ, Math.floorDiv(s[k + 2], 16));
@@ -1235,6 +1266,9 @@ class GeodeIslandTest {
                 missing.removeAll(got);
                 assertTrue(missing.isEmpty(), "not handed to any chunk: " + missing);
                 assertEquals(want.size(), handed, "a site handed to two chunks");
+                // At most one build per geode, however many chunks ask.
+                int built = GeodeLights.BUILDS.get() - builds;
+                assertTrue(built <= geodeCells.size(), "builds " + built + " for " + geodeCells.size() + " geodes");
             }
         }
     }
