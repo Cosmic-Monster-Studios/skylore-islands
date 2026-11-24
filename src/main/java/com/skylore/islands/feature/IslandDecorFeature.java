@@ -159,7 +159,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         for (int i = 0; i < lights.length; i += GeodeIsland.LIGHT_STRIDE) {
             BlockState light = GeodeIsland.lightBlock(lights[i + 3]);
             pos.set(lights[i], lights[i + 1], lights[i + 2]);
-            if (level.getBlockState(pos).isAir() && light.canSurvive(level, pos)) {
+            if (GeodeIsland.lightFits(level.getBlockState(pos)) && light.canSurvive(level, pos)) {
                 level.setBlock(pos, light, 2);
                 placed = true;
             }

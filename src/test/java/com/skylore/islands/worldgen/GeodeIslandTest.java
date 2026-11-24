@@ -45,6 +45,7 @@ class GeodeIslandTest {
     @AfterEach
     void reset() {
         SkyloreConfig.clearTestOverride();
+        SkyloreConfig.setIslandTypeChanceOverride(IslandType.SPIRE, null);
         TerrainProbe.useSeed(TerrainProbe.SEED);
     }
 
@@ -1309,5 +1310,64 @@ class GeodeIslandTest {
                 assertTrue(built <= geodeCells.size(), "builds " + built + " for " + geodeCells.size() + " geodes");
             }
         }
+    }
+
+    /**
+     * The geode at -2356 -7926 in seed 20261121 with the pack's config (spire chance 14), whose cracks open on a snowy
+     * taiga. The snowy biomes' freeze_top_layer runs before the island decoration and lays a snow layer on every open
+     * block over ground under open sky, the crack floor included. Every light still goes in, so the floor under the
+     * cracks, which went dark in a world of this seed, is lit.
+     */
+    @Test
+    void lightsGoInUnderSnowOnSnowyCracks() {
+        SkyloreConfig.setIslandTypeChanceOverride(IslandType.SPIRE, 14);
+        IslandLayout l = TerrainProbe.layoutOfCell(-5, -16);
+        assertTrue(l != null && IslandType.isGeode(l) && l.baseRadius == 118 && l.altitude == 139, "not the seed's geode");
+        Terrain t = new Terrain(l);
+        BlockState snow = Blocks.SNOW.defaultBlockState();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        List<Object[]> lights = new ArrayList<>();
+        int snowed = 0;
+        for (Object[] o : placedLights(l)) {
+            int x = (int) o[0];
+            int y = (int) o[1];
+            int z = (int) o[2];
+            BlockState there = y == t.top(x, z) + 1 ? snow : air;
+            snowed += there == snow ? 1 : 0;
+            if (GeodeIsland.lightFits(there)) {
+                lights.add(o);
+            }
+        }
+        assertTrue(snowed > 20, "lights under open sky " + snowed);
+        byte[] light = blockLight(t, lights);
+        BitSet chamber = chamberAir(t);
+        StringBuilder dark = new StringBuilder();
+        int floor = 0;
+        int darkCount = 0;
+        for (int idx = chamber.nextSetBit(0); idx >= 0; idx = chamber.nextSetBit(idx + 1)) {
+            int y = idx % t.sizeY + t.minY;
+            int col = idx / t.sizeY;
+            int x = col / t.sizeZ + t.minX;
+            int z = col % t.sizeZ + t.minZ;
+            if (!t.solid(x, y - 1, z)) {
+                continue;
+            }
+            floor++;
+            if (light[idx] < 1 && darkCount++ < 12) {
+                dark.append(' ').append(x).append(',').append(y).append(',').append(z);
+            }
+        }
+        // The floor spots under the cracks that a world of this seed showed at block light 0.
+        int[][] seen = {{-2312, -7964}, {-2314, -7962}, {-2316, -7960}, {-2320, -7958}, {-2322, -7956}, {-2324, -7954},
+                {-2330, -7950}, {-2324, -7944}, {-2326, -7942}, {-2328, -7940}, {-2330, -7938}, {-2390, -7920}};
+        StringBuilder seenDark = new StringBuilder();
+        for (int[] p : seen) {
+            assertFalse(t.solid(p[0], 142, p[1]) || !t.solid(p[0], 141, p[1]), "not floor at " + p[0] + "," + p[1]);
+            if (light[t.index(p[0], 142, p[1])] < 1) {
+                seenDark.append(' ').append(p[0]).append(",142,").append(p[1]);
+            }
+        }
+        assertTrue(darkCount == 0 && seenDark.length() == 0, darkCount + " dark of " + floor + ":" + dark
+                + "; dark where the world was:" + seenDark + " (" + snowed + " lights under open sky)");
     }
 }

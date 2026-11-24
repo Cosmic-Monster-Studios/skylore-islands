@@ -510,6 +510,14 @@ public final class GeodeIsland {
                         .getFaceProperty(net.minecraft.core.Direction.values()[kind - LIGHT_LICHEN]), true);
     }
 
+    /**
+     * True where a light may go in place of {@code there}: open air, or the snow layer that a snowy biome's
+     * freeze_top_layer lays on ground under open sky (the floor under the cracks) before the island decoration runs.
+     */
+    public static boolean lightFits(BlockState there) {
+        return there.isAir() || there.is(Blocks.SNOW);
+    }
+
     /** The light sites of {@code geodes} whose column is inside chunk (chunkX, chunkZ). */
     public static int[] lightsInChunk(IslandLayout[] geodes, int chunkX, int chunkZ) {
         int[] out = NO_SITES;
