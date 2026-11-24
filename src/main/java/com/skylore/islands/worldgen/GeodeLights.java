@@ -20,17 +20,24 @@ final class GeodeLights {
     /** Terrain corners are this far apart across and this far apart up. */
     private static final int CELL_H = 4;
     private static final int CELL_V = 8;
-    /** The band worked out starts this far under the floor's top block and is this many blocks high. */
+    /**
+     * The band worked out starts this far under the floor's top block. Away from the cracks the chamber's air is taken
+     * this many blocks high (its ground reaches about 20); in a crack's columns it goes up to the dome's designed top
+     * less UNDER_TOP, so the band is as high as the highest of those, up to MAX_HEIGHT.
+     */
     private static final int BAND_BELOW = 2;
     private static final int BAND_HEIGHT = 40;
-    /** Columns further than this past the chamber's designed wall (in warped blocks) are left out. */
+    static final int MAX_HEIGHT = 112;
+    /** Columns further than this past the chamber's designed wall (in warped blocks) are left out, cracks apart. */
     private static final double BOX_PAD = 16.0;
     /**
      * The band is at most this many blocks across each way, round the chamber's middle, so a build holds at most about
-     * 18 MB (under 1.7 bytes a block) however large islands are configured. A chamber wider than that (an island
-     * radius past about 450) gets lights over this square only.
+     * 27 MB (under 1.7 bytes a block) however large islands are configured. A chamber and its cracks wider than that (an
+     * island radius past about 190 for the cracks' far ends, 290 for the chamber) get lights over this square only.
      */
-    static final int MAX_SIDE = 512;
+    static final int MAX_SIDE = 384;
+    /** A crack column's air reaches this much over its designed ceiling, for the interpolated top between corners. */
+    private static final int CEILING_SLACK = 2;
     /** Start points tried round the chamber's middle: this many blocks apart, out to this far, and these heights. */
     private static final int START_SPACING = 4;
     private static final int START_REACH = 16;
@@ -111,8 +118,9 @@ final class GeodeLights {
         for (int a = 0; a < 64; a++) {
             reach = Math.max(reach, Volcano.effectiveRadius(l, a * Math.PI / 32.0));
         }
-        // The chamber's columns, found on the corner grid: the warp may move them anywhere within its slack.
-        int r = (int) Math.ceil(GeodeIsland.CHAMBER_NORM * reach + com.skylore.islands.worldgen.IslandLayout.WARP_SLACK);
+        // The chamber's and the cracks' columns, found on the corner grid: the warp may move them anywhere within its
+        // slack, and the cracks run out to the island's edge.
+        int r = Math.min(MAX_SIDE / 2, (int) Math.ceil(reach + com.skylore.islands.worldgen.IslandLayout.WARP_SLACK));
         int lowX = Integer.MAX_VALUE;
         int lowZ = Integer.MAX_VALUE;
         int highX = Integer.MIN_VALUE;
@@ -121,7 +129,8 @@ final class GeodeLights {
         int gz0 = Math.floorDiv((int) centre[1] - r, CELL_H) * CELL_H;
         for (int x = gx0; x <= centre[0] + r; x += CELL_H) {
             for (int z = gz0; z <= centre[1] + r; z += CELL_H) {
-                if (GeodeIsland.wallAt(l, x, z) < BOX_PAD) {
+                double wall = GeodeIsland.wallAt(l, x, z);
+                if (wall < BOX_PAD || GeodeIsland.isCrack(l, x, z)) {
                     lowX = Math.min(lowX, x);
                     lowZ = Math.min(lowZ, z);
                     highX = Math.max(highX, x);
@@ -144,16 +153,26 @@ final class GeodeLights {
         sizeX = highX - lowX + 2 * CELL_H;
         sizeZ = highZ - lowZ + 2 * CELL_H;
         minY = l.altitude + GeodeIsland.FLOOR_DY - BAND_BELOW;
-        sizeY = BAND_HEIGHT;
-        cy0 = Math.floorDiv(minY, CELL_V) * CELL_V;
         int ncx = sizeX / CELL_H + 1;
         ncz = sizeZ / CELL_H + 1;
-        ncy = (minY + sizeY - cy0) / CELL_V + 2;
-        corners = new double[ncx * ncz * ncy];
         tops = new double[ncx * ncz];
+        int height = BAND_HEIGHT;
         for (int i = 0; i < ncx; i++) {
             for (int k = 0; k < ncz; k++) {
-                tops[i * ncz + k] = GeodeIsland.topAt(l, minX + i * CELL_H, minZ + k * CELL_H);
+                int x = minX + i * CELL_H;
+                int z = minZ + k * CELL_H;
+                tops[i * ncz + k] = GeodeIsland.topAt(l, x, z);
+                if (GeodeIsland.isCrack(l, x, z)) {
+                    height = Math.max(height, crackCeiling(tops[i * ncz + k]) + 1);
+                }
+            }
+        }
+        sizeY = Math.min(height, MAX_HEIGHT);
+        cy0 = Math.floorDiv(minY, CELL_V) * CELL_V;
+        ncy = (minY + sizeY - cy0) / CELL_V + 2;
+        corners = new double[ncx * ncz * ncy];
+        for (int i = 0; i < ncx; i++) {
+            for (int k = 0; k < ncz; k++) {
                 for (int j = 0; j < ncy; j++) {
                     corners[(i * ncz + k) * ncy + j] = IslandVolume.compute(minX + i * CELL_H, cy0 + j * CELL_V,
                             minZ + k * CELL_H, SkyloreConfig.cellSize(), SkyloreConfig.minIslandAltitude(),
@@ -171,6 +190,11 @@ final class GeodeLights {
                 }
             }
         }
+    }
+
+    /** The highest band height a crack column with designed top thickness {@code top} keeps air at. */
+    private int crackCeiling(double top) {
+        return l.altitude + (int) Math.floor(top - UNDER_TOP) + CEILING_SLACK - minY;
     }
 
     /** Builds started since the class loaded (test hook). */
@@ -261,7 +285,9 @@ final class GeodeLights {
 
     /**
      * Fills {@link #air} with the open blocks reachable from the chamber's middle, staying under the island's designed
-     * top and out of the cracks' trenches outside the chamber, and {@link #ground} with those over a solid block. False
+     * top, and {@link #ground} with those over a solid block. Away from the cracks it stays in the band's lowest
+     * BAND_HEIGHT blocks; in a crack's columns (the slit through the roof and the trench out across the ring) it goes up
+     * to the dome's designed top less UNDER_TOP, so the floor under every crack is chamber floor too. False
      * when no open start is found near the middle.
      */
     private boolean floodChamber() {
@@ -269,7 +295,7 @@ final class GeodeLights {
         if (start < 0) {
             return false;
         }
-        // Per column the band height the air stays under, plus one; 0 until asked. A crack's trench gets 0 + 1.
+        // Per column the band height the air stays under, plus one; 0 until asked.
         int[] ceilings = new int[sizeX * sizeZ];
         // A ring of the open blocks still to expand from (the fill's front, far smaller than the chamber), its length a
         // power of two.
@@ -291,10 +317,11 @@ final class GeodeLights {
                 if (ceilings[col] == 0) {
                     int x = col / sizeZ + minX;
                     int z = col % sizeZ + minZ;
-                    ceilings[col] = GeodeIsland.isCrack(l, x, z) && GeodeIsland.wallAt(l, x, z) > 0.0 ? 1
-                            : Math.max(1, l.altitude + (int) Math.floor(topAt(x - minX, z - minZ) - UNDER_TOP) - minY + 2);
+                    int ceiling = GeodeIsland.isCrack(l, x, z) ? crackCeiling(topAt(x - minX, z - minZ))
+                            : Math.min(BAND_HEIGHT - 1, l.altitude + (int) Math.floor(topAt(x - minX, z - minZ) - UNDER_TOP) - minY);
+                    ceilings[col] = Math.max(0, ceiling) + 1;
                 }
-                if (j % sizeY >= ceilings[col] - 1) {
+                if (j % sizeY > ceilings[col] - 1) {
                     continue;
                 }
                 air.set(j);

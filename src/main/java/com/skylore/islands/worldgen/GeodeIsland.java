@@ -483,7 +483,7 @@ public final class GeodeIsland {
     /**
      * The island's chamber lights as (x, y, z, kind) per light, each in an open block of the chamber beside the solid
      * face it sits on (see {@link GeodeLights}). Chosen from the layout, worked out once for every thread (it takes
-     * 10 to 20 ms) and cached on the layout.
+     * 15 to 35 ms) and cached on the layout.
      */
     public static int[] lightSites(IslandLayout l) {
         int[] cached = l.geodeLights;

@@ -1012,7 +1012,8 @@ class GeodeIslandTest {
 
     /**
      * The chamber's air as the terrain draws it: everything open reachable from the chamber's middle, staying under
-     * the designed roof and out of the cracks' trenches outside the chamber. Under a crack's slit it reaches the floor.
+     * the designed roof, and in a crack's columns (inside the chamber or out in its trench) under the dome's designed
+     * top less half the shell, so the floor under every crack and the trench's sunken floor are in it.
      */
     private static BitSet chamberAir(Terrain t) {
         IslandLayout l = t.l;
@@ -1033,10 +1034,13 @@ class GeodeIslandTest {
                 if (!t.inside(x, y, z) || air.get(t.index(x, y, z)) || t.solid(x, y, z)) {
                     continue;
                 }
+                // A crack's column is open as far up as the dome's rock would stand over it, less half the shell:
+                // its trench and slit, wherever the crack runs, never the outside of the dome.
                 double ceiling = ceilings.computeIfAbsent(((long) x << 32) ^ (z & 0xFFFFFFFFL), k ->
-                        GeodeIsland.chamber(l, x, z, ch) && ch.carveHoriz < 4.0 * TerrainProbe.CELL_H ? ch.carveTopDy
+                        GeodeIsland.isCrack(l, x, z) ? GeodeIsland.topAt(l, x, z) - GeodeIsland.ROOF_DEPTH / 2.0
+                                : GeodeIsland.chamber(l, x, z, ch) && ch.carveHoriz < 4.0 * TerrainProbe.CELL_H ? ch.carveTopDy
                                 : Double.NEGATIVE_INFINITY);
-                if (y - l.altitude > ceiling || Flood.outsideInCrack(l, x, z)) {
+                if (y - l.altitude > ceiling) {
                     continue;
                 }
                 air.set(t.index(x, y, z));
@@ -1107,9 +1111,11 @@ class GeodeIslandTest {
     }
 
     /**
-     * Every open block over the chamber's ground (its floor, the ledges up its walls and the floor under the cracks)
-     * has block light from the lichen and amethyst, so no monster spawns in there; the smallest and largest chambers
-     * included. A chamber takes about twice the lichen its floor alone needs (one per 85 blocks), for its ledges.
+     * Every open block over the chamber's ground (its floor, the ledges up its walls, and the floor under the cracks and
+     * along their trenches) has block light from the lichen and amethyst, sky light left out, so no monster spawns in
+     * there by day or night; the smallest and largest chambers
+     * included. A chamber takes about twice the lichen its floor alone needs (one per 85 blocks), for its ledges and
+     * cracks.
      */
     @Test
     void lightsReachEveryFloorBlock() {
@@ -1121,6 +1127,7 @@ class GeodeIslandTest {
             byte[] light = blockLight(t, lights);
             BitSet air = chamberAir(t);
             int floor = 0;
+            int crackFloor = 0;
             int dark = 0;
             String first = null;
             for (int idx = air.nextSetBit(0); idx >= 0; idx = air.nextSetBit(idx + 1)) {
@@ -1132,6 +1139,7 @@ class GeodeIslandTest {
                     continue;
                 }
                 floor++;
+                crackFloor += GeodeIsland.isCrack(l, x, z) ? 1 : 0;
                 if (light[idx] < 1) {
                     dark++;
                     if (first == null) {
@@ -1147,8 +1155,10 @@ class GeodeIslandTest {
                         .append('\n');
             }
             assertTrue(floor > 2000, "floor " + floor + " on " + who);
-            // A light 7 block lights at most 85 blocks of a flat floor; the ledges up the walls take about as many again.
-            if (lichen > floor / 85 * 2 + 30) {
+            assertTrue(crackFloor > 100, "floor under the cracks " + crackFloor + " on " + who);
+            // A light 7 block lights at most 85 blocks of a flat floor; the ledges up the walls and the cracks' floors take
+            // about as many again.
+            if (lichen > floor / 85 * 2 + 60) {
                 bad.append(who).append(": lichen ").append(lichen).append('\n');
             }
         }
