@@ -34,6 +34,11 @@ public class SkyloreConfig {
         public final ModConfigSpec.IntValue spireChance;
         public final ModConfigSpec.IntValue geodeChance;
         public final ModConfigSpec.IntValue frozenChance;
+        public final ModConfigSpec.IntValue capsizedChance;
+        public final ModConfigSpec.IntValue honeycombChance;
+        public final ModConfigSpec.IntValue fossilChance;
+        public final ModConfigSpec.IntValue rootedChance;
+        public final ModConfigSpec.IntValue cascadeChance;
 
         public final ModConfigSpec.BooleanValue voidFallProtection;
         public final ModConfigSpec.IntValue voidFallRescueY;
@@ -134,6 +139,21 @@ public class SkyloreConfig {
             frozenChance = builder
                     .comment("One in this many regular Overworld islands is frozen: snow and ice over a cold biome. 0 disables frozen islands. Applies to newly generated chunks.")
                     .defineInRange("frozenChance", DEFAULT_FROZEN_CHANCE, 0, 100000);
+            capsizedChance = builder
+                    .comment("One in this many regular Overworld islands with room for one is capsized: tilted into a long slope that ends in a banded cliff with an ore seam. 0 disables capsized islands. Applies to newly generated chunks.")
+                    .defineInRange("capsizedChance", DEFAULT_CAPSIZED_CHANCE, 0, 100000);
+            honeycombChance = builder
+                    .comment("One in this many regular Overworld islands is a honeycomb: tunnelled through with bee nests and a cache inside. 0 disables honeycomb islands. Applies to newly generated chunks.")
+                    .defineInRange("honeycombChance", DEFAULT_HONEYCOMB_CHANCE, 0, 100000);
+            fossilChance = builder
+                    .comment("One in this many large regular Overworld islands is a fossil: a giant skeleton with suspicious gravel to dig. 0 disables fossil islands. Applies to newly generated chunks.")
+                    .defineInRange("fossilChance", DEFAULT_FOSSIL_CHANCE, 0, 100000);
+            rootedChance = builder
+                    .comment("One in this many regular Overworld islands with room for one is rooted: a giant tree with roots hanging under the island and a cache in its hollow. 0 disables rooted islands. Applies to newly generated chunks.")
+                    .defineInRange("rootedChance", DEFAULT_ROOTED_CHANCE, 0, 100000);
+            cascadeChance = builder
+                    .comment("One in this many large regular Overworld islands with room for one is a cascade: a lake spilling down a cliff into a pool, with a cave behind the fall. 0 disables cascade islands. Applies to newly generated chunks.")
+                    .defineInRange("cascadeChance", DEFAULT_CASCADE_CHANCE, 0, 100000);
             builder.pop();
 
             builder.push("gameplay");
@@ -168,6 +188,11 @@ public class SkyloreConfig {
     public static final int DEFAULT_SPIRE_CHANCE = 14;
     public static final int DEFAULT_GEODE_CHANCE = 42;
     public static final int DEFAULT_FROZEN_CHANCE = 52;
+    public static final int DEFAULT_CAPSIZED_CHANCE = 16;
+    public static final int DEFAULT_HONEYCOMB_CHANCE = 21;
+    public static final int DEFAULT_FOSSIL_CHANCE = 34;
+    public static final int DEFAULT_ROOTED_CHANCE = 22;
+    public static final int DEFAULT_CASCADE_CHANCE = 28;
 
     /** TEST ONLY: replaces {@link #volcanoChance()} when non-null. */
     private static Integer volcanoChanceOverride;
@@ -178,10 +203,10 @@ public class SkyloreConfig {
         configChanged();
     }
 
-    /** TEST ONLY: replaces the island type chances (index = IslandType constant, 1 to 4) where non-null. */
-    private static final Integer[] islandTypeChanceOverride = new Integer[5];
+    /** TEST ONLY: replaces the island type chances (index = IslandType constant, 1 to 9) where non-null. */
+    private static final Integer[] islandTypeChanceOverride = new Integer[10];
 
-    /** TEST ONLY: null clears. {@code type} is an {@code IslandType} constant from SHATTERED to FROZEN. */
+    /** TEST ONLY: null clears. {@code type} is an {@code IslandType} constant from SHATTERED to CASCADE. */
     public static void setIslandTypeChanceOverride(int type, Integer chanceOrNull) {
         islandTypeChanceOverride[type] = chanceOrNull;
         configChanged();
@@ -373,6 +398,46 @@ public class SkyloreConfig {
             return o;
         }
         return loaded() ? SERVER.frozenChance.get() : DEFAULT_FROZEN_CHANCE;
+    }
+
+    public static int capsizedChance() {
+        Integer o = islandTypeChanceOverride[5];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.capsizedChance.get() : DEFAULT_CAPSIZED_CHANCE;
+    }
+
+    public static int honeycombChance() {
+        Integer o = islandTypeChanceOverride[6];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.honeycombChance.get() : DEFAULT_HONEYCOMB_CHANCE;
+    }
+
+    public static int fossilChance() {
+        Integer o = islandTypeChanceOverride[7];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.fossilChance.get() : DEFAULT_FOSSIL_CHANCE;
+    }
+
+    public static int rootedChance() {
+        Integer o = islandTypeChanceOverride[8];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.rootedChance.get() : DEFAULT_ROOTED_CHANCE;
+    }
+
+    public static int cascadeChance() {
+        Integer o = islandTypeChanceOverride[9];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.cascadeChance.get() : DEFAULT_CASCADE_CHANCE;
     }
 
     public static boolean voidFallProtection() {

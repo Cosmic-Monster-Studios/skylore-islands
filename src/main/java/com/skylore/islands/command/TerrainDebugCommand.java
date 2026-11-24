@@ -49,10 +49,10 @@ public final class TerrainDebugCommand {
 
     private TerrainDebugCommand() {}
 
-    /** The island type a name stands for ("shattered", "spire", "geode", "frozen"), or {@link IslandType#NONE}. */
+    /** The island type a name stands for ("shattered", "spire", ... "cascade"), or {@link IslandType#NONE}. */
     static int islandTypeOf(String name) {
         String lower = name.toLowerCase(Locale.ROOT);
-        for (int type = IslandType.SHATTERED; type <= IslandType.FROZEN; type++) {
+        for (int type = IslandType.SHATTERED; type <= IslandType.LAST; type++) {
             if (IslandType.name(type).equals(lower)) {
                 return type;
             }
@@ -238,7 +238,7 @@ public final class TerrainDebugCommand {
     }
 
     private static Stream<String> islandTypeNames() {
-        return IntStream.rangeClosed(IslandType.SHATTERED, IslandType.FROZEN).mapToObj(IslandType::name);
+        return IntStream.rangeClosed(IslandType.SHATTERED, IslandType.LAST).mapToObj(IslandType::name);
     }
 
     static String typeNames() {

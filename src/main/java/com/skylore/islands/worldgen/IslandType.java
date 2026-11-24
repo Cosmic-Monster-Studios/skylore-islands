@@ -6,9 +6,9 @@ import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.Island
 import com.skylore.islands.worldgen.density.OceanBowlContinentalnessDensityFunction;
 
 /**
- * Which special type, if any, an island has besides volcano and mushroom: shattered, spire, geode or frozen. One roll
- * from the island's own hash decides, so the answer never depends on query order and an island has at most one type.
- * Ordinary islands pay one cached int compare.
+ * Which special type, if any, an island has besides volcano and mushroom: shattered, spire, geode, frozen, capsized,
+ * honeycomb, fossil, rooted or cascade. Rolls from the island's own hash decide, so the answer never depends on query
+ * order and an island has at most one type. Ordinary islands pay one cached int compare.
  */
 public final class IslandType {
     public static final int NONE = 0;
@@ -16,16 +16,32 @@ public final class IslandType {
     public static final int SPIRE = 2;
     public static final int GEODE = 3;
     public static final int FROZEN = 4;
+    public static final int CAPSIZED = 5;
+    public static final int HONEYCOMB = 6;
+    public static final int FOSSIL = 7;
+    public static final int ROOTED = 8;
+    public static final int CASCADE = 9;
+    /** The highest type constant. */
+    public static final int LAST = CASCADE;
 
-    private static final String[] NAMES = {"none", "shattered", "spire", "geode", "frozen"};
+    private static final String[] NAMES = {"none", "shattered", "spire", "geode", "frozen", "capsized", "honeycomb",
+            "fossil", "rooted", "cascade"};
 
     private static final int MIN_RADIUS_SHATTERED = 70;
     private static final int MIN_RADIUS_SPIRE = 45;
     private static final int MIN_RADIUS_GEODE = 60;
     private static final int MAX_RADIUS_DOME = 120;
+    private static final int MIN_RADIUS_CAPSIZED = 45;
+    private static final int MAX_RADIUS_CAPSIZED = 110;
+    private static final int MIN_RADIUS_HONEYCOMB = 60;
+    private static final int MAX_RADIUS_HONEYCOMB = 140;
+    private static final int MIN_RADIUS_FOSSIL = 70;
+    private static final int MIN_RADIUS_ROOTED = 50;
+    private static final int MAX_RADIUS_ROOTED = 130;
+    private static final int MIN_RADIUS_CASCADE = 70;
 
     /** The state keeps the type plus one in these low bits; the config generation sits above them. */
-    private static final int STATE_BITS = 3;
+    private static final int STATE_BITS = 4;
 
     private IslandType() {
     }
@@ -58,7 +74,27 @@ public final class IslandType {
         return of(l) == FROZEN;
     }
 
-    /** True for the types that change the island's body, not only its blocks: shattered, spire and geode. */
+    public static boolean isCapsized(IslandLayout l) {
+        return of(l) == CAPSIZED;
+    }
+
+    public static boolean isHoneycomb(IslandLayout l) {
+        return of(l) == HONEYCOMB;
+    }
+
+    public static boolean isFossil(IslandLayout l) {
+        return of(l) == FOSSIL;
+    }
+
+    public static boolean isRooted(IslandLayout l) {
+        return of(l) == ROOTED;
+    }
+
+    public static boolean isCascade(IslandLayout l) {
+        return of(l) == CASCADE;
+    }
+
+    /** True for the types that change the island's body, not only its blocks: every type but frozen. */
     public static boolean reshapesBody(IslandLayout l) {
         return reshapesBody(of(l));
     }
@@ -68,7 +104,7 @@ public final class IslandType {
         return reshapesBody(of(l));
     }
 
-    /** True for the types that keep every structure, vanilla and modded, off the island: shattered, spire and geode. */
+    /** True for the types that keep every structure, vanilla and modded, off the island: every type but frozen. */
     public static boolean keepsStructuresOff(IslandLayout l) {
         return reshapesBody(of(l));
     }
@@ -80,9 +116,10 @@ public final class IslandType {
     }
 
     /**
-     * Placed features kept off shattered and geode bodies: springs and lava lakes would pour into cracks and chambers,
-     * and a vanilla geode would hollow the shell. Besides these, any placed feature whose path names a spring or a geode
-     * (other mods' springs and geodes included, such as Spectrum's topaz geode) is kept off too.
+     * Placed features kept off shattered, geode, capsized, honeycomb, fossil and cascade bodies: springs and lava lakes
+     * would pour into cracks, chambers and tunnels or run down a capsized slope off its cliff, and a vanilla geode would
+     * hollow the shell. Besides these, any placed feature whose path names a spring or a geode (other mods' springs and
+     * geodes included, such as Spectrum's topaz geode) is kept off too.
      */
     private static final java.util.Set<String> OFF_BROKEN_BODY = java.util.Set.of(
             "minecraft:spring_water",
@@ -158,11 +195,16 @@ public final class IslandType {
     }
 
     /** Bit {@code 1 << type} for each type {@link #keepsListedFeaturesOff}. */
-    public static final int LISTED_OFF_TYPES = 1 << SHATTERED | 1 << GEODE;
+    public static final int LISTED_OFF_TYPES = 1 << SHATTERED | 1 << GEODE | 1 << CAPSIZED | 1 << HONEYCOMB | 1 << FOSSIL
+            | 1 << CASCADE;
 
-    /** True for the types whose bodies keep every {@link #listedOffBody} feature off: shattered and geode. */
+    /**
+     * True for the types whose bodies keep every {@link #listedOffBody} feature off: shattered, geode, capsized,
+     * honeycomb, fossil and cascade. A rooted island keeps them like an ordinary one.
+     */
     public static boolean keepsListedFeaturesOff(int type) {
-        return type == SHATTERED || type == GEODE;
+        return type == SHATTERED || type == GEODE || type == CAPSIZED || type == HONEYCOMB || type == FOSSIL
+                || type == CASCADE;
     }
 
     /**
@@ -189,18 +231,18 @@ public final class IslandType {
         return type != NONE && FrozenIsland.onBody(l, x, z) ? type : NONE;
     }
 
-    /** True for the types whose body holds no through-arch or hanging shelf: geode, spire and shattered. */
+    /** True for the types whose body holds no through-arch or hanging shelf: every type but frozen. */
     public static boolean keepsArchAndShelfOff(IslandLayout l) {
         return reshapesBody(of(l));
     }
 
-    /** The type's lower-case name ("shattered", "spire", "geode", "frozen"), "none" for {@link #NONE}. */
+    /** The type's lower-case name ("shattered", "spire", ... "cascade"), "none" for {@link #NONE}. */
     public static String name(int type) {
         return NAMES[type];
     }
 
     private static boolean reshapesBody(int type) {
-        return type == SHATTERED || type == SPIRE || type == GEODE;
+        return type != NONE && type != FROZEN;
     }
 
     private static int compute(IslandLayout l) {
@@ -212,8 +254,10 @@ public final class IslandType {
     }
 
     /**
-     * The type the island's roll picks before the covered-centre check drops a body-reshaping one. The first type
-     * in the order shattered, spire, geode, frozen that is eligible and whose own slice of the roll passes wins.
+     * The type the island's rolls pick before the covered-centre check drops a body-reshaping one. The first type in
+     * the order shattered, spire, geode, frozen that is eligible and whose own slice of the roll passes wins. An island
+     * those four leave ordinary rolls again from a second and third hash, independent of the first, for capsized,
+     * honeycomb, fossil, rooted and cascade in that order, so the first four keep exactly the islands they had.
      */
     static int candidate(IslandLayout l) {
         if (l.mega || CellularIslandDensityFunction.usingNetherLayout()
@@ -239,7 +283,36 @@ public final class IslandType {
                 && passes(h, 32, SkyloreConfig.geodeChance())) {
             return GEODE;
         }
-        return passes(h, 48, SkyloreConfig.frozenChance()) ? FROZEN : NONE;
+        if (passes(h, 48, SkyloreConfig.frozenChance())) {
+            return FROZEN;
+        }
+        long h2 = mix(l.cellHash ^ 0x9E3779B97F4A7C15L);
+        // The rolls before fits, which are dearer than a radius check and a modulo.
+        if (radius >= MIN_RADIUS_CAPSIZED && radius <= MAX_RADIUS_CAPSIZED && passes(h2, 0, SkyloreConfig.capsizedChance())
+                && CapsizedIsland.fits(l)) {
+            return CAPSIZED;
+        }
+        if (radius >= MIN_RADIUS_HONEYCOMB && radius <= MAX_RADIUS_HONEYCOMB && passes(h2, 16, SkyloreConfig.honeycombChance())) {
+            return HONEYCOMB;
+        }
+        if (radius >= MIN_RADIUS_FOSSIL && passes(h2, 32, SkyloreConfig.fossilChance())) {
+            return FOSSIL;
+        }
+        if (radius >= MIN_RADIUS_ROOTED && radius <= MAX_RADIUS_ROOTED && passes(h2, 48, SkyloreConfig.rootedChance())
+                && RootedIsland.fits(l)) {
+            return ROOTED;
+        }
+        long h3 = mix(l.cellHash ^ 0xD6E8FEB86659FD93L);
+        if (radius >= MIN_RADIUS_CASCADE && passes(h3, 0, SkyloreConfig.cascadeChance()) && CascadeIsland.fits(l)) {
+            return CASCADE;
+        }
+        return NONE;
+    }
+
+    /** The same mix as the first roll's, for the rolls of the later types. */
+    private static long mix(long h) {
+        h *= 0xC2B2AE3D27D4EB4FL;
+        return h ^ h >>> 33;
     }
 
     /** True when the 16-bit slice of {@code h} starting at bit {@code shift} is a multiple of {@code chance}. */

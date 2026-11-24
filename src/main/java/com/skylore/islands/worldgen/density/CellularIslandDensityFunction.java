@@ -411,7 +411,7 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
          */
         public int volcanoState;
         /**
-         * IslandType.of's cached answer, packed like {@link #volcanoState}: the type plus one in the low three bits
+         * IslandType.of's cached answer, packed like {@link #volcanoState}: the type plus one in the low four bits
          * (0 unknown) and the config generation above them.
          */
         public int islandTypeState;

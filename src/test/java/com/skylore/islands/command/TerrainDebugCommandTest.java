@@ -73,6 +73,15 @@ class TerrainDebugCommandTest {
     }
 
     @Test
+    void debugNamesCoverEveryType() {
+        for (int type = 1; type <= com.skylore.islands.worldgen.IslandType.LAST; type++) {
+            String name = com.skylore.islands.worldgen.IslandType.name(type);
+            assertEquals(type, TerrainDebugCommand.islandTypeOf(name), name);
+            assertTrue(TerrainDebugCommand.typeNames().contains(name), TerrainDebugCommand.typeNames());
+        }
+    }
+
+    @Test
     void findsEachIslandType() {
         SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
         try {

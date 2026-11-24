@@ -3,6 +3,7 @@ package com.skylore.islands.worldgen;
 import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.IslandFeatures.Type;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -101,8 +102,19 @@ class GorgeTest {
 
     @BeforeAll
     static void findGorges() {
+        // Islands of the later types carry no gorge, so with them off the sample keeps the same gorges throughout.
+        for (int type = IslandType.CAPSIZED; type <= IslandType.LAST; type++) {
+            SkyloreConfig.setIslandTypeChanceOverride(type, 0);
+        }
         gorges = gorgesNearOrigin(GORGES);
         assertEquals(GORGES, gorges.size(), "not enough gorges near the origin");
+    }
+
+    @AfterAll
+    static void clearTypeChances() {
+        for (int type = IslandType.CAPSIZED; type <= IslandType.LAST; type++) {
+            SkyloreConfig.setIslandTypeChanceOverride(type, null);
+        }
     }
 
     @AfterEach
