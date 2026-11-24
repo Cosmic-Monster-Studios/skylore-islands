@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class IslandTypeTest {
@@ -612,6 +613,22 @@ class IslandTypeTest {
             assertTrue(perType[type] > 0, IslandType.name(type) + " never checked");
         }
         assertTrue(frozen > 20, "frozen islands " + frozen);
+    }
+
+    /**
+     * The home the in-game check (seed 20261124) found on fossil -791,3868's east rim, a void craft that starts on an
+     * island: the blocked-island check rejects its start and its pieces, so it stood there only because that check was
+     * skipped for every void craft, not only for those floating in open sky.
+     */
+    @Test
+    void blockedIslandCheckRejectsTheRimHomeOnTheFossil() {
+        TerrainProbe.useSeed(20261124L);
+        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(-737, 3806);
+        assertNotNull(l);
+        assertTrue(IslandType.isFossil(l), "type " + IslandType.name(IslandType.of(l)));
+        assertTrue(StructureIslandPolicy.boxOnBlockedIsland(-745, 3795, -730, 3810), "piece box accepted");
+        assertTrue(StructureIslandPolicy.startOnBlockedIsland(-736, 3856, java.util.List.of(piece(-745, 3795, -730, 3810))),
+                "start accepted");
     }
 
     private static net.minecraft.world.level.levelgen.structure.StructurePiece piece(int minX, int minZ, int maxX, int maxZ) {

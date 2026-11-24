@@ -116,8 +116,22 @@ public abstract class StructureMixin {
                 cir.setReturnValue(Optional.empty());
                 return;
             }
-            if (StructureRelocation.isIslandGenerator(context.chunkGenerator())
-                    && !StructureIslandPolicy.isVoidCraft((Structure) (Object) this, context.registryAccess())) {
+            boolean voidCraft = StructureIslandPolicy.isVoidCraft((Structure) (Object) this, context.registryAccess());
+            if (voidCraft && StructureRelocation.isIslandGenerator(context.chunkGenerator())
+                    && !StructureIslandPolicy.floatsInOpenSky((Structure) (Object) this, context.registryAccess())) {
+                // Void craft that starts on an island (a home cantilevered off a rim) may hang over the void, but it
+                // keeps off the islands that keep every structure off, as every other start does. The pieces laid out
+                // here go into the stub, so they are not laid out again.
+                StructurePiecesBuilder pieces = stub.getPiecesBuilder();
+                List<StructurePiece> pieceList = ((StructurePiecesBuilderAccessor) pieces).skylore$getPieces();
+                if (StructureIslandPolicy.startOnBlockedIsland(pos.getX(), pos.getZ(), pieceList)) {
+                    cir.setReturnValue(Optional.empty());
+                    return;
+                }
+                stub = new Structure.GenerationStub(pos, Either.right(pieces));
+                cir.setReturnValue(Optional.of(stub));
+            }
+            if (StructureRelocation.isIslandGenerator(context.chunkGenerator()) && !voidCraft) {
                 // Lay the pieces out now (cached in the stub) and drop starts that hang off the rim.
                 StructurePiecesBuilder pieces = stub.getPiecesBuilder();
                 List<StructurePiece> pieceList = ((StructurePiecesBuilderAccessor) pieces).skylore$getPieces();
