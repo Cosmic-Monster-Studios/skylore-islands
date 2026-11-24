@@ -1046,11 +1046,15 @@ class GeodeIslandTest {
         return air;
     }
 
-    /** Block light over the terrain box from {@code lights} and the clusters on the budding blocks, BFS -1 per step. */
+    /**
+     * Block light over the terrain box, one less per block moved through open blocks. Each block gives what is really
+     * placed there, as the decoration places it: the budding blocks' clusters first, then each light only where its
+     * block is still open.
+     */
     private static byte[] blockLight(Terrain t, List<Object[]> lights) {
         byte[] light = new byte[t.sizeX * t.sizeZ * t.sizeY];
         ArrayDeque<int[]> queue = new ArrayDeque<>();
-        List<Object[]> all = new ArrayList<>(lights);
+        List<Object[]> all = new ArrayList<>();
         int[] b = GeodeIsland.buddingSites(t.l);
         for (int i = 0; i < b.length; i += 3) {
             for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
@@ -1063,12 +1067,17 @@ class GeodeIslandTest {
                 }
             }
         }
+        all.addAll(lights);
+        java.util.Set<Integer> taken = new java.util.HashSet<>();
         for (Object[] o : all) {
             int x = (int) o[0];
             int y = (int) o[1];
             int z = (int) o[2];
-            int e = emits((BlockState) o[3]);
             int idx = t.index(x, y, z);
+            if (!taken.add(idx)) {
+                continue;
+            }
+            int e = emits((BlockState) o[3]);
             if (e > light[idx]) {
                 light[idx] = (byte) e;
                 queue.add(new int[] {x, y, z});
@@ -1100,7 +1109,7 @@ class GeodeIslandTest {
     /**
      * Every open block over the chamber's ground (its floor, the ledges up its walls and the floor under the cracks)
      * has block light from the lichen and amethyst, so no monster spawns in there; the smallest and largest chambers
-     * included, and with tens of lichen blocks per chamber, not hundreds.
+     * included. A chamber takes about twice the lichen its floor alone needs (one per 85 blocks), for its ledges.
      */
     @Test
     void lightsReachEveryFloorBlock() {
@@ -1147,8 +1156,8 @@ class GeodeIslandTest {
     }
 
     /**
-     * Each light is in an open block: lichen on the one face it claims, which is solid (ground, wall or roof), a loose
-     * cluster standing on the ground. None takes a block where a budding block's clusters grow.
+     * Each light is in an open block of its own: lichen on the one face it claims, which is solid (ground, wall or
+     * roof), a loose cluster standing on the ground. None takes a block where a budding block's clusters grow.
      */
     @Test
     void lightsSitOnSolidFaces() {
@@ -1158,7 +1167,10 @@ class GeodeIslandTest {
         for (IslandLayout l : sample()) {
             Terrain t = flood(l).t;
             int[] b = GeodeIsland.buddingSites(l);
+            java.util.Set<List<Integer>> blocks = new java.util.HashSet<>();
             for (Object[] o : placedLights(l)) {
+                assertTrue(blocks.add(List.of((int) o[0], (int) o[1], (int) o[2])), "two lights in one block at "
+                        + o[0] + "," + o[1] + "," + o[2]);
                 int x = (int) o[0];
                 int y = (int) o[1];
                 int z = (int) o[2];
@@ -1190,6 +1202,22 @@ class GeodeIslandTest {
         assertTrue(lichen > 1000, "lichen " + lichen);
         assertTrue(onWalls > 50, "lichen on walls " + onWalls);
         assertTrue(clusters >= 3 * sample().size(), "clusters " + clusters);
+    }
+
+    /** No two lights of a chamber share a block, on every geode of the test area. */
+    @Test
+    void oneLightPerBlock() {
+        int chambers = 0;
+        for (IslandLayout l : geodes(Integer.MAX_VALUE)) {
+            int[] s = GeodeIsland.lightSites(l);
+            java.util.Set<List<Integer>> blocks = new java.util.HashSet<>();
+            for (int i = 0; i < s.length; i += GeodeIsland.LIGHT_STRIDE) {
+                assertTrue(blocks.add(List.of(s[i], s[i + 1], s[i + 2])), "two lights at " + s[i] + "," + s[i + 1] + ","
+                        + s[i + 2] + " on cell " + l.cellX + "," + l.cellZ);
+            }
+            chambers += s.length > 0 ? 1 : 0;
+        }
+        assertTrue(chambers >= 20, "chambers " + chambers);
     }
 
     /** Another thread, with its own copy of the layout, gets the lights already worked out rather than working them out again. */

@@ -26,6 +26,16 @@ final class GeodeLights {
     /** Columns further than this past the chamber's designed wall (in warped blocks) are left out. */
     private static final double BOX_PAD = 16.0;
     /**
+     * The band is at most this many blocks across each way, round the chamber's middle, so a build holds at most about
+     * 18 MB (under 1.7 bytes a block) however large islands are configured. A chamber wider than that (an island
+     * radius past about 450) gets lights over this square only.
+     */
+    static final int MAX_SIDE = 512;
+    /** Start points tried round the chamber's middle: this many blocks apart, out to this far, and these heights. */
+    private static final int START_SPACING = 4;
+    private static final int START_REACH = 16;
+    private static final int[] START_HEIGHTS = {4, 2, 6, 8, 10};
+    /**
      * The chamber's air stays this far under the island's designed top, so it never climbs a crack's slit out over the
      * dome; the roof is ROOF_DEPTH under the top.
      */
@@ -47,6 +57,10 @@ final class GeodeLights {
     private static final int CLUSTERS_MIN = 3;
     private static final int CLUSTERS_SPREAD = 4;
     private static final int CLUSTER_TRIES = 200;
+    /** Side of the cube {@link #within} reaches round its start, and the cube index moves along each of fillAround's six. */
+    private static final int WITHIN_MAX = LICHEN_LIGHT - 1;
+    private static final int CUBE = 2 * WITHIN_MAX + 1;
+    private static final int[] CUBE_MOVES = {CUBE * CUBE, -CUBE * CUBE, CUBE, -CUBE, 1, -1};
 
     /** Direction ordinals, as a lichen's face is stored: the face it sits on. */
     private static final int DOWN = 0;
@@ -78,8 +92,13 @@ final class GeodeLights {
     /** The open blocks round the budding amethyst, where its clusters grow. */
     private final BitSet clusterSpots = new BitSet();
     private final byte[] light;
-    /** Marks for {@link #within}: a block is seen when its mark is the current pass. */
-    private final int[] marks;
+    /** Blocks a light is placed in: a later light never takes one. */
+    private final BitSet occupied = new BitSet();
+    /**
+     * Marks for {@link #within}, over the cube of blocks it can reach round its start (indexed by offset): a block is
+     * seen when its mark is the current pass.
+     */
+    private final int[] cube = new int[CUBE * CUBE * CUBE];
     private int pass;
     private final int[] around = new int[6];
     private int[] out = new int[64 * GeodeIsland.LIGHT_STRIDE];
@@ -110,6 +129,16 @@ final class GeodeLights {
                 }
             }
         }
+        int cx = Math.floorDiv((int) centre[0], CELL_H) * CELL_H;
+        int cz = Math.floorDiv((int) centre[1], CELL_H) * CELL_H;
+        if (lowX > highX) {
+            lowX = highX = cx;
+            lowZ = highZ = cz;
+        }
+        lowX = Math.max(lowX, cx - MAX_SIDE / 2 + CELL_H);
+        lowZ = Math.max(lowZ, cz - MAX_SIDE / 2 + CELL_H);
+        highX = Math.min(highX, cx + MAX_SIDE / 2 - CELL_H);
+        highZ = Math.min(highZ, cz + MAX_SIDE / 2 - CELL_H);
         minX = lowX - CELL_H;
         minZ = lowZ - CELL_H;
         sizeX = highX - lowX + 2 * CELL_H;
@@ -133,7 +162,6 @@ final class GeodeLights {
             }
         }
         light = new byte[sizeX * sizeZ * sizeY];
-        marks = new int[light.length];
         int[] b = GeodeIsland.buddingSites(l);
         int[][] offsets = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
         for (int i = 0; i < b.length; i += 3) {
@@ -234,26 +262,27 @@ final class GeodeLights {
     /**
      * Fills {@link #air} with the open blocks reachable from the chamber's middle, staying under the island's designed
      * top and out of the cracks' trenches outside the chamber, and {@link #ground} with those over a solid block. False
-     * when the middle is rock.
+     * when no open start is found near the middle.
      */
     private boolean floodChamber() {
-        long[] centre = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
-        int sy = l.altitude + GeodeIsland.FLOOR_DY + 4;
-        if (!inside((int) centre[0], sy, (int) centre[1])) {
-            return false;
-        }
-        int start = index((int) centre[0], sy, (int) centre[1]);
-        if (isSolid(start)) {
+        int start = startPoint();
+        if (start < 0) {
             return false;
         }
         // Per column the band height the air stays under, plus one; 0 until asked. A crack's trench gets 0 + 1.
         int[] ceilings = new int[sizeX * sizeZ];
+        // A ring of the open blocks still to expand from (the fill's front, far smaller than the chamber), its length a
+        // power of two.
         int[] queue = new int[4096];
-        int tail = 0;
+        int head = 0;
+        int count = 0;
         air.set(start);
-        queue[tail++] = start;
-        for (int head = 0; head < tail; head++) {
-            fillAround(queue[head]);
+        queue[count++] = start;
+        while (count > 0) {
+            int from = queue[head];
+            head = (head + 1) & (queue.length - 1);
+            count--;
+            fillAround(from);
             for (int j : around) {
                 if (j < 0 || air.get(j) || isSolid(j)) {
                     continue;
@@ -269,10 +298,16 @@ final class GeodeLights {
                     continue;
                 }
                 air.set(j);
-                if (tail == queue.length) {
-                    queue = Arrays.copyOf(queue, tail * 2);
+                if (count == queue.length) {
+                    int[] grown = new int[queue.length * 2];
+                    for (int i = 0; i < count; i++) {
+                        grown[i] = queue[(head + i) & (queue.length - 1)];
+                    }
+                    queue = grown;
+                    head = 0;
                 }
-                queue[tail++] = j;
+                queue[(head + count) & (queue.length - 1)] = j;
+                count++;
             }
         }
         for (int idx = air.nextSetBit(0); idx >= 0; idx = air.nextSetBit(idx + 1)) {
@@ -283,11 +318,38 @@ final class GeodeLights {
         return true;
     }
 
+    /**
+     * An open block of the band near the chamber's middle to fill from: the middle a few blocks over the floor, else the
+     * nearest of a grid of nearby columns at a few heights (a budding block or a lump of floor can stand at the middle).
+     * -1 when every one is rock or outside the band.
+     */
+    private int startPoint() {
+        long[] centre = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+        int floorY = l.altitude + GeodeIsland.FLOOR_DY;
+        for (int ring = 0; ring <= START_REACH; ring += START_SPACING) {
+            for (int dx = -ring; dx <= ring; dx += START_SPACING) {
+                for (int dz = -ring; dz <= ring; dz += START_SPACING) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
+                        continue;
+                    }
+                    for (int h : START_HEIGHTS) {
+                        int x = (int) centre[0] + dx;
+                        int z = (int) centre[1] + dz;
+                        if (inside(x, floorY + h, z) && !isSolid(index(x, floorY + h, z))) {
+                            return index(x, floorY + h, z);
+                        }
+                    }
+                }
+            }
+        }
+        return -1;
+    }
+
     // ---- lights ----------------------------------------------------------------------------------------------
 
     /** True when chamber block {@code idx} can take a light standing on the ground. */
     private boolean canStand(int idx) {
-        return ground.get(idx) && !clusterSpots.get(idx) && light[idx] < LICHEN_LIGHT;
+        return ground.get(idx) && !clusterSpots.get(idx) && !occupied.get(idx);
     }
 
     /**
@@ -295,7 +357,7 @@ final class GeodeLights {
      * -1 where it can't go.
      */
     private int faceFor(int idx) {
-        if (!air.get(idx) || clusterSpots.get(idx) || light[idx] >= LICHEN_LIGHT) {
+        if (!air.get(idx) || clusterSpots.get(idx) || occupied.get(idx)) {
             return -1;
         }
         fillAround(idx);
@@ -327,6 +389,7 @@ final class GeodeLights {
         out[n + 2] = col % sizeZ + minZ;
         out[n + 3] = kind;
         n += GeodeIsland.LIGHT_STRIDE;
+        occupied.set(idx);
         spread(idx, kind == GeodeIsland.LIGHT_CLUSTER ? CLUSTER_LIGHT : LICHEN_LIGHT);
     }
 
@@ -435,30 +498,40 @@ final class GeodeLights {
         return true;
     }
 
-    /** The open blocks within {@code moves} moves of {@code idx} through open blocks, nearest first, {@code idx} first. */
+    /**
+     * The open blocks within {@code moves} (at most WITHIN_MAX) moves of {@code idx} through open blocks, nearest first,
+     * {@code idx} first.
+     */
     private int[] within(int idx, int moves) {
         int[] found = new int[256];
+        int[] at = new int[256];
         int[] depth = new int[256];
         int count = 0;
         pass++;
-        marks[idx] = pass;
+        int middle = (WITHIN_MAX * CUBE + WITHIN_MAX) * CUBE + WITHIN_MAX;
+        cube[middle] = pass;
         found[count] = idx;
+        at[count] = middle;
         depth[count++] = 0;
         for (int head = 0; head < count; head++) {
             if (depth[head] == moves) {
                 continue;
             }
             fillAround(found[head]);
-            for (int j : around) {
-                if (j < 0 || marks[j] == pass || isSolid(j)) {
+            for (int k = 0; k < 6; k++) {
+                int j = around[k];
+                int c = at[head] + CUBE_MOVES[k];
+                if (j < 0 || cube[c] == pass || isSolid(j)) {
                     continue;
                 }
-                marks[j] = pass;
+                cube[c] = pass;
                 if (count == found.length) {
                     found = Arrays.copyOf(found, count * 2);
+                    at = Arrays.copyOf(at, count * 2);
                     depth = Arrays.copyOf(depth, count * 2);
                 }
                 found[count] = j;
+                at[count] = c;
                 depth[count++] = depth[head] + 1;
             }
         }
