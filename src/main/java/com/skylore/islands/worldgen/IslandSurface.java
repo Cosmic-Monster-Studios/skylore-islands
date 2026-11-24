@@ -95,6 +95,10 @@ public final class IslandSurface {
                 // Each piece keeps the plain top with plain steps, moved by its lift and tilt.
                 return ShatteredIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
             }
+            if (type == IslandType.CAPSIZED) {
+                // A flat slab tilted as a plane, with a sheer face on the high side; no ridge, twin peak, terrace or steps.
+                return CapsizedIsland.top(layout, normDist, angle, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+            }
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;

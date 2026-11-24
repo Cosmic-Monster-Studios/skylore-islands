@@ -31,7 +31,7 @@ class TerrainBenchTest {
     @Test
     void benchTypedIslands() {
         TerrainProbe.useSeed(TerrainProbe.SEED);
-        for (int type = IslandType.SHATTERED; type <= IslandType.FROZEN; type++) {
+        for (int type = IslandType.SHATTERED; type <= IslandType.CAPSIZED; type++) {
             int wanted = type;
             IslandLayout l = TerrainProbe.findLayout(i -> !i.mega && IslandType.of(i) == wanted, 60);
             assertNotNull(l, IslandType.name(type));

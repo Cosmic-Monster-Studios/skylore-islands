@@ -70,10 +70,10 @@ class IslandSurfaceTest {
                 for (int cz = -12; cz <= 12; cz++) {
                     IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
                     if (l == null || l.archetype < 0 || l.archetype > 5 || Volcano.isVolcano(l) || IslandType.isGeode(l)
-                            || IslandType.isShattered(l)) {
-                        // The frozen old formula has no cone, no dome and no lifted pieces, so volcanoes, geodes and
-                        // shattered islands differ by design (VolcanoTest, GeodeIslandTest and ShatteredIslandTest cover
-                        // them).
+                            || IslandType.isShattered(l) || IslandType.isCapsized(l)) {
+                        // The frozen old formula has no cone, no dome, no lifted pieces and no tilt, so volcanoes,
+                        // geodes, shattered and capsized islands differ by design (VolcanoTest, GeodeIslandTest,
+                        // ShatteredIslandTest and CapsizedIslandTest cover them).
                         continue;
                     }
                     seen[l.archetype] = true;

@@ -151,6 +151,8 @@ public final class IslandVolume {
                         }
                     } else if (type == IslandType.SHATTERED) {
                         ShatteredIsland.shapeColumn(contrib, layout, x, z);
+                    } else if (type == IslandType.CAPSIZED) {
+                        CapsizedIsland.shapeColumn(contrib, layout, x, z);
                     }
                 }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
@@ -486,11 +488,12 @@ public final class IslandVolume {
                         }
                         body = Math.min(body, Math.max(wall, (c.carveBottomDy - dy) * (1.0 / IslandFeatures.SINKHOLE_FLOOR_SOFT)));
                     }
-                    // A geode's chamber and cracks, or a shattered island's crack: one compare for every other column
-                    // (chamber is null there).
+                    // A geode's chamber and cracks, a shattered island's crack or a capsized island's face: one compare for
+                    // every other column (chamber is null there).
                     GeodeIsland.Chamber room = c.chamber;
                     if (room != null && dy <= room.reachTopDy && dy >= room.reachBottomDy) {
-                        body = Math.min(body, GeodeIsland.carve(room, dy));
+                        body = room instanceof CapsizedIsland.Face face ? face.cut(body, dy)
+                                : Math.min(body, GeodeIsland.carve(room, dy));
                     }
                     bestDensity = Math.max(bestDensity, body);
                 }

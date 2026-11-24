@@ -186,9 +186,10 @@ public final class GeodeIsland {
 
     /**
      * One column's chamber and crack: the {@link IslandFeatures.CarveOut} part is the chamber (floor's top block dy,
-     * ceiling dy, signed blocks of warped space past the chamber's side wall), the rest the nearest crack.
+     * ceiling dy, signed blocks of warped space past the chamber's side wall), the rest the nearest crack. A capsized
+     * island's face extends it (see {@link CapsizedIsland.Face}).
      */
-    public static final class Chamber extends IslandFeatures.CarveOut {
+    public static class Chamber extends IslandFeatures.CarveOut {
         /** Signed blocks out of the nearest crack's open slit (negative inside), +infinity away from every crack. */
         public double crackHoriz = Double.POSITIVE_INFINITY;
         /** dy of the top block of the crack's floor here. */

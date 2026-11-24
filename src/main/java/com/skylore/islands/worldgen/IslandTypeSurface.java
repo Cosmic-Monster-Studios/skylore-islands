@@ -10,9 +10,9 @@ import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
  * Paints the blocks of the typed islands (see {@link IslandType}) over a freshly surfaced chunk: the top layers from
- * the top block down, a geode's chamber lining, a shattered island's crack walls and the lowest blocks of each column. Which blocks a type wants is that
- * type's own pure {@code blockFor}, dispatched in {@link #blockFor}; this class only finds the columns and the blocks to
- * replace.
+ * the top block down, a geode's chamber lining, a shattered island's crack walls, a capsized island's cliff and the
+ * lowest blocks of each column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's
+ * {@code blockAt}), dispatched in {@link #blockFor}; this class only finds the columns and the blocks to replace.
  */
 public final class IslandTypeSurface {
     /** Blocks painted up from the lowest block of a column, the most any type asks for. */
@@ -86,6 +86,8 @@ public final class IslandTypeSurface {
                     paintChamber(chunk, pos, l, x, z, top, minY);
                 } else if (type == IslandType.SHATTERED) {
                     paintCrackWall(chunk, pos, l, x, z, top, minY);
+                } else if (type == IslandType.CAPSIZED) {
+                    paintCliff(chunk, pos, l, x, z, top, minY);
                 }
                 paintUnderside(chunk, pos, type, l, x, z, top, minY);
             }
@@ -160,6 +162,25 @@ public final class IslandTypeSurface {
             BlockState paint = blockFor(IslandType.SHATTERED, l, x, y, z, -1, -1);
             if (paint != null) {
                 chunk.setBlockState(pos, paint, false);
+            }
+        }
+    }
+
+    /**
+     * A capsized column's cliff, from under its top layers down through its rock: every ground block gets the cliff's
+     * band or seam block for its position. Columns away from the high rim return after one check.
+     */
+    private static void paintCliff(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
+            int top, int minY) {
+        CapsizedIsland.Column column = CapsizedIsland.cliffColumn(l, x, z);
+        if (column == null) {
+            return;
+        }
+        int lowest = Math.max(minY, column.bottomY());
+        for (int y = Math.min(top - CapsizedIsland.KEPT_TOP_LAYERS, column.topY()); y >= lowest; y--) {
+            pos.set(x, y, z);
+            if (isGround(chunk.getBlockState(pos))) {
+                chunk.setBlockState(pos, column.blockAt(x, y, z), false);
             }
         }
     }

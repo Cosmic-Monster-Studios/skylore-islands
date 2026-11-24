@@ -433,6 +433,12 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         public double[] shatteredPieces;
         /** ShatteredIsland's crumb columns (packed x, z, sorted), set with {@link #shatteredPieces}. */
         public long[] shatteredCrumbs;
+        /**
+         * The shape the island's type works out once (a capsized island's tilt and cliff, for one), null until computed.
+         * Each type reads it only as its own class, so after a config change gives the island another type the old
+         * type's object is built again rather than misread.
+         */
+        public Object typeShape;
         /** Polylines for path sites. Written before {@link #features}, so read it only after a non-null features. */
         public double[][] featurePaths;
         /** Bounding boxes of the sites column queries care about. Written before {@link #features}, like the paths. */
