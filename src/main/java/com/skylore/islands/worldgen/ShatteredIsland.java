@@ -840,7 +840,7 @@ public final class ShatteredIsland {
      * The terrain's density down block column (x, z) between two heights, interpolated from its corners as the chunk
      * generator does. Each corner level is worked out once, as the four corners round the column blended to it.
      */
-    private static final class ColumnTerrain {
+    static final class ColumnTerrain {
         final int x0;
         final int z0;
         final double tx;

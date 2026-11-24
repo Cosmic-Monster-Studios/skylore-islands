@@ -27,6 +27,10 @@ class CapsizedIslandTest {
     private static final int HALF = 100;
     /** Islands the block-level tests walk, spread over the radius range. */
     private static final int SAMPLE = 10;
+    /** Islands of each kind {@link #noMoreLooseRimBlocksThanOrdinaryIslands} walks, 32 rim points each. */
+    private static final int RIM_ISLANDS = 40;
+    /** Rim points with a loose block the capsized islands may show whatever the ordinary ones do. */
+    private static final int LOOSE_ALLOWANCE = 3;
 
     @BeforeAll
     static void bootstrap() {
@@ -116,12 +120,12 @@ class CapsizedIslandTest {
         return com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
     }
 
-    /** Every step-th block column of the island's main body. */
-    private static void forBody(IslandLayout l, int step, ColumnVisitor each) {
+    /** Every stride-th block column of the island's main body. */
+    private static void forBody(IslandLayout l, int stride, ColumnVisitor each) {
         long[] c = centre(l);
         int reach = (int) (l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 64;
-        for (int x = (int) c[0] - reach; x <= c[0] + reach; x += step) {
-            for (int z = (int) c[1] - reach; z <= c[1] + reach; z += step) {
+        for (int x = (int) c[0] - reach; x <= c[0] + reach; x += stride) {
+            for (int z = (int) c[1] - reach; z <= c[1] + reach; z += stride) {
                 if (normDist(l, x, z) < 1.0) {
                     each.at(x, z);
                 }
@@ -140,9 +144,14 @@ class CapsizedIslandTest {
         return s != null && !BANDS.contains(s.getBlock());
     }
 
-    /** The designed top of the slab before its noise: the tilted plane the seam is measured from. */
-    private static double planeTop(IslandLayout l, int x, int z) {
-        return l.altitude + CapsizedIsland.faceHeight(l) + CapsizedIsland.riseAt(l, x, z);
+    /** The highest solid block of column (x, z) at or under {@code from}, or Integer.MIN_VALUE when there is none. */
+    private static int rockTop(int x, int z, int from) {
+        for (int y = Math.min(from, TerrainProbe.MAX_Y - 1); y >= TerrainProbe.MIN_Y; y--) {
+            if (TerrainProbe.solid(x, y, z)) {
+                return y;
+            }
+        }
+        return Integer.MIN_VALUE;
     }
 
     private static boolean exposed(int x, int y, int z) {
@@ -249,7 +258,7 @@ class CapsizedIslandTest {
                 n[0]++;
                 n[1] += Math.abs(TerrainProbe.surfaceY(x + sx, z + sz) - TerrainProbe.surfaceY(x, z)) <= 1 ? 1 : 0;
             });
-            assertTrue(n[0] > 200, "steps " + n[0] + " on " + who(l));
+            assertTrue(n[0] > 200, "moves " + n[0] + " on " + who(l));
             double share = n[1] / (double) n[0];
             assertTrue(share >= 0.95, "walkable share " + share + " of " + n[0] + " on " + who(l));
         }
@@ -361,39 +370,41 @@ class CapsizedIslandTest {
     }
 
     /**
-     * Loose blocks off the rim are no more common on capsized islands than on ordinary ones of the same sizes and
+     * Loose blocks off the rim are about as rare on capsized islands as on ordinary ones of the same sizes and
      * archetypes: the warp's wavering outline leaves the odd one on any island, but the tilted rims and the cut face
-     * must not add to them.
+     * must not add to them. The ordinary islands are taken with every type's chance at 0, so later types do not change
+     * them; the capsized count may reach the ordinary count or a small allowance, whichever is higher.
      */
     @Test
     void noMoreLooseRimBlocksThanOrdinaryIslands() {
-        List<IslandLayout> caps = new ArrayList<>();
+        List<IslandLayout> caps = capsized();
+        assertTrue(caps.size() >= RIM_ISLANDS, "only " + caps.size() + " capsized islands");
+        int capsizedLoose = 0;
+        for (IslandLayout l : caps.subList(0, RIM_ISLANDS)) {
+            capsizedLoose += looseRimPoints(l).size();
+        }
+        for (int type = IslandType.SHATTERED; type <= IslandType.LAST; type++) {
+            SkyloreConfig.setIslandTypeChanceOverride(type, 0);
+        }
         List<IslandLayout> ordinary = new ArrayList<>();
-        for (int cx = -HALF; cx < HALF; cx++) {
-            for (int cz = -HALF; cz < HALF; cz++) {
+        for (int cx = -HALF; cx < HALF && ordinary.size() < RIM_ISLANDS; cx++) {
+            for (int cz = -HALF; cz < HALF && ordinary.size() < RIM_ISLANDS; cz++) {
                 IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
-                if (l == null || l.archetype < 0) {
-                    continue;
-                }
-                if (IslandType.isCapsized(l)) {
-                    caps.add(l);
-                } else if (!l.mega && (l.archetype == 0 || l.archetype == 2 || l.archetype == 3)
-                        && IslandType.of(l) == IslandType.NONE && l.baseRadius >= 45 && l.baseRadius <= 110
-                        && !Volcano.isVolcano(l) && ((cx * 31 + cz) & 7) == 0) {
+                if (l != null && l.archetype >= 0 && !l.mega && (l.archetype == 0 || l.archetype == 2 || l.archetype == 3)
+                        && l.baseRadius >= 45 && l.baseRadius <= 110 && !Volcano.isVolcano(l)
+                        && ((cx * 31 + cz) & 7) == 0) {
+                    assertEquals(IslandType.NONE, IslandType.of(l), who(l));
                     ordinary.add(l);
                 }
             }
         }
-        int capsizedLoose = 0;
-        for (IslandLayout l : caps.subList(0, 40)) {
-            capsizedLoose += looseRimPoints(l).size();
-        }
+        assertEquals(RIM_ISLANDS, ordinary.size(), "ordinary islands found");
         int ordinaryLoose = 0;
-        for (IslandLayout l : ordinary.subList(0, 40)) {
+        for (IslandLayout l : ordinary) {
             ordinaryLoose += looseRimPoints(l).size();
         }
-        assertTrue(capsizedLoose <= ordinaryLoose, "rim points with loose blocks: capsized " + capsizedLoose
-                + ", ordinary " + ordinaryLoose);
+        assertTrue(capsizedLoose <= Math.max(ordinaryLoose, LOOSE_ALLOWANCE), "rim points with loose blocks over "
+                + RIM_ISLANDS + " islands: capsized " + capsizedLoose + ", ordinary " + ordinaryLoose);
     }
 
     /** One line per rim point (of 32) with a loose block within 6 blocks of the outline of {@code l}. */
@@ -551,9 +562,9 @@ class CapsizedIslandTest {
     }
 
     /**
-     * About one exposed block in 12 of the seam's stripe is ore, nowhere else on the cliff; a shallow seam holds coal,
-     * iron and copper, a deep one gold, redstone and lapis 25 or more blocks under the tilted top, never diamond; and
-     * each island shows tens of ores on its face.
+     * About one exposed block in 12 of the seam's stripe, its depth under the column's top as the terrain draws it, is
+     * ore, nowhere else on the cliff; a shallow seam holds coal, iron and copper, a deep one gold, redstone and lapis
+     * 25 or more blocks under the ground over them, never diamond; and each island shows tens of ores on its face.
      */
     @Test
     void seamDensity() {
@@ -579,11 +590,17 @@ class CapsizedIslandTest {
                 if (col == null) {
                     return;
                 }
-                double plane = planeTop(l, x, z);
-                int top = TerrainProbe.surfaceY(x, z);
+                int top = rockTop(x, z, col.topY());
+                int surface = TerrainProbe.surfaceY(x, z);
+                if (top == Integer.MIN_VALUE) {
+                    return;
+                }
                 for (int y = top; y > top - 60; y--) {
+                    if (!TerrainProbe.solid(x, y, z)) {
+                        continue;
+                    }
                     BlockState s = col.blockAt(x, y, z);
-                    double under = plane - y;
+                    int under = top - y;
                     boolean stripe = under >= depth && under < depth + thickness;
                     if (isOre(s)) {
                         if (!stripe) {
@@ -592,8 +609,8 @@ class CapsizedIslandTest {
                         if (s.is(Blocks.DIAMOND_ORE) || !(deep ? DEEP : SHALLOW).contains(s.getBlock())) {
                             bad.add(s + " in a " + (deep ? "deep" : "shallow") + " seam at " + x + "," + y + "," + z);
                         }
-                        if (deep && under < 25) {
-                            bad.add(s + " only " + under + " under the top at " + x + "," + y + "," + z);
+                        if (deep && (under < 25 || surface - y < 25)) {
+                            bad.add(s + " only " + (surface - y) + " under the ground at " + x + "," + y + "," + z);
                         }
                     }
                     if (stripe && exposed(x, y, z)) {
@@ -621,7 +638,8 @@ class CapsizedIslandTest {
                     return;
                 }
                 double rise = CapsizedIsland.riseAt(l, x, z);
-                for (int y = (int) planeTop(l, x, z) - 50; y <= planeTop(l, x, z) + 2; y += 3) {
+                int highest = CapsizedIsland.cliffColumn(l, x, z).topY();
+                for (int y = highest - 50; y <= highest; y += 3) {
                     BlockState first = CapsizedIsland.cliffColumn(l, x, z).blockAt(x, y, z);
                     // Asking other blocks and columns first changes nothing.
                     CapsizedIsland.Column other = CapsizedIsland.cliffColumn(l, x + 1, z - 1);

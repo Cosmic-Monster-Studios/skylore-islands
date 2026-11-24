@@ -83,8 +83,16 @@ public final class CapsizedIsland {
      */
     private static final double QUIET_DEPTH = 2.0 * FACE_SOFT;
     private static final double NOISE_FADE = 8.0;
-    /** Under the face the belly reaches at least this far below the moved altitude, so the face keeps its height. */
+    /**
+     * Under the face the belly reaches this far below the moved altitude, and the slab stands {@link #faceHeight} less
+     * this, plus FOOT_ROUNDING, over it, never more than 40 blocks in all. The density corners round the face's foot
+     * inward over its last couple of blocks, so the face stands sheer for faceHeight and shows at most 40 from top to
+     * foot.
+     */
     private static final double FACE_FOOT = 8.0;
+    private static final double FOOT_ROUNDING = 2.0;
+    /** Past the cliff columns the belly eases from FACE_FOOT back to the plain one over this many blocks. */
+    private static final double FOOT_BLEND = 8.0;
     /**
      * High side columns within this many blocks in from the face carry full density through their middle, the cliff
      * columns and the next row of density corners in: the face is interpolated between them, and an inland corner thin
@@ -108,7 +116,7 @@ public final class CapsizedIsland {
     private static final double SEAM_REACH = 3.0;
     /** One seam block in this many is ore. */
     private static final int SEAM_ONE_IN = 12;
-    /** Shallow seams lie SHALLOW_MIN to SHALLOW_MIN + 5 blocks under the tilted top. */
+    /** Shallow seams lie SHALLOW_MIN to SHALLOW_MIN + 5 blocks under the column's real top. */
     private static final int SHALLOW_MIN = 4;
     /** Deep seams lie DEEP_MIN to faceHeight - DEEP_FACE_SPARE under it, and only on faces DEEP_FACE_MIN or taller. */
     private static final int DEEP_MIN = WallOres.REDSTONE_FROM;
@@ -283,7 +291,7 @@ public final class CapsizedIsland {
         return shape(l).bandHeight;
     }
 
-    /** Blocks under the tilted top (see {@link Column#blockAt}) of the seam's highest row. */
+    /** Blocks under the column's real top (see {@link Column#blockAt}) of the seam's highest row. */
     static int seamDepth(IslandLayout l) {
         return shape(l).seamDepth;
     }
@@ -354,7 +362,7 @@ public final class CapsizedIsland {
                 noise *= 1.0 - w * q * q * (3.0 - 2.0 * q);
             }
         }
-        double top = k * (s.face + noise) + riseAt(l, x, z);
+        double top = k * (Math.min(s.face + FOOT_ROUNDING, FACE_MIN + FACE_SPREAD) - FACE_FOOT + noise) + riseAt(l, x, z);
         return Math.min(top, topCap(l));
     }
 
@@ -421,6 +429,19 @@ public final class CapsizedIsland {
         return r.depth;
     }
 
+    /**
+     * The belly of a column {@code depth} blocks in from the face, where the plain belly is {@code belly} deep and the
+     * column faces the high side by {@code w}: FACE_FOOT under the face's columns, so the face is as tall as designed
+     * whatever the island's thickness there, easing back to the plain belly over FOOT_BLEND blocks further in.
+     */
+    private static double faceBelly(double belly, double depth, double w) {
+        if (depth >= CLIFF_DEPTH + FOOT_BLEND) {
+            return belly;
+        }
+        double t = Math.max(0.0, Math.min(1.0, (CLIFF_DEPTH + FOOT_BLEND - depth) / FOOT_BLEND));
+        return belly + (FACE_FOOT - belly) * w * t * t * (3.0 - 2.0 * t);
+    }
+
     /** Depth under the layout's altitude of a belly {@code belly} deep, moved up by {@code rise}, kept inside the band. */
     private static double movedBelly(double belly, double rise) {
         return Math.min(belly - rise, com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW - BAND_SPARE);
@@ -439,9 +460,9 @@ public final class CapsizedIsland {
                 com.skylore.islands.worldgen.IslandLayout.warpedPoint(x, z, SkyloreConfig.cellSize());
         double angle = Math.atan2(p.wz - l.centerZ, p.wx - l.centerX);
         double depth = rim(l, s, x, z, c.normDist, angle);
-        double belly = depth < CLIFF_DEPTH ? Math.max(c.bottomBase, FACE_FOOT * highSide(s, angle))
-                : Math.max(c.bottomBase, Math.min(RIM_BELLY_MAX,
-                        RIM_BELLY * (1.0 - c.normDist) * Volcano.effectiveRadius(l, angle)));
+        double belly = Math.max(c.bottomBase, Math.min(RIM_BELLY_MAX,
+                RIM_BELLY * (1.0 - c.normDist) * Volcano.effectiveRadius(l, angle)));
+        belly = faceBelly(belly, depth, highSide(s, angle));
         int lift = (int) Math.floor(rise);
         c.altitude += lift;
         c.topThickness -= lift;
@@ -508,9 +529,13 @@ public final class CapsizedIsland {
      */
     public static final class Column {
         private final Shape s;
-        /** The tilt's rise here, and the tilted plane the seam is measured from (the slab's top without its noise). */
+        /** The tilt's rise here. */
         private double rise;
-        private double planeTop;
+        /**
+         * The column's highest rock as the terrain draws it, which the seam is measured down from; Integer.MIN_VALUE
+         * where the column holds no rock (out past the face).
+         */
+        private int seamTop;
         /** Blocks in from the face (negative outside it). */
         private double faceDepth;
         private int topY;
@@ -535,10 +560,12 @@ public final class CapsizedIsland {
 
         /**
          * The block at (x, y, z) of the column: the seam's ore about one stripe block in {@link #SEAM_ONE_IN} in the
-         * face's outer rock, otherwise the rock band at its height over the tilted plane.
+         * face's outer rock, otherwise the rock band at its height over the tilted plane. The seam lies its depth under
+         * the column's real top, so a deep seam's redstone and lapis are always 25 blocks or more under the ground over
+         * them, also on the sides of the high side where the slab thins.
          */
         public BlockState blockAt(int x, int y, int z) {
-            double under = planeTop - y;
+            long under = (long) seamTop - y;
             if (faceDepth < SEAM_REACH && under >= s.seamDepth && under < s.seamDepth + s.seamThickness) {
                 BlockState ore = seamOre(s, x, y, z);
                 if (ore != null) {
@@ -610,7 +637,6 @@ public final class CapsizedIsland {
         }
         c.cliff = true;
         c.rise = riseAt(l, x, z);
-        c.planeTop = l.altitude + s.face + c.rise;
         c.faceDepth = depth;
         double smoothHoriz = Math.cos(n * (Math.PI / 2.0));
         double macro = IslandVolume.surfaceNoise2D(x, z);
@@ -620,8 +646,20 @@ public final class CapsizedIsland {
         if (com.skylore.islands.worldgen.IslandLayout.isLargeLand(l)) {
             belly += IslandVolume.spireDepth(x, z, smoothHoriz, belly);
         }
-        double under = movedBelly(Math.max(belly, FACE_FOOT * highSide(s, angle)), c.rise);
+        belly = Math.max(belly, Math.min(RIM_BELLY_MAX, RIM_BELLY * (1.0 - n) * Volcano.effectiveRadius(l, angle)));
+        double under = movedBelly(faceBelly(belly, depth, highSide(s, angle)), c.rise);
         c.bottomY = l.altitude - (int) Math.ceil(under + IslandVolume.DETAIL_NOISE * smoothHoriz) - TOP_MARGIN;
+        c.seamTop = Integer.MIN_VALUE;
+        if (depth >= SEAM_REACH) {
+            return c;
+        }
+        ShatteredIsland.ColumnTerrain terrain = new ShatteredIsland.ColumnTerrain(x, z, c.bottomY, c.topY);
+        for (int y = c.topY; y >= c.bottomY; y--) {
+            if (terrain.density(y) > 0.0) {
+                c.seamTop = y;
+                break;
+            }
+        }
         return c;
     }
 }
