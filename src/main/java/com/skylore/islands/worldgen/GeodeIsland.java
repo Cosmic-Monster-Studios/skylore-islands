@@ -186,8 +186,8 @@ public final class GeodeIsland {
 
     /**
      * One column's chamber and crack: the {@link IslandFeatures.CarveOut} part is the chamber (floor's top block dy,
-     * ceiling dy, signed blocks of warped space past the chamber's side wall), the rest the nearest crack. A capsized
-     * island's face extends it (see {@link CapsizedIsland.Face}).
+     * ceiling dy, signed blocks of warped space past the chamber's side wall), the rest the nearest crack. Other types
+     * put their own cut on a column by extending it, as a capsized island's face does ({@link CapsizedIsland.Face}).
      */
     public static class Chamber extends IslandFeatures.CarveOut {
         /** Signed blocks out of the nearest crack's open slit (negative inside), +infinity away from every crack. */
@@ -197,6 +197,19 @@ public final class GeodeIsland {
         /** The carve matters for reachBottomDy &lt;= dy &lt;= reachTopDy only; elsewhere the body is lower anyway. */
         public double reachTopDy = Double.NEGATIVE_INFINITY;
         public double reachBottomDy = Double.POSITIVE_INFINITY;
+
+        /**
+         * The carve's density at dy above the altitude, to be taken as min with a satellite's or islet's over the
+         * column: the chamber and crack's {@link GeodeIsland#carve} unless a subclass cuts its own way.
+         */
+        public double carveAt(double dy) {
+            return carve(this, dy);
+        }
+
+        /** The body's density {@code body} at dy with this column's cut in it: the lower of the two, unless overridden. */
+        public double cut(double body, double dy) {
+            return Math.min(body, carveAt(dy));
+        }
     }
 
     /**
@@ -474,12 +487,12 @@ public final class GeodeIsland {
 
     // ---- lights ----------------------------------------------------------------------------------------------
 
-    /** Ints per light: x, y, z of the open block it goes in, and the kind. */
-    public static final int LIGHT_STRIDE = 4;
+    /** Ints per light (see {@link DarkSpaceLights#LIGHT_STRIDE}). */
+    public static final int LIGHT_STRIDE = DarkSpaceLights.LIGHT_STRIDE;
     /** Glow lichen is LIGHT_LICHEN plus the {@link net.minecraft.core.Direction} ordinal of the face it sits on. */
-    public static final int LIGHT_LICHEN = 0;
+    public static final int LIGHT_LICHEN = DarkSpaceLights.LIGHT_LICHEN;
     /** A loose amethyst cluster standing on the ground. */
-    public static final int LIGHT_CLUSTER = 6;
+    public static final int LIGHT_CLUSTER = DarkSpaceLights.LIGHT_CLUSTER;
 
     /**
      * The island's chamber lights as (x, y, z, kind) per light, each in an open block of the chamber beside the solid
@@ -502,21 +515,14 @@ public final class GeodeIsland {
         SHARED_LIGHTS.forget();
     }
 
-    /** The block a light of {@code kind} is. */
+    /** The block a light of {@code kind} is (see {@link DarkSpaceLights#lightBlock}). */
     public static BlockState lightBlock(int kind) {
-        return kind == LIGHT_CLUSTER
-                ? Blocks.AMETHYST_CLUSTER.defaultBlockState()
-                        .setValue(net.minecraft.world.level.block.AmethystClusterBlock.FACING, net.minecraft.core.Direction.UP)
-                : Blocks.GLOW_LICHEN.defaultBlockState().setValue(net.minecraft.world.level.block.MultifaceBlock
-                        .getFaceProperty(net.minecraft.core.Direction.values()[kind - LIGHT_LICHEN]), true);
+        return DarkSpaceLights.lightBlock(kind);
     }
 
-    /**
-     * True where a light may go in place of {@code there}: open air, or the snow layer that a snowy biome's
-     * freeze_top_layer lays on ground under open sky (the floor under the cracks) before the island decoration runs.
-     */
+    /** True where a light may go in place of {@code there} (see {@link DarkSpaceLights#lightFits}). */
     public static boolean lightFits(BlockState there) {
-        return there.isAir() || there.is(Blocks.SNOW);
+        return DarkSpaceLights.lightFits(there);
     }
 
     /** The light sites of {@code geodes} whose column is inside chunk (chunkX, chunkZ). */

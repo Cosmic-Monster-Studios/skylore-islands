@@ -432,7 +432,7 @@ public final class IslandVolume {
                 // A geode's crack or a shattered island's crack cuts through a satellite or islet over the body too.
                 GeodeIsland.Chamber room = c.chamber;
                 if (room != null && dy <= room.reachTopDy && dy >= room.reachBottomDy) {
-                    satDensity = Math.min(satDensity, GeodeIsland.carve(room, dy));
+                    satDensity = Math.min(satDensity, room.carveAt(dy));
                 }
                 bestDensity = Math.max(bestDensity, satDensity);
             }
@@ -492,8 +492,7 @@ public final class IslandVolume {
                     // every other column (chamber is null there).
                     GeodeIsland.Chamber room = c.chamber;
                     if (room != null && dy <= room.reachTopDy && dy >= room.reachBottomDy) {
-                        body = room instanceof CapsizedIsland.Face face ? face.cut(body, dy)
-                                : Math.min(body, GeodeIsland.carve(room, dy));
+                        body = room.cut(body, dy);
                     }
                     bestDensity = Math.max(bestDensity, body);
                 }

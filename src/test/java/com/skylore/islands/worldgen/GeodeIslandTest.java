@@ -1215,6 +1215,23 @@ class GeodeIslandTest {
         assertTrue(clusters >= 3 * sample().size(), "clusters " + clusters);
     }
 
+    /**
+     * The lights of every geode of the test area, in cell order, hash to what they were before the lighting engine was
+     * shared with the other types' dark spaces: moving it changed no light.
+     */
+    @Test
+    void geodeLightsUnchanged() {
+        int h = 1;
+        int count = 0;
+        for (IslandLayout l : geodes(Integer.MAX_VALUE)) {
+            h = 31 * h + java.util.Arrays.hashCode(GeodeIsland.lightSites(l));
+            count++;
+        }
+        assertEquals(GEODE_FINGERPRINT, h, "over " + count + " geodes");
+    }
+
+    private static final int GEODE_FINGERPRINT = 1898135918;
+
     /** No two lights of a chamber share a block, on every geode of the test area. */
     @Test
     void oneLightPerBlock() {

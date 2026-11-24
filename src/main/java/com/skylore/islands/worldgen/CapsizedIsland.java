@@ -511,8 +511,15 @@ public final class CapsizedIsland {
             reachBottomDy = Double.NEGATIVE_INFINITY;
         }
 
+        /** The face leaves a satellite or islet over the column whole. */
+        @Override
+        public double carveAt(double dy) {
+            return Double.POSITIVE_INFINITY;
+        }
+
         /** The body's density {@code body} at {@code dy} with the face cut into it: never positive outside the face. */
-        double cut(double body, double dy) {
+        @Override
+        public double cut(double body, double dy) {
             if (scale >= 0.0) {
                 return body * scale;
             }
