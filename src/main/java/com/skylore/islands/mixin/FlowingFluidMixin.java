@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.CascadeIsland;
 import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.ChunkOccupancy;
@@ -21,7 +22,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * Fluids must stay on islands. Flow into empty sky and long cliff sheets
  * cause huge fluid-tick lag. Short on-island waterfalls are still allowed, and so are the rim waterfalls'
- * lip columns (falling onto their catch pool on a ledge, which counts as island). Every flowing fluid is held,
+ * lip columns (falling onto their catch pool on a ledge, which counts as island) and a cascade island's fall columns
+ * (down its face into the pool on its shelf). Every flowing fluid is held,
  * modded ones too (Biomes O' Plenty's blood springs pour off Nether islands otherwise); only the islands' own
  * waterfall fluid (water, lava on the Nether layout) may use the waterfall's lip columns.
  */
@@ -45,12 +47,15 @@ public abstract class FlowingFluidMixin {
             ci.cancel();
             return;
         }
-        // A rim waterfall's lip columns, over its catch pool, are the one place water may fall into open air.
+        // A rim waterfall's lip columns, over its catch pool, and a cascade island's fall columns, over its pool, are the
+        // only places water may fall into open air. A cascade island keeps every Skylore feature off, so it has no rim
+        // waterfall of its own; the cascade check comes last and costs other islands one type compare.
         if (direction == Direction.DOWN && blockState.isAir()
                 && !CellularIslandDensityFunction.isInsideWaterBasin(pos.getX(), pos.getY(), pos.getZ())
                 && !hasSupportWithin(level, pos, 3, fluidState)
                 && !(fluidState.getType().isSame(CellularIslandDensityFunction.basinFluid().getFluidState().getType())
-                        && IslandFeatures.isWaterfallBlock(pos.getX(), pos.getY(), pos.getZ()))) {
+                        && (IslandFeatures.isWaterfallBlock(pos.getX(), pos.getY(), pos.getZ())
+                                || CascadeIsland.isFallBlock(pos.getX(), pos.getY(), pos.getZ())))) {
             ci.cancel();
         }
     }

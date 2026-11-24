@@ -230,6 +230,13 @@ public final class IslandWater {
         if (pond != null) {
             return pond;
         }
+        // A cascade island's lake, fall and pool with their rims: one compare for every other island.
+        if (IslandType.of(layout) == IslandType.CASCADE) {
+            WaterColumn cascade = CascadeIsland.waterColumn(layout, x, z);
+            if (cascade != null) {
+                return cascade;
+            }
+        }
         if (Volcano.isLavaReach(layout, normDist, angle, effectiveRadius)) {
             // The crater's lava lake, level across the crater. Ground at or over that level is a bank (as a pond's
             // shore ring is): the floor patch seals the interpolation gaps beside the lava. The bank runs a little

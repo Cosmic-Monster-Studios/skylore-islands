@@ -44,12 +44,17 @@ public final class SkyCaches {
     public static final ResourceKey<LootTable> ROOTED_CACHE_LOOT = ResourceKey.create(Registries.LOOT_TABLE,
             ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "chests/rooted_cache"));
 
+    /** The cache in the cave behind a cascade island's fall: one per island. */
+    public static final ResourceKey<LootTable> CASCADE_CACHE_LOOT = ResourceKey.create(Registries.LOOT_TABLE,
+            ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "chests/cascade_cache"));
+
     private static final long CACHE_SALT = 0x5C1CAC4EL;
     private static final int KIND_ISLET = 1;
     private static final int KIND_SATELLITE = 2;
     private static final int KIND_SPIRE = 3;
     public static final int KIND_HONEYCOMB = 4;
     public static final int KIND_ROOTED = 5;
+    public static final int KIND_CASCADE = 6;
     /** Cache sits this far under the island surface. */
     private static final int BURY_DEPTH = 3;
     /** Unwarp must land within this many blocks of the warped centre (squared, x1000). */

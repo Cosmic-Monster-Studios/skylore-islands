@@ -1149,8 +1149,11 @@ public final class FossilIsland {
         return found.toArray(new IslandLayout[0]);
     }
 
-    /** The designed body and own columns of one island, kept per column while its shape is worked out. */
-    private static final class Body {
+    /**
+     * The designed body and own columns of one island, kept per column while its shape is worked out. Worked out from
+     * the outlines alone, never through a type, so a shape that {@code fits} builds may use it (the cascade's does too).
+     */
+    static final class Body {
         private static final double[] OFF = new double[0];
         private final IslandLayout l;
         private final Map<Long, double[]> bodies = new HashMap<>();

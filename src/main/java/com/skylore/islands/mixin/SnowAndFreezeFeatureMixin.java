@@ -2,6 +2,7 @@ package com.skylore.islands.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.skylore.islands.worldgen.CascadeIsland;
 import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandScope;
@@ -16,8 +17,9 @@ import org.spongepowered.asm.mixin.injection.At;
 
 /**
  * Hot springs don't freeze: at generation time (freeze_top_layer) the water of a spring pool is never turned to ice,
- * so no snow settles on it either (snow needs the ice under it). Asked only where vanilla would freeze, so the cost is
- * one cached column lookup per cold water column, nothing elsewhere. Random-tick freezing later is vanilla's.
+ * so no snow settles on it either (snow needs the ice under it). Nor do a cascade island's lake, notch and pool, which
+ * feed and catch its fall. Asked only where vanilla would freeze, so the cost is one cached column lookup per cold
+ * water column, nothing elsewhere. Random-tick freezing later is vanilla's.
  */
 @Mixin(SnowAndFreezeFeature.class)
 public abstract class SnowAndFreezeFeatureMixin {
@@ -36,7 +38,7 @@ public abstract class SnowAndFreezeFeatureMixin {
         long saved = CellularIslandDensityFunction.layoutSalt();
         IslandLayoutBinder.bindFromLevel(world.getLevel());
         try {
-            return !IslandFeatures.springPoolAt(pos.getX(), pos.getZ());
+            return !IslandFeatures.springPoolAt(pos.getX(), pos.getZ()) && !CascadeIsland.keepsOpenAt(pos.getX(), pos.getZ());
         } finally {
             CellularIslandDensityFunction.setLayoutSalt(saved);
         }

@@ -111,6 +111,10 @@ public final class IslandSurface {
                 // The plain top with plain steps under the tree; no ridge, twin peak or terrace.
                 return RootedIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
             }
+            if (type == IslandType.CASCADE) {
+                // The plain top with plain steps, banks round the lake, the lake and notch sunk, the shelf lowered.
+                return CascadeIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+            }
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;

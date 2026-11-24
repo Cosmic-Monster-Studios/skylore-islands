@@ -1,6 +1,7 @@
 package com.skylore.islands.feature;
 
 import com.mojang.serialization.Codec;
+import com.skylore.islands.worldgen.CascadeIsland;
 import com.skylore.islands.worldgen.DarkSpaceLights;
 import com.skylore.islands.worldgen.FossilIsland;
 import com.skylore.islands.worldgen.GeodeIsland;
@@ -23,6 +24,10 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BeehiveBlock;
+import net.minecraft.world.level.block.BigDripleafBlock;
+import net.minecraft.world.level.block.CaveVines;
+import net.minecraft.world.level.block.GrowingPlantHeadBlock;
+import net.minecraft.world.level.block.SmallDripleafBlock;
 import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
@@ -183,7 +188,8 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
     // ---- typed islands ---------------------------------------------------------------------------------------
 
     /** Bit {@code 1 << type} for each type whose islands this feature decorates here. */
-    private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL | 1 << IslandType.ROOTED;
+    private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL | 1 << IslandType.ROOTED
+            | 1 << IslandType.CASCADE;
 
     /**
      * The decoration of the typed islands reaching this chunk, each by its own type. Nothing to do, after one compare,
@@ -201,6 +207,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 case IslandType.HONEYCOMB -> placeHoneycomb(level, l, chunkX, chunkZ);
                 case IslandType.FOSSIL -> placeFossil(level, l, chunkX, chunkZ);
                 case IslandType.ROOTED -> placeRooted(level, l, chunkX, chunkZ);
+                case IslandType.CASCADE -> placeCascade(level, l, chunkX, chunkZ);
                 default -> false;
             };
         }
@@ -387,6 +394,80 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         if (cache[0] >> 4 == chunkX && cache[2] >> 4 == chunkZ) {
             SkyCaches.placeOpen(level, l, cache[0], cache[1], cache[2], SkyCaches.KIND_ROOTED, SkyCaches.ROOTED_CACHE_LOOT);
             placed = true;
+        }
+        return placed;
+    }
+
+    /**
+     * A cascade island's cave inside this chunk: dripleaf on the floor, cave vines with glow berries from the roof, the
+     * cache at the back and the lights, in that order (the lights were worked out to keep off the others' blocks). Each
+     * takes only air, a snow layer or a plant, never fluid or another mod's block, and only where it can stand.
+     */
+    private static boolean placeCascade(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int chunkX,
+            int chunkZ) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = false;
+        int[] leaves = CascadeIsland.dripleafInChunk(l, chunkX, chunkZ);
+        for (int i = 0; i < leaves.length; i += 4) {
+            pos.set(leaves[i], leaves[i + 1], leaves[i + 2]);
+            BlockState there = level.getBlockState(pos);
+            if (!RootedIsland.treeReplaces(there)) {
+                continue;
+            }
+            Direction facing = Direction.from2DDataValue(CascadeIsland.dripleafFacing(l, leaves[i], leaves[i + 1], leaves[i + 2]));
+            if (leaves[i + 3] == CascadeIsland.BIG_DRIPLEAF) {
+                BlockState big = Blocks.BIG_DRIPLEAF.defaultBlockState().setValue(BigDripleafBlock.FACING, facing);
+                if (big.canSurvive(level, pos)) {
+                    replacePlant(level, pos, there, big);
+                    placed = true;
+                }
+                continue;
+            }
+            BlockState lower = Blocks.SMALL_DRIPLEAF.defaultBlockState().setValue(SmallDripleafBlock.FACING, facing)
+                    .setValue(SmallDripleafBlock.HALF, DoubleBlockHalf.LOWER);
+            BlockState above = level.getBlockState(pos.above());
+            if (!RootedIsland.treeReplaces(above) || !lower.canSurvive(level, pos)) {
+                continue;
+            }
+            replacePlant(level, pos, there, lower);
+            pos.move(Direction.UP);
+            replacePlant(level, pos, above, lower.setValue(SmallDripleafBlock.HALF, DoubleBlockHalf.UPPER));
+            placed = true;
+        }
+        int[] vines = CascadeIsland.vinesInChunk(l, chunkX, chunkZ);
+        for (int i = 0; i < vines.length; i += 4) {
+            int length = vines[i + 3];
+            for (int k = 0; k < length; k++) {
+                pos.set(vines[i], vines[i + 1] - k, vines[i + 2]);
+                BlockState there = level.getBlockState(pos);
+                if (!RootedIsland.treeReplaces(there)) {
+                    break;
+                }
+                // Fully grown at the tip, so it never grows down into the walk.
+                BlockState vine = k == length - 1
+                        ? Blocks.CAVE_VINES.defaultBlockState().setValue(GrowingPlantHeadBlock.AGE, GrowingPlantHeadBlock.MAX_AGE)
+                                .setValue(CaveVines.BERRIES, true)
+                        : Blocks.CAVE_VINES_PLANT.defaultBlockState().setValue(CaveVines.BERRIES, true);
+                if (k == 0 && !vine.canSurvive(level, pos)) {
+                    break;
+                }
+                replacePlant(level, pos, there, vine);
+                placed = true;
+            }
+        }
+        int[] cache = CascadeIsland.caveFloor(l);
+        if (cache.length > 0 && cache[0] >> 4 == chunkX && cache[2] >> 4 == chunkZ) {
+            SkyCaches.placeOpen(level, l, cache[0], cache[1], cache[2], SkyCaches.KIND_CASCADE, SkyCaches.CASCADE_CACHE_LOOT);
+            placed = true;
+        }
+        int[] lights = CascadeIsland.lightsInChunk(l, chunkX, chunkZ);
+        for (int i = 0; i < lights.length; i += DarkSpaceLights.LIGHT_STRIDE) {
+            BlockState light = DarkSpaceLights.lightBlock(lights[i + 3]);
+            pos.set(lights[i], lights[i + 1], lights[i + 2]);
+            if (DarkSpaceLights.lightFits(level.getBlockState(pos)) && light.canSurvive(level, pos)) {
+                level.setBlock(pos, light, 2);
+                placed = true;
+            }
         }
         return placed;
     }

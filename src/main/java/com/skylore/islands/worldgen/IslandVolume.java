@@ -167,6 +167,8 @@ public final class IslandVolume {
                             // rim column with an eye socket through it do not pinch.
                             contrib.deepRamp = 1.0;
                         }
+                    } else if (type == IslandType.CASCADE) {
+                        CascadeIsland.shapeColumn(contrib, layout, x, z);
                     }
                 }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
@@ -731,8 +733,8 @@ public final class IslandVolume {
         double shelfAlt;
         double shelfSmooth;
         /**
-         * The geode chamber, crack, capsized face, honeycomb tunnels or fossil skull reaching this column, null on every
-         * other column.
+         * The geode chamber, crack, capsized face, honeycomb tunnels, fossil skull or cascade cliff and cave reaching this
+         * column, null on every other column.
          */
         GeodeIsland.Chamber chamber;
         /** Scale on the body's 3D noise, 1 for full noise; damped near ponds. Set through {@link #setNoiseScale}. */

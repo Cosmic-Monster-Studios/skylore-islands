@@ -12,7 +12,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * Paints the blocks of the typed islands (see {@link IslandType}) over a freshly surfaced chunk: the top layers from
  * the top block down, a geode's chamber lining, a shattered island's crack walls, a capsized island's cliff, a honeycomb
  * island's tunnel lining and mouth patches, a fossil island's skull lining and bones, the moss and rooted dirt round a
- * rooted island's tree, and the lowest blocks of each column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's
+ * rooted island's tree, a cascade island's cave, and the lowest blocks of each column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's
  * {@code blockAt}), dispatched in {@link #blockFor}; this class only finds the columns and the blocks to replace.
  */
 public final class IslandTypeSurface {
@@ -95,6 +95,8 @@ public final class IslandTypeSurface {
                     paintTubes(chunk, pos, l, x, z, minY);
                 } else if (type == IslandType.FOSSIL) {
                     paintFossil(chunk, pos, l, x, z, minY);
+                } else if (type == IslandType.CASCADE) {
+                    paintCave(chunk, pos, l, x, z, minY);
                 }
                 paintUnderside(chunk, pos, type, l, x, z, top, minY);
             }
@@ -224,6 +226,29 @@ public final class IslandTypeSurface {
     private static void paintFossil(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
             int minY) {
         FossilIsland.Column column = FossilIsland.fossilColumn(l, x, z);
+        if (column == null) {
+            return;
+        }
+        int highest = Math.min(chunk.getMaxBuildHeight() - 1, column.topY());
+        for (int y = Math.max(minY, column.bottomY()); y <= highest; y++) {
+            pos.set(x, y, z);
+            if (!isGround(chunk.getBlockState(pos))) {
+                continue;
+            }
+            BlockState paint = column.blockAt(x, y, z);
+            if (paint != null) {
+                chunk.setBlockState(pos, paint, false);
+            }
+        }
+    }
+
+    /**
+     * A cascade column's cave: a clay floor and moss on the walls and roof, over the heights the cave reaches. Columns
+     * away from it return after one check.
+     */
+    private static void paintCave(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
+            int minY) {
+        CascadeIsland.Column column = CascadeIsland.caveColumn(l, x, z);
         if (column == null) {
             return;
         }
