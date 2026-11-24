@@ -157,6 +157,31 @@ class RootedIslandTest {
     }
 
     /** Highest tree block under the world top and the island's band; trunk 4 to 6 across and 30 to 50 tall over its base. */
+    /**
+     * No carver opens the hollow: its open blocks, its doorway, the ground under its floor down past the trunk's foot
+     * and the ground just in front of the doorway are all carver-proof.
+     */
+    @Test
+    void carversKeepOutOfTheHollow() {
+        StringBuilder bad = new StringBuilder();
+        for (IslandLayout l : sample()) {
+            RootedIsland.Shape s = RootedIsland.shape(l);
+            for (int along = -2; along <= 4; along++) {
+                for (int across = -2; across <= 2; across++) {
+                    int x = s.hollowX + along * s.doorX + across * s.doorZ;
+                    int z = s.hollowZ + along * s.doorZ + across * s.doorX;
+                    for (int y = Math.min(s.baseY, s.floorY) - 2; y <= s.floorY + RootedIsland.HOLLOW; y++) {
+                        if (!IslandWater.shouldSkipCarver(x, y, z)) {
+                            bad.append(who(l)).append(": carver may cut ").append(x).append(',').append(y).append(',')
+                                    .append(z).append('\n');
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
     @Test
     void treeUnderCeiling() {
         StringBuilder bad = new StringBuilder();

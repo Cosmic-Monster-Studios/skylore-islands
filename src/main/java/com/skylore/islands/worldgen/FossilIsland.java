@@ -1333,6 +1333,18 @@ public final class FossilIsland {
      */
     private static final SharedIslandBuilds<Shape> SHARED = new SharedIslandBuilds<>(Shape::new, false);
 
+    /**
+     * True where no carver may cut on fossil island {@code l}: every block the skull's light engine may enter (within
+     * LIGHT_REACH of the room's or a socket's designed wall, inside the engine's box round the carve). The lights are
+     * worked out from the terrain noise fill makes, so a carver cave there would be dark ground they never saw.
+     */
+    static boolean keepsCarversOut(IslandLayout l, int x, int y, int z) {
+        Shape s = shape(l);
+        int pad = 2 + DarkSpaceLights.CELL_H;
+        return x >= s.carveMinX - pad && x <= s.carveMaxX + pad && z >= s.carveMinZ - pad && z <= s.carveMaxZ + pad
+                && y >= s.carveMinY - 2 && y <= s.carveMaxY + 2 && s.skullDistance(x, y, z) <= LIGHT_REACH;
+    }
+
     /** The island's shape, worked out once for every thread and kept on the layout. */
     static Shape shape(IslandLayout l) {
         if (l.typeShape instanceof Shape s) {

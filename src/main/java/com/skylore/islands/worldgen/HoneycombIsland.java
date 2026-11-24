@@ -1038,6 +1038,21 @@ public final class HoneycombIsland {
         SHARED_DECOR.forget();
     }
 
+    /**
+     * True where no carver may cut on honeycomb island {@code l}, whose own column (x, z) is: every block the light
+     * engine may enter: within LIGHT_REACH of a tunnel's or the chamber's designed wall. The lights are worked out from
+     * the terrain noise fill makes, so a carver cave there would be dark ground they never saw.
+     */
+    static boolean keepsCarversOut(IslandLayout l, int x, int y, int z) {
+        Shape s = shape(l);
+        // The bounds already take in each tunnel's radius; past them the reach runs LIGHT_REACH across, and up and
+        // down LIGHT_REACH / VERTICAL, since heights count at VERTICAL of a block.
+        int across = (int) Math.ceil(LIGHT_REACH) + 1;
+        int up = (int) Math.ceil(LIGHT_REACH / VERTICAL) + 1;
+        return x >= s.minX - across && x <= s.maxX + across && z >= s.minZ - across && z <= s.maxZ + across
+                && y >= s.minY - up && y <= s.maxY + up && s.reaches(x, y, z, LIGHT_REACH);
+    }
+
     /** True when block column (x, z) is one of {@code l}'s own (its main body, islets or satellites). */
     static boolean ownColumn(IslandLayout l, int x, int z) {
         IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);

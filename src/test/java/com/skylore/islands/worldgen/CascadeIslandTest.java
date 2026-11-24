@@ -364,6 +364,124 @@ class CascadeIslandTest {
      * lake's level, and nowhere else: not a column aside, not at the pool's level or over the lake's, and not on any
      * other island.
      */
+    /**
+     * No carver cuts the waterworks: every fall block from the pool up to the spill, every water block of the lake, the
+     * notch and the pool, the shell under and round them down to their floor patches (the banks and rims included), the
+     * rock behind the fall from the room's floor up to the lake, and the room the lights see. Away from all of it, under
+     * the island's middle, carvers still cut.
+     */
+    @Test
+    void carversKeepOutOfTheWaterworks() {
+        StringBuilder bad = new StringBuilder();
+        int checked = 0;
+        for (IslandLayout l : sample()) {
+            CascadeIsland.Shape s = CascadeIsland.shape(l);
+            for (int along = s.minAlong; along <= s.maxAlong; along++) {
+                for (int across = -s.maxAcross; across <= s.maxAcross; across++) {
+                    int x = s.x(along, across);
+                    int z = s.z(along, across);
+                    WaterColumn w = CascadeIsland.waterColumn(l, x, z);
+                    if (w == null) {
+                        continue;
+                    }
+                    int top = Math.max(Math.max(w.seabedY, w.waterLevel), w.spillY);
+                    for (int y = w.floorBottomY + 1; y <= top; y++) {
+                        checked++;
+                        if (!IslandWater.shouldSkipCarver(x, y, z)) {
+                            bad.append(who(l)).append(": carver may cut part ").append(s.part(along, across)).append(" at ")
+                                    .append(x).append(',').append(y).append(',').append(z).append('\n');
+                        }
+                    }
+                }
+            }
+            for (int across = -CascadeIsland.NOTCH_HALF; across <= CascadeIsland.NOTCH_HALF; across++) {
+                int fx = s.x(s.face + 1, across);
+                int fz = s.z(s.face + 1, across);
+                for (int y = s.poolY + 1; y <= s.lakeY; y++) {
+                    checked++;
+                    if (!IslandWater.shouldSkipCarver(fx, y, fz)) {
+                        bad.append(who(l)).append(": carver may cut the fall at ").append(fx).append(',').append(y)
+                                .append(',').append(fz).append('\n');
+                    }
+                }
+                for (int along = s.face - 3; along <= s.face; along++) {
+                    int x = s.x(along, across);
+                    int z = s.z(along, across);
+                    for (int y = s.floorY(); y <= s.lakeY; y++) {
+                        checked++;
+                        if (!IslandWater.shouldSkipCarver(x, y, z)) {
+                            bad.append(who(l)).append(": carver may cut the rock behind the fall at ").append(x).append(',')
+                                    .append(y).append(',').append(z).append('\n');
+                        }
+                    }
+                }
+            }
+            for (int along = s.face - CascadeIsland.ROOM_DEPTH + 1; along <= s.face; along++) {
+                for (int across = -CascadeIsland.ROOM_HALF; across <= CascadeIsland.ROOM_HALF; across++) {
+                    int x = s.x(along, across);
+                    int z = s.z(along, across);
+                    for (int y = s.floorY() - 1; y <= s.floorY() + CascadeIsland.ROOM_HEIGHT + 1; y++) {
+                        checked++;
+                        if (!IslandWater.shouldSkipCarver(x, y, z)) {
+                            bad.append(who(l)).append(": carver may cut the room at ").append(x).append(',').append(y)
+                                    .append(',').append(z).append('\n');
+                        }
+                    }
+                }
+            }
+            // Under the island's middle, past the lake's far bank, well under the lake: an ordinary cave there.
+            int along = s.minAlong - 6;
+            int x = s.x(along, 0);
+            int z = s.z(along, 0);
+            int y = s.lakeY - 20;
+            if (IslandType.isCascade(com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z))
+                    && IslandWater.shouldSkipCarver(x, y, z)) {
+                bad.append(who(l)).append(": carvers kept out away from the waterworks at ").append(x).append(',').append(y)
+                        .append(',').append(z).append('\n');
+            }
+        }
+        assertTrue(checked > 10_000, "blocks checked " + checked);
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
+    /**
+     * The blocks the in-game check (seed 20261124, cascade at 1248,4251) found carved: the top of the fall, a hole lower
+     * down it, the rock under the notch, the hollow under the lake's bank behind the face, and two bank blocks at the
+     * lake's edge. The carver guard covers every one.
+     */
+    @Test
+    void carverGuardCoversWhatTheGameCarved() {
+        TerrainProbe.useSeed(20261124L);
+        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(1248, 4251);
+        assertNotNull(l);
+        assertTrue(IslandType.isCascade(l), "type " + IslandType.of(l));
+        CascadeIsland.Shape s = CascadeIsland.shape(l);
+        assertEquals(126, s.lakeY);
+        assertEquals(72, s.poolY);
+        List<int[]> carved = new ArrayList<>();
+        for (int z = 4250; z <= 4252; z++) {
+            for (int y = 119; y <= 126; y++) {
+                carved.add(new int[] {1211, y, z});
+            }
+            for (int x = 1212; x <= 1213; x++) {
+                for (int y = 120; y <= 124; y++) {
+                    carved.add(new int[] {x, y, z});
+                }
+            }
+        }
+        carved.add(new int[] {1211, 82, 4250});
+        carved.add(new int[] {1231, 126, 4241});
+        carved.add(new int[] {1232, 126, 4241});
+        StringBuilder bad = new StringBuilder();
+        for (int[] p : carved) {
+            if (!IslandWater.shouldSkipCarver(p[0], p[1], p[2])) {
+                bad.append(p[0]).append(',').append(p[1]).append(',').append(p[2]).append(" part ")
+                        .append(s.part(s.along(p[0], p[2]), s.across(p[0], p[2]))).append('\n');
+            }
+        }
+        assertTrue(bad.length() == 0, "carver may cut:\n" + bad);
+    }
+
     @Test
     void fallExemptOnlyOnFall() {
         for (IslandLayout l : sample()) {

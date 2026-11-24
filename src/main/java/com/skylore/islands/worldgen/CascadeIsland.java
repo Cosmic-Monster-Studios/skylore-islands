@@ -538,6 +538,30 @@ public final class CascadeIsland {
     }
 
     /**
+     * True where no carver may cut on cascade island {@code l}, besides the water columns' own shell (which
+     * {@link IslandWater#shouldSkipCarver} keeps whole on every island): every block the room's light engine may enter,
+     * down to the pool's floor patch, and the rock behind the fall, from the room's floor up under the notch to the
+     * lake's level. A carver cave in the room would be dark ground the lights never saw; one through the rock behind
+     * the fall would drain the notch into it.
+     */
+    static boolean keepsCarversOut(IslandLayout l, int x, int y, int z) {
+        Shape s = shape(l);
+        if (!s.valid || y < s.poolY - POOL_DEPTH - WaterColumn.FLOOR_PATCH_DEPTH || y > s.lakeY) {
+            return false;
+        }
+        int along = s.along(x, z);
+        if (along > s.face) {
+            return false;
+        }
+        int side = Math.abs(s.across(x, z));
+        if (along >= s.face - NOTCH_RUN - 1 && side <= NOTCH_HALF + 2) {
+            return true;
+        }
+        return along >= s.face - ROOM_DEPTH - ROOM_BACK_SPARE - 1 && side <= ROOM_HALF + LIGHT_REACH_PAST
+                && y <= s.floorY() + ROOM_HEIGHT + LIGHT_REACH_PAST + 2;
+    }
+
+    /**
      * True for a block of a cascade island's fall, over the pool and up to the spill: with the rim waterfalls' lips,
      * the only blocks FlowingFluidMixin lets water fall into open air. One cached layout lookup and a type compare for
      * every other island.

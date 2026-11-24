@@ -524,6 +524,47 @@ class FossilIslandTest {
      * sockets, and through both; each socket is clear 5 wide by 6 high at every 4 blocks to where it opens, the two
      * open 4 to 6 blocks apart edge to edge, and the room is at least 6 blocks high over a floor on its designed block.
      */
+    /**
+     * No carver opens the skull: every block within the light engine's reach of the room's or a socket's designed wall,
+     * on the island's own columns, is carver-proof, so the terrain there is the terrain the lights were worked out from.
+     */
+    @Test
+    void carversKeepOutOfTheSkull() {
+        StringBuilder bad = new StringBuilder();
+        int checked = 0;
+        for (IslandLayout l : sample()) {
+            FossilIsland.Shape s = FossilIsland.shape(l);
+            int misses = 0;
+            String first = null;
+            for (int x = s.carveMinX; x <= s.carveMaxX; x++) {
+                for (int z = s.carveMinZ; z <= s.carveMaxZ; z++) {
+                    IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                    if (at == null || at.cellX != l.cellX || at.cellZ != l.cellZ) {
+                        continue;
+                    }
+                    for (int y = s.carveMinY; y <= s.carveMaxY; y++) {
+                        if (s.skullDistance(x, y, z) > FossilIsland.LIGHT_REACH) {
+                            continue;
+                        }
+                        checked++;
+                        if (!IslandWater.shouldSkipCarver(x, y, z)) {
+                            misses++;
+                            if (first == null) {
+                                first = x + "," + y + "," + z;
+                            }
+                        }
+                    }
+                }
+            }
+            if (misses > 0) {
+                bad.append(who(l)).append(": carver may cut ").append(misses).append(" blocks, first ").append(first)
+                        .append('\n');
+            }
+        }
+        assertTrue(checked > 10_000, "blocks checked " + checked);
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
     @Test
     void skullOpensThroughEyeSockets() {
         StringBuilder bad = new StringBuilder();

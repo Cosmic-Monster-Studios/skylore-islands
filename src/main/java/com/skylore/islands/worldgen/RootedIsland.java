@@ -550,6 +550,23 @@ public final class RootedIsland {
         return s;
     }
 
+    /**
+     * True where no carver may cut on rooted island {@code l}: round the hollow and its doorway, from under the trunk's
+     * foot up to the light over the hollow. A carver cave there would open the hollow's floor or doorway into the dark.
+     */
+    static boolean keepsCarversOut(IslandLayout l, int x, int y, int z) {
+        Shape s = shape(l);
+        if (y < Math.min(s.baseY, s.floorY) - CARVER_PAD || y > s.floorY + HOLLOW + 1) {
+            return false;
+        }
+        int along = (x - s.hollowX) * s.doorX + (z - s.hollowZ) * s.doorZ;
+        int across = (x - s.hollowX) * s.doorZ + (z - s.hollowZ) * s.doorX;
+        return across >= -1 - CARVER_PAD && across <= 1 + CARVER_PAD && along >= -1 - CARVER_PAD && along <= 2 + CARVER_PAD;
+    }
+
+    /** Carvers are kept this many blocks clear of the hollow, its doorway and the trunk's foot under them. */
+    private static final int CARVER_PAD = 3;
+
     /** Drops every shared shape, so the next ask builds again (test hook). */
     static void forgetShapes() {
         SHARED.forget();

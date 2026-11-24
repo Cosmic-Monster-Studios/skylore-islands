@@ -936,6 +936,75 @@ class HoneycombIslandTest {
      * lit. A lichen whose face is a honey block isn't counted (it can't hold on there in the game). No light shares a
      * block with a nest or the cache.
      */
+    /**
+     * No carver opens the tunnels or the chamber: every open block of the space the lights cover, and every block
+     * beside one (its floor, walls and roof), is carver-proof, so the terrain there is the terrain the lights were
+     * worked out from.
+     */
+    @Test
+    void carversKeepOutOfTheTunnels() {
+        StringBuilder bad = new StringBuilder();
+        int checked = 0;
+        for (IslandLayout l : sample()) {
+            Terrain t = terrain(l);
+            BitSet tunnel = flood(t, starts(t.s), true);
+            int misses = 0;
+            String first = null;
+            for (int idx = tunnel.nextSetBit(0); idx >= 0; idx = tunnel.nextSetBit(idx + 1)) {
+                int y = idx % t.sizeY + t.minY;
+                int col = idx / t.sizeY;
+                int x = col / t.sizeZ + t.minX;
+                int z = col % t.sizeZ + t.minZ;
+                for (int[] f : FACES) {
+                    int bx = x + f[0];
+                    int by = y + f[1];
+                    int bz = z + f[2];
+                    if (!HoneycombIsland.ownColumn(l, bx, bz)) {
+                        continue;
+                    }
+                    checked++;
+                    if (!IslandWater.shouldSkipCarver(bx, by, bz)) {
+                        misses++;
+                        if (first == null) {
+                            first = bx + "," + by + "," + bz;
+                        }
+                    }
+                }
+            }
+            if (misses > 0) {
+                bad.append(who(l)).append(": carver may cut ").append(misses).append(" blocks, first ").append(first)
+                        .append('\n');
+            }
+        }
+        assertTrue(checked > 10_000, "blocks checked " + checked);
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
+    /**
+     * The dark floors the in-game check (seed 20261124) found hostiles on, on honeycombs 2777,1236 and -3753,4454: each
+     * is solid rock in the terrain noise fill makes, so a carver opened it; the carver guard now covers every one.
+     */
+    @Test
+    void carverGuardCoversTheDarkSpotsTheGameFound() {
+        TerrainProbe.useSeed(20261124L);
+        int[][] spots = {{2816, 140, 1264}, {2878, 151, 1216}, {2806, 136, 1206}, {2852, 109, 1158}, {2849, 109, 1157},
+                {2848, 110, 1157}, {2786, 101, 1294}, {2778, 93, 1305}, {-3736, 101, 4402}, {-3792, 109, 4480},
+                {-3747, 88, 4384}, {-3780, 82, 4396}};
+        StringBuilder bad = new StringBuilder();
+        for (int[] p : spots) {
+            IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(p[0], p[2]);
+            assertNotNull(l);
+            assertTrue(IslandType.isHoneycomb(l), "type at " + p[0] + "," + p[2] + ": " + IslandType.of(l));
+            if (!TerrainProbe.solid(p[0], p[1], p[2])) {
+                bad.append(p[0]).append(',').append(p[1]).append(',').append(p[2]).append(" is open in the terrain\n");
+            }
+            if (!IslandWater.shouldSkipCarver(p[0], p[1], p[2])) {
+                bad.append(p[0]).append(',').append(p[1]).append(',').append(p[2]).append(" carver may cut\n");
+            }
+        }
+        assertTrue(bad.length() == 0, bad.toString());
+    }
+
     @Test
     void tunnelsLit() {
         StringBuilder bad = new StringBuilder();
