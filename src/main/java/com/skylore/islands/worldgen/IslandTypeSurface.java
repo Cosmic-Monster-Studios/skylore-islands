@@ -11,7 +11,8 @@ import net.minecraft.world.level.levelgen.Heightmap;
 /**
  * Paints the blocks of the typed islands (see {@link IslandType}) over a freshly surfaced chunk: the top layers from
  * the top block down, a geode's chamber lining, a shattered island's crack walls, a capsized island's cliff, a honeycomb
- * island's tunnel lining and mouth patches, and the lowest blocks of each column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's
+ * island's tunnel lining and mouth patches, a fossil island's skull lining and bones, and the lowest blocks of each
+ * column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's
  * {@code blockAt}), dispatched in {@link #blockFor}; this class only finds the columns and the blocks to replace.
  */
 public final class IslandTypeSurface {
@@ -90,6 +91,8 @@ public final class IslandTypeSurface {
                     paintCliff(chunk, pos, l, x, z, top, minY);
                 } else if (type == IslandType.HONEYCOMB) {
                     paintTubes(chunk, pos, l, x, z, minY);
+                } else if (type == IslandType.FOSSIL) {
+                    paintFossil(chunk, pos, l, x, z, minY);
                 }
                 paintUnderside(chunk, pos, type, l, x, z, top, minY);
             }
@@ -195,6 +198,30 @@ public final class IslandTypeSurface {
     private static void paintTubes(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
             int minY) {
         HoneycombIsland.Column column = HoneycombIsland.tubeColumn(l, x, z);
+        if (column == null) {
+            return;
+        }
+        int highest = Math.min(chunk.getMaxBuildHeight() - 1, column.topY());
+        for (int y = Math.max(minY, column.bottomY()); y <= highest; y++) {
+            pos.set(x, y, z);
+            if (!isGround(chunk.getBlockState(pos))) {
+                continue;
+            }
+            BlockState paint = column.blockAt(x, y, z);
+            if (paint != null) {
+                chunk.setBlockState(pos, paint, false);
+            }
+        }
+    }
+
+    /**
+     * A fossil column's skull lining, floor gravel, bones in the rock and the calcite and dripstone round them, over
+     * every height the skull or a bone reaches in it: every ground block gets its block for its position. Columns away
+     * from them return after one check.
+     */
+    private static void paintFossil(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
+            int minY) {
+        FossilIsland.Column column = FossilIsland.fossilColumn(l, x, z);
         if (column == null) {
             return;
         }

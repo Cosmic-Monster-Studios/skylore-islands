@@ -103,6 +103,10 @@ public final class IslandSurface {
                 // The plain top with plain steps over the tunnels; no ridge, twin peak or terrace.
                 return HoneycombIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
             }
+            if (type == IslandType.FOSSIL) {
+                // The plain top with plain steps over the skeleton; no ridge, twin peak or terrace.
+                return FossilIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+            }
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;

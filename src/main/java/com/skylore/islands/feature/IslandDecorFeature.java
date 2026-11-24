@@ -2,6 +2,7 @@ package com.skylore.islands.feature;
 
 import com.mojang.serialization.Codec;
 import com.skylore.islands.worldgen.DarkSpaceLights;
+import com.skylore.islands.worldgen.FossilIsland;
 import com.skylore.islands.worldgen.GeodeIsland;
 import com.skylore.islands.worldgen.HoneycombIsland;
 import com.skylore.islands.worldgen.IslandFeatures;
@@ -23,7 +24,9 @@ import net.minecraft.world.level.block.BeehiveBlock;
 import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
+import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.entity.BeehiveBlockEntity;
+import net.minecraft.world.level.block.entity.BrushableBlockEntity;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -177,7 +180,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
     // ---- typed islands ---------------------------------------------------------------------------------------
 
     /** Bit {@code 1 << type} for each type whose islands this feature decorates here. */
-    private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB;
+    private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL;
 
     /**
      * The decoration of the typed islands reaching this chunk, each by its own type. Nothing to do, after one compare,
@@ -193,6 +196,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         for (CellularIslandDensityFunction.IslandLayout l : IslandType.typedNearChunk(chunkX, chunkZ)) {
             placed |= switch (IslandType.of(l)) {
                 case IslandType.HONEYCOMB -> placeHoneycomb(level, l, chunkX, chunkZ);
+                case IslandType.FOSSIL -> placeFossil(level, l, chunkX, chunkZ);
                 default -> false;
             };
         }
@@ -234,6 +238,55 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             placed = true;
         }
         int[] lights = HoneycombIsland.lightsInChunk(l, chunkX, chunkZ);
+        for (int i = 0; i < lights.length; i += DarkSpaceLights.LIGHT_STRIDE) {
+            BlockState light = DarkSpaceLights.lightBlock(lights[i + 3]);
+            pos.set(lights[i], lights[i + 1], lights[i + 2]);
+            if (DarkSpaceLights.lightFits(level.getBlockState(pos)) && light.canSurvive(level, pos)) {
+                level.setBlock(pos, light, 2);
+                placed = true;
+            }
+        }
+        return placed;
+    }
+
+    /**
+     * A fossil island's bones in the open, suspicious gravel and lights inside this chunk, in that order: the bones keep
+     * clear of the skull, and the lights were worked out to keep off the gravel. A bone takes only air, a snow layer or
+     * the island's own ground (never fluid or another mod's block); suspicious gravel takes only the room's floor block
+     * and only over a solid block, so it cannot fall.
+     */
+    private static boolean placeFossil(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int chunkX,
+            int chunkZ) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = false;
+        int[] bones = FossilIsland.bonesInChunk(l, chunkX, chunkZ);
+        for (int i = 0; i < bones.length; i += 4) {
+            pos.set(bones[i], bones[i + 1], bones[i + 2]);
+            BlockState there = level.getBlockState(pos);
+            if (!FossilIsland.boneReplaces(there)) {
+                continue;
+            }
+            level.setBlock(pos, Blocks.BONE_BLOCK.defaultBlockState().setValue(RotatedPillarBlock.AXIS,
+                    Direction.Axis.values()[bones[i + 3]]), 2);
+            placed = true;
+        }
+        int[] gravel = FossilIsland.gravelInChunk(l, chunkX, chunkZ);
+        for (int i = 0; i < gravel.length; i += 3) {
+            pos.set(gravel[i], gravel[i + 1], gravel[i + 2]);
+            BlockState there = level.getBlockState(pos);
+            if (!(there.is(Blocks.BONE_BLOCK) || there.is(Blocks.GRAVEL) || FossilIsland.boneReplaces(there))
+                    || there.isAir() || there.is(Blocks.SNOW)
+                    || !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)) {
+                continue;
+            }
+            level.setBlock(pos, Blocks.SUSPICIOUS_GRAVEL.defaultBlockState(), 2);
+            if (level.getBlockEntity(pos) instanceof BrushableBlockEntity brushable) {
+                brushable.setLootTable(FossilIsland.FOSSIL_SKULL_LOOT, FossilIsland.lootSeed(l, gravel[i], gravel[i + 1],
+                        gravel[i + 2]));
+            }
+            placed = true;
+        }
+        int[] lights = FossilIsland.lightsInChunk(l, chunkX, chunkZ);
         for (int i = 0; i < lights.length; i += DarkSpaceLights.LIGHT_STRIDE) {
             BlockState light = DarkSpaceLights.lightBlock(lights[i + 3]);
             pos.set(lights[i], lights[i + 1], lights[i + 2]);

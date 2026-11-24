@@ -160,6 +160,13 @@ public final class IslandVolume {
                             // tunnels or a rim column with a mouth through it does not pinch.
                             contrib.deepRamp = 1.0;
                         }
+                    } else if (type == IslandType.FOSSIL) {
+                        contrib.chamber = FossilIsland.skullFor(layout, x, z);
+                        if (contrib.chamber != null) {
+                            // Full density through the middle of the column, as at the rim, so the skull's walls and a
+                            // rim column with an eye socket through it do not pinch.
+                            contrib.deepRamp = 1.0;
+                        }
                     }
                 }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
@@ -436,8 +443,8 @@ public final class IslandVolume {
                     double vert = sdy > 0.0 ? 1.0 - sdy / Math.max(1.0, sat.top) : 1.0 - (-sdy) / Math.max(1.0, sat.bot);
                     satDensity = edgeRamp(sat.smooth * vert + satNoise, satNoise, sat.top - sdy, sdy + sat.bot);
                 }
-                // A geode's crack, a shattered island's crack or a honeycomb island's tunnel cuts through a satellite or
-                // islet over the body too.
+                // A geode's crack, a shattered island's crack, a honeycomb island's tunnel or a fossil island's eye
+                // socket cuts through a satellite or islet over the body too.
                 GeodeIsland.Chamber room = c.chamber;
                 if (room != null && dy <= room.reachTopDy && dy >= room.reachBottomDy) {
                     satDensity = Math.min(satDensity, room.carveAt(dy));
@@ -496,8 +503,9 @@ public final class IslandVolume {
                         }
                         body = Math.min(body, Math.max(wall, (c.carveBottomDy - dy) * (1.0 / IslandFeatures.SINKHOLE_FLOOR_SOFT)));
                     }
-                    // A geode's chamber and cracks, a shattered island's crack, a capsized island's face or a honeycomb
-                    // island's tunnels: one compare for every other column (chamber is null there).
+                    // A geode's chamber and cracks, a shattered island's crack, a capsized island's face, a honeycomb
+                    // island's tunnels or a fossil island's skull: one compare for every other column (chamber is null
+                    // there).
                     GeodeIsland.Chamber room = c.chamber;
                     if (room != null && dy <= room.reachTopDy && dy >= room.reachBottomDy) {
                         body = room.cut(body, dy);
@@ -722,7 +730,10 @@ public final class IslandVolume {
         double maxBottom;
         double shelfAlt;
         double shelfSmooth;
-        /** The geode chamber, crack, capsized face or honeycomb tunnels reaching this column, null on every other column. */
+        /**
+         * The geode chamber, crack, capsized face, honeycomb tunnels or fossil skull reaching this column, null on every
+         * other column.
+         */
         GeodeIsland.Chamber chamber;
         /** Scale on the body's 3D noise, 1 for full noise; damped near ponds. Set through {@link #setNoiseScale}. */
         double noiseScale = 1.0;

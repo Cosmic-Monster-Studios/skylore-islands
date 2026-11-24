@@ -79,7 +79,7 @@ public final class HoneycombIsland {
      * A mouth runs this far past the designed surface: past the belly's detail noise, which can stand 5.5 blocks under
      * the designed belly, so no bump of it is left as a loose ring round the opening.
      */
-    private static final double MOUTH_PAST_SURFACE = IslandVolume.DETAIL_NOISE + 4.0;
+    static final double MOUTH_PAST_SURFACE = IslandVolume.DETAIL_NOISE + 4.0;
     private static final int MAX_MOUTH_LENGTH = 200;
     /** The amber patch round a mouth: PATCH_MIN to PATCH_MIN + 3 blocks from where it opens. */
     private static final double PATCH_MIN = 6.0;
@@ -111,7 +111,7 @@ public final class HoneycombIsland {
      * ellipse. Density corners are 8 blocks apart up, and between two rows the section narrows linearly from the row
      * its axis is on; at this share it is still 5 blocks wide 3 blocks over and under its axis, 6 clear in all.
      */
-    private static final double VERTICAL = 0.6;
+    static final double VERTICAL = 0.6;
     /** Segments are listed per square of this many blocks across. */
     private static final int BUCKET = 16;
 
@@ -479,7 +479,7 @@ public final class HoneycombIsland {
      * Blocks from (x, y, z) to the axis from (ax, ay, az) to (bx, by, bz), heights counted at VERTICAL of a block: a
      * tunnel is taller than it is wide, so it stays open wherever its axis falls between two rows of density corners.
      */
-    private static double axisDistance(double ax, double ay, double az, double bx, double by, double bz, double x,
+    static double axisDistance(double ax, double ay, double az, double bx, double by, double bz, double x,
             double y, double z) {
         double ux = bx - ax;
         double uy = (by - ay) * VERTICAL;
@@ -648,7 +648,7 @@ public final class HoneycombIsland {
      * The designed body at block column (x, z): {normDist, top thickness, belly depth under the altitude}, or null off
      * the body.
      */
-    private static double[] designedBody(IslandLayout l, int x, int z) {
+    static double[] designedBody(IslandLayout l, int x, int z) {
         double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
         double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
         double dx = wx - l.centerX;
@@ -668,17 +668,19 @@ public final class HoneycombIsland {
     }
 
     /**
-     * Blocks along unit direction (dx, dy, dz) from (x, y, z) to where the designed body ends (off the outline, over
-     * the top or under the belly), -1 when it doesn't within MAX_MOUTH_LENGTH.
-     */
-    /**
      * True when a side mouth of radius {@code rad} from (x, y, z) along (dx, dy, dz) opens through the side or the
      * belly at {@code exit} blocks, its roof staying TOP_KEPT_ROCK under the designed top all the way: it cuts no
      * trench along the top, and leaves no thin lip of rim over its opening to break off.
      */
-    private static boolean underTheTop(IslandLayout l, double x, double y, double z, double dx, double dy, double dz,
+    static boolean underTheTop(IslandLayout l, double x, double y, double z, double dx, double dy, double dz,
             double exit, double rad) {
-        double roof = rad / VERTICAL + TOP_KEPT_ROCK;
+        return underTheTop(l, x, y, z, dx, dy, dz, exit, rad, TOP_KEPT_ROCK);
+    }
+
+    /** {@link #underTheTop} with the roof kept {@code kept} blocks under the designed top. */
+    static boolean underTheTop(IslandLayout l, double x, double y, double z, double dx, double dy, double dz,
+            double exit, double rad, double kept) {
+        double roof = rad / VERTICAL + kept;
         for (int k = 0; k <= exit; k++) {
             double[] body = designedBody(l, (int) Math.round(x + dx * k), (int) Math.round(z + dz * k));
             if (body == null) {
@@ -696,7 +698,7 @@ public final class HoneycombIsland {
      * True when a stalactite spire hangs under the belly within {@code reach} blocks of column (x, z): a mouth opening
      * through the belly there would cut the spire loose.
      */
-    private static boolean nearSpire(IslandLayout l, double x, double z, double reach) {
+    static boolean nearSpire(IslandLayout l, double x, double z, double reach) {
         if (!com.skylore.islands.worldgen.IslandLayout.isLargeLand(l)) {
             return false;
         }
@@ -711,7 +713,11 @@ public final class HoneycombIsland {
         return false;
     }
 
-    private static double exitAlong(IslandLayout l, double x, double y, double z, double dx, double dy, double dz) {
+    /**
+     * Blocks along unit direction (dx, dy, dz) from (x, y, z) to where the designed body ends (off the outline, over
+     * the top or under the belly), -1 when it doesn't within MAX_MOUTH_LENGTH.
+     */
+    static double exitAlong(IslandLayout l, double x, double y, double z, double dx, double dy, double dz) {
         for (int k = 1; k <= MAX_MOUTH_LENGTH; k++) {
             int px = (int) Math.round(x + dx * k);
             int pz = (int) Math.round(z + dz * k);
@@ -821,7 +827,7 @@ public final class HoneycombIsland {
     private static final double BLEND = MERGE / SOFT;
 
     /** The lower of two carves, lowered further where they are within BLEND of each other (a smooth minimum). */
-    private static double blend(double a, double b) {
+    static double blend(double a, double b) {
         double h = Math.max(BLEND - Math.abs(a - b), 0.0) / BLEND;
         return Math.min(a, b) - h * h * BLEND * 0.25;
     }
