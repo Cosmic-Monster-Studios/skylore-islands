@@ -40,6 +40,10 @@ public final class SkyCaches {
     public static final ResourceKey<LootTable> HONEYCOMB_CACHE_LOOT = ResourceKey.create(Registries.LOOT_TABLE,
             ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "chests/honeycomb_cache"));
 
+    /** The cache in a rooted island's hollow: one per island, about the spire cache's tier. */
+    public static final ResourceKey<LootTable> ROOTED_CACHE_LOOT = ResourceKey.create(Registries.LOOT_TABLE,
+            ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "chests/rooted_cache"));
+
     private static final long CACHE_SALT = 0x5C1CAC4EL;
     private static final int KIND_ISLET = 1;
     private static final int KIND_SATELLITE = 2;

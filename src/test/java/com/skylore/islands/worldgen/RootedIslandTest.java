@@ -500,11 +500,19 @@ class RootedIslandTest {
             Terrain t = terrain(l);
             List<int[]> columns = new ArrayList<>(strandColumns(l));
             for (int[] path : RootedIsland.rootPaths(l)) {
+                int underRim = 0;
                 for (int i = 0; i < path.length; i += 2) {
                     if (RootedIsland.rimRoots(l, path[i], path[i + 1]) > 0) {
                         columns.add(new int[] {path[i], path[i + 1]});
-                        rim++;
+                        if (t.lowestAbove(path[i], path[i + 1], l.altitude - 200, l.altitude + 80) != Integer.MIN_VALUE) {
+                            underRim++;
+                        }
                     }
+                }
+                rim += underRim;
+                // Each path runs on under the island: its outer quarter has columns with rock to hang roots from.
+                if (underRim == 0) {
+                    bad.append(who(l)).append(": a path with no roots under its rim\n");
                 }
             }
             for (int[] c : columns) {
@@ -621,7 +629,7 @@ class RootedIslandTest {
             }
         }
         assertTrue(bad.length() == 0, bad.toString());
-        assertEquals("skylore_islands:chests/rooted_cache", RootedIsland.ROOTED_CACHE_LOOT.location().toString());
+        assertEquals("skylore_islands:chests/rooted_cache", SkyCaches.ROOTED_CACHE_LOOT.location().toString());
         assertEquals(5, SkyCaches.KIND_ROOTED);
     }
 
@@ -811,5 +819,40 @@ class RootedIslandTest {
         }
         System.out.printf("rooted shapes: %d islands, mean %.2f ms, worst %.2f ms, most tree blocks %d%n", all.size(),
                 total / 1e6 / all.size(), worst / 1e6, blocks);
+        // The decoration's pure work over every chunk of the canopy and the paths (not the chunk reads it also does).
+        long decor = 0;
+        long decorWorst = 0;
+        long sink = 0;
+        for (IslandLayout l : all) {
+            long start = System.nanoTime();
+            int[] sq = RootedIsland.canopySquare(l);
+            Set<Long> chunks = new HashSet<>();
+            for (int cx = sq[0] >> 4; cx <= sq[2] >> 4; cx++) {
+                for (int cz = sq[1] >> 4; cz <= sq[3] >> 4; cz++) {
+                    chunks.add(com.skylore.islands.worldgen.IslandLayout.packedXZ(cx, cz));
+                }
+            }
+            for (int[] path : RootedIsland.rootPaths(l)) {
+                for (int i = 0; i < path.length; i += 2) {
+                    chunks.add(com.skylore.islands.worldgen.IslandLayout.packedXZ(path[i] >> 4, path[i + 1] >> 4));
+                }
+            }
+            for (long key : chunks) {
+                int cx = (int) (key >> 32);
+                int cz = (int) key;
+                sink += RootedIsland.treeInChunk(l, cx, cz).length + RootedIsland.pathsInChunk(l, cx, cz).length
+                        + RootedIsland.hollowBlocks(l).length + RootedIsland.stepColumns(l).length;
+                for (int x = Math.max(sq[0], cx << 4); x <= Math.min(sq[2], (cx << 4) + 15); x++) {
+                    for (int z = Math.max(sq[1], cz << 4); z <= Math.min(sq[3], (cz << 4) + 15); z++) {
+                        sink += RootedIsland.strandLength(l, x, z) + RootedIsland.rimRoots(l, x, z);
+                    }
+                }
+            }
+            long took = System.nanoTime() - start;
+            decor += took;
+            decorWorst = Math.max(decorWorst, took);
+        }
+        System.out.printf("rooted decoration (pure part, whole island): mean %.2f ms, worst %.2f ms (%d)%n",
+                decor / 1e6 / all.size(), decorWorst / 1e6, sink % 2);
     }
 }

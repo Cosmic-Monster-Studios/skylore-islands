@@ -385,7 +385,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         }
         int[] cache = RootedIsland.hollowFloor(l);
         if (cache[0] >> 4 == chunkX && cache[2] >> 4 == chunkZ) {
-            SkyCaches.placeOpen(level, l, cache[0], cache[1], cache[2], SkyCaches.KIND_ROOTED, RootedIsland.ROOTED_CACHE_LOOT);
+            SkyCaches.placeOpen(level, l, cache[0], cache[1], cache[2], SkyCaches.KIND_ROOTED, SkyCaches.ROOTED_CACHE_LOOT);
             placed = true;
         }
         return placed;

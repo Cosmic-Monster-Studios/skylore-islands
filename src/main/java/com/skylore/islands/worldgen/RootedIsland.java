@@ -1,22 +1,17 @@
 package com.skylore.islands.worldgen;
 
-import com.skylore.islands.SkyloreIslands;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.storage.loot.LootTable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -109,10 +104,6 @@ public final class RootedIsland {
     private static final long SHAPE_SALT = 0x4F1BBCDCBFA53E0BL;
     private static final long STRAND_SALT = 0x6C8E9CF570932BD5L;
     private static final long PAINT_SALT = 0x2B7E151628AED2A6L;
-
-    /** The cache in a rooted island's hollow: one per island, about the spire cache's tier. */
-    public static final ResourceKey<LootTable> ROOTED_CACHE_LOOT = ResourceKey.create(Registries.LOOT_TABLE,
-            ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "chests/rooted_cache"));
 
     private RootedIsland() {
     }
