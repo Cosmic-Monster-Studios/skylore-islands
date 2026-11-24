@@ -35,9 +35,14 @@ Needs a **new world**. Existing terrain wont regenerate.
 - Spire islands are a tall rock column with a ledge winding up it and a better cache on top (loot table `skylore_islands:chests/spire_cache`). About 1 in 14 islands with room for one.
 - Geode islands (about 1 in 42) are a basalt dome over an amethyst chamber with budding amethyst. You get in through cracks in the dome. Glow lichen lights the chamber, so monsters don't spawn in it.
 - Frozen islands (about 1 in 52) are snow and ice with blue ice pockets, icicles hanging underneath and a cold biome.
-- Structures stay off shattered, spire and geode islands too.
+- Capsized islands (about 1 in 16 islands with room for one) are tipped over 20 to 30 degrees: the top is one long slope up to a sheer cliff with tilted rock bands and an ore seam running across it.
+- Honeycomb islands (about 1 in 21) are riddled with round tunnels lined with honeycomb that meet in a central chamber with a cache (loot table `skylore_islands:chests/honeycomb_cache`). Bee nests sit in the side openings. The tunnels are lit so monsters don't spawn in them.
+- Fossil islands (about 1 in 22) have a giant skeleton buried in them. Huge bone ribs break out of the island, the tail breaks out of the ground, and you get into the skull through its eye sockets. The skull floor has suspicious gravel to brush (loot table `skylore_islands:archaeology/fossil_skull`).
+- Rooted islands (about 1 in 22) are crowned by a giant tree. Its roots run over the ground to the rim and hang in long strands under the island, and a hollow at the foot of the trunk holds a cache (loot table `skylore_islands:chests/rooted_cache`).
+- Cascade islands (about 1 in 28) have a lake that spills over a notch and down a tall cliff into a pool on a lower shelf. There's a lit cave in the cliff behind the falling water with a cache in the back (loot table `skylore_islands:chests/cascade_cache`).
+- Structures stay off shattered, spire, geode, capsized, honeycomb, fossil, rooted and cascade islands too.
 - Structures, crash craters and cargo pods stay off all of these features. They only show up in new chunks, existing terrain is unchanged.
-- Ops can run `/skylore_islands debug feature <type>` (permission level 2) to teleport 20 blocks above the nearest feature of that type. Types are `pond`, `river`, `spring`, `waterfall`, `sinkhole`, `tor`, `gorge`, `volcano`, `shattered`, `spire`, `geode` and `frozen`. Only works in the Overworld and the Nether.
+- Ops can run `/skylore_islands debug feature <type>` (permission level 2) to teleport 20 blocks above the nearest feature of that type. Types are `pond`, `river`, `spring`, `waterfall`, `sinkhole`, `tor`, `gorge`, `volcano`, `shattered`, `spire`, `geode`, `frozen`, `capsized`, `honeycomb`, `fossil`, `rooted` and `cascade`. Only works in the Overworld and the Nether.
 - Each player crash lands on there own forested island on first join: a scorched impact crater, a wrecked ship and a Black Box with a bare starter kit (loot table `skylore_islands:chests/black_box`). The island is picked at random, 3000 to 10000 blocks from the world spawn point, and everyone on the server is told when someone comes down (not where). With the arrival cutscene on, each player watches their own ship go down first, on servers too.
 - Falling into the void gets you an updraft back toward land (slow falling).
 - A title cutscene packs can fire with `/skylore_islands title <player-or-uuid>`: the camera pulls back from the player, the title card comes up and it snaps back on the music's last hit. Offline players get it at their next login. Off by default, see [docs/title-cutscene.md](docs/title-cutscene.md).
@@ -80,6 +85,11 @@ Server config is `config/skylore_islands-server.toml` (world `serverconfig` afte
     spireChance = 14
     geodeChance = 42
     frozenChance = 52
+    capsizedChance = 16
+    honeycombChance = 21
+    fossilChance = 22
+    rootedChance = 22
+    cascadeChance = 28
 ```
 
 `islandDensity` 0 = only the island at the world spawn point. 50 is more isolated. 70 (default) is a bit denser and can clump. Changing cell size or density on an old save wont move islands you already explored.
@@ -92,7 +102,9 @@ Crash sites only go on islands whose biome is in `#skylore_islands:crash_site_bi
 
 `relocateStructures = false` goes back to only spawning structures whose vanilla spot already lands on an island (much rarer). `mushroomIslandChance` is 1 in N regular overworld islands, 0 turns them off. `volcanoChance` is 1 in N big regular overworld islands (radius 70 and up), 0 turns volcanoes off. All three only affect new chunks.
 
-`shatteredChance`, `spireChance`, `geodeChance` and `frozenChance` are 1 in N of the islands that can take that type, 0 turns it off. They only affect new chunks.
+`shatteredChance`, `spireChance`, `geodeChance`, `frozenChance`, `capsizedChance`, `honeycombChance`, `fossilChance`, `rootedChance` and `cascadeChance` are 1 in N of the islands that can take that type, 0 turns it off. They only affect new chunks.
+
+The last five only take islands that would otherwise be plain. Setting all five to 0 gives you back the islands a world made before they were added would have, so new chunks still line up with the old ones.
 
 ---
 

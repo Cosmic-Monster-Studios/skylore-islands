@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -39,6 +40,60 @@ class TerrainBenchTest {
             assertNotNull(l, IslandType.name(type));
             report(IslandType.name(type), l);
         }
+    }
+
+    /**
+     * Median ms of each once-per-island build of the five newer types, from cold: the shared builds are dropped and the
+     * config generation moved before every round, so each round works the shape and the lights out again.
+     */
+    @Test
+    void benchTypeBuilds() {
+        TerrainProbe.useSeed(TerrainProbe.SEED);
+        IslandLayout capsized = typed(IslandType.CAPSIZED);
+        IslandLayout honeycomb = typed(IslandType.HONEYCOMB);
+        IslandLayout fossil = typed(IslandType.FOSSIL);
+        IslandLayout rooted = typed(IslandType.ROOTED);
+        IslandLayout cascade = typed(IslandType.CASCADE);
+        build("capsized shape", capsized, () -> CapsizedIsland.heading(capsized));
+        build("honeycomb shape", honeycomb, () -> HoneycombIsland.shape(honeycomb));
+        build("honeycomb lights", honeycomb, () -> HoneycombIsland.lightSites(honeycomb));
+        build("fossil lights", fossil, () -> FossilIsland.lightSites(fossil));
+        build("rooted tree", rooted, () -> RootedIsland.shape(rooted));
+        build("cascade lights", cascade, () -> CascadeIsland.lightSites(cascade));
+    }
+
+    private static IslandLayout typed(int type) {
+        IslandLayout l = TerrainProbe.findLayout(i -> !i.mega && IslandType.of(i) == type, 60);
+        assertNotNull(l, IslandType.name(type));
+        return l;
+    }
+
+    private static void build(String name, IslandLayout l, Supplier<Object> work) {
+        int warmup = 2;
+        int rounds = 7;
+        long[] ns = new long[rounds];
+        for (int i = -warmup; i < rounds; i++) {
+            forgetBuilds(l);
+            long start = System.nanoTime();
+            Object result = work.get();
+            long elapsed = System.nanoTime() - start;
+            sink = result == null ? 0 : result.hashCode();
+            if (i >= 0) {
+                ns[i] = elapsed;
+            }
+        }
+        Arrays.sort(ns);
+        System.out.printf("BENCH build %s at %d,%d r=%d: median %.1f ms (min %.1f, max %.1f, %d rounds)%n",
+                name, l.centerX, l.centerZ, l.baseRadius, ns[rounds / 2] / 1e6, ns[0] / 1e6, ns[rounds - 1] / 1e6, rounds);
+    }
+
+    private static void forgetBuilds(IslandLayout l) {
+        SkyloreConfig.configChanged();
+        HoneycombIsland.forgetShared();
+        FossilIsland.forgetShared();
+        RootedIsland.forgetShapes();
+        CascadeIsland.forgetShared();
+        l.typeShape = null;
     }
 
     private static void report(String name, IslandLayout l) {
