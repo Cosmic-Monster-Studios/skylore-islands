@@ -45,6 +45,9 @@ class HoneycombIslandTest {
     @AfterEach
     void reset() {
         SkyloreConfig.clearTestOverride();
+        for (int type = IslandType.SHATTERED; type <= IslandType.LAST; type++) {
+            SkyloreConfig.setIslandTypeChanceOverride(type, null);
+        }
         TerrainProbe.useSeed(TerrainProbe.SEED);
     }
 
@@ -86,6 +89,8 @@ class HoneycombIslandTest {
 
     /** The interpolated terrain over a box round one island's body and tunnels, as TerrainProbe reads it. */
     static final class Terrain {
+        /** The box reaches this far under the altitude: past every belly and the deepest spire under it. */
+        private static final int BELOW = 190;
         final IslandLayout l;
         final HoneycombIsland.Shape s;
         final int minX;
@@ -111,7 +116,7 @@ class HoneycombIslandTest {
             minZ = Math.min(s.minZ, (int) c[1] - half) - 8;
             sizeX = Math.max(s.maxX, (int) c[0] + half) + 8 - minX;
             sizeZ = Math.max(s.maxZ, (int) c[1] + half) + 8 - minZ;
-            minY = Math.max(TerrainProbe.MIN_Y, Math.min(s.minY, l.altitude - 20) - 8);
+            minY = Math.max(TerrainProbe.MIN_Y, Math.min(s.minY, l.altitude - BELOW) - 8);
             sizeY = Math.min(TerrainProbe.MAX_Y - 1, Math.max(s.maxY, l.altitude + 64) + 8) - minY;
             cx0 = Math.floorDiv(minX, TerrainProbe.CELL_H) * TerrainProbe.CELL_H;
             cz0 = Math.floorDiv(minZ, TerrainProbe.CELL_H) * TerrainProbe.CELL_H;
@@ -212,27 +217,6 @@ class HoneycombIslandTest {
             return y > bottom(x, z);
         }
 
-        /**
-         * True when a straight line from (x, y, z) along x or z reaches a column with no rock in the box before any
-         * rock: the block is out on the island's side (under an overhang, say), not shut in.
-         */
-        boolean seesVoid(int x, int y, int z) {
-            int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-            for (int[] d : dirs) {
-                for (int k = 1; ; k++) {
-                    int px = x + d[0] * k;
-                    int pz = z + d[1] * k;
-                    if (px < minX || px >= minX + sizeX || pz < minZ || pz >= minZ + sizeZ || top(px, pz) == Integer.MIN_VALUE) {
-                        return true;
-                    }
-                    if (solid(px, y, pz)) {
-                        break;
-                    }
-                }
-            }
-            return false;
-        }
-
         /** True inside the island's designed body: on its outline, under its designed top and over its belly. */
         boolean inBody(int x, int y, int z) {
             double[] b = bodies.computeIfAbsent(((long) x << 32) ^ (z & 0xFFFFFFFFL), key -> body(x, z));
@@ -285,8 +269,10 @@ class HoneycombIslandTest {
     // ---- shape ---------------------------------------------------------------------------------------------------
 
     /**
-     * At points every 4 blocks along each tunnel, mouth and top opening, the 3x3 blocks round the axis across it are
-     * open in the interpolated terrain; tunnels are 6 to 8 blocks across, mouths 6 to 10.
+     * At points every 4 blocks along each tunnel, mouth and top opening, the opening across the axis is clear in the
+     * interpolated terrain for at least 5 blocks wide by 6 high (a shaft, near upright, 5 by 5 across). Tunnels and
+     * top openings have radius 4 to 5, mouths 4 to 6: between rows of density corners 8 blocks apart a section narrows
+     * linearly away from its axis's row, and it takes these radii to stay 5 wide 3 blocks off the axis.
      */
     @Test
     void tunnelsOpenAtBlockLevel() {
@@ -304,9 +290,9 @@ class HoneycombIslandTest {
                 }
                 double r = s.radius[i];
                 if (isMouth(s, i)) {
-                    assertTrue(r >= 3.0 && r <= 5.0, "mouth radius " + r + " on " + who(l));
+                    assertTrue(r >= 4.0 && r <= 6.0, "mouth radius " + r + " on " + who(l));
                 } else {
-                    assertTrue(r >= 3.0 && r <= 4.0, "tunnel radius " + r + " on " + who(l));
+                    assertTrue(r >= 4.0 && r <= 5.0, "tunnel or opening radius " + r + " on " + who(l));
                 }
                 double ux = s.bx[i] - s.ax[i];
                 double uy = s.by[i] - s.ay[i];
@@ -315,34 +301,25 @@ class HoneycombIslandTest {
                 ux /= len;
                 uy /= len;
                 uz /= len;
-                // Two directions across the axis.
-                double[] a = Math.abs(uy) > 0.9 ? new double[] {1, 0, 0} : new double[] {-uz, 0, ux};
-                double al = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-                a = new double[] {a[0] / al, a[1] / al, a[2] / al};
-                double[] b = {uy * a[2] - uz * a[1], uz * a[0] - ux * a[2], ux * a[1] - uy * a[0]};
                 double end = openingAlong(s, i);
                 for (double d = 0.0; d <= end; d += 4.0) {
                     double px = s.ax[i] + ux * d;
                     double py = s.ay[i] + uy * d;
                     double pz = s.az[i] + uz * d;
                     points++;
-                    for (int p = -1; p <= 1; p++) {
-                        for (int q = -1; q <= 1; q++) {
-                            int x = (int) Math.round(px + p * a[0] + q * b[0]);
-                            int y = (int) Math.round(py + p * a[1] + q * b[1]);
-                            int z = (int) Math.round(pz + p * a[2] + q * b[2]);
-                            if (t.inside(x, y, z) && t.solid(x, y, z)) {
-                                closed++;
-                                if (first == null) {
-                                    first = "kind " + kind + " r " + r + " at " + x + "," + y + "," + z;
-                                }
-                            }
+                    if (!clearAcross(t, px, py, pz, ux, uy, uz)) {
+                        closed++;
+                        if (first == null) {
+                            first = "kind " + kind + " r " + r + " at " + Math.round(px) + "," + Math.round(py) + ","
+                                    + Math.round(pz) + " d " + d + " of " + end + " u " + String.format("%.2f,%.2f,%.2f", ux, uy, uz)
+                                    + "\n" + section(t, px, py, pz, ux, uz);
                         }
                     }
                 }
             }
             if (closed > 0) {
-                bad.append(who(l)).append(": ").append(closed).append(" solid, first ").append(first).append('\n');
+                bad.append(who(l)).append(": ").append(closed).append(" points not clear 5 by 6, first ").append(first)
+                        .append('\n');
             }
         }
         assertTrue(points > 500, "points " + points);
@@ -350,8 +327,67 @@ class HoneycombIslandTest {
     }
 
     /**
-     * Each island has 24 to 40 mouths on its sides and underside, and from a few blocks inside each an air flood
-     * reaches a block outside the island (no rock over it or none under it) within 20 moves.
+     * True when the opening across unit axis (ux, uy, uz) at (px, py, pz) is clear: for a near upright axis 5 by 5
+     * blocks round it; otherwise 5 blocks wide across the axis by 6 blocks high, the axis in the middle two rows.
+     */
+    private static boolean clearAcross(Terrain t, double px, double py, double pz, double ux, double uy, double uz) {
+        int y0 = (int) Math.round(py);
+        if (Math.abs(uy) > 0.8) {
+            for (int w = -2; w <= 2; w++) {
+                for (int v = -2; v <= 2; v++) {
+                    if (closedAt(t, (int) Math.round(px) + w, y0, (int) Math.round(pz) + v)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        double al = Math.hypot(ux, uz);
+        double ax = -uz / al;
+        double az = ux / al;
+        for (int low : new int[] {-2, -3}) {
+            boolean clear = true;
+            for (int w = -2; w <= 2 && clear; w++) {
+                int x = (int) Math.round(px + w * ax);
+                int z = (int) Math.round(pz + w * az);
+                for (int h = low; h < low + 6 && clear; h++) {
+                    clear = !closedAt(t, x, y0 + h, z);
+                }
+            }
+            if (clear) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String section(Terrain t, double px, double py, double pz, double ux, double uz) {
+        double al = Math.hypot(ux, uz);
+        double ax = -uz / al;
+        double az = ux / al;
+        StringBuilder b = new StringBuilder();
+        int y0 = (int) Math.round(py);
+        for (int h = 6; h >= -6; h--) {
+            for (int w = -6; w <= 6; w++) {
+                b.append(closedAt(t, (int) Math.round(px + w * ax), y0 + h, (int) Math.round(pz + w * az)) ? '#' : '.');
+            }
+            b.append(" ").append(y0 + h).append('\n');
+        }
+        return b.toString();
+    }
+
+    private static boolean closedAt(Terrain t, int x, int y, int z) {
+        return t.inside(x, y, z) && t.solid(x, y, z);
+    }
+
+    /** Mouths whose openings lie this close count as one. */
+    private static final double SAME_OPENING = 8.0;
+
+    /**
+     * Each island has 24 to 40 distinct mouths (openings at least SAME_OPENING apart), and from 4 blocks inside each an
+     * air flood reaches a block outside the island's outline (off its outline or columns, over its designed top or
+     * under its designed belly) within 20 moves, by the mouth's own opening (within 8 blocks of it), not through a top
+     * opening or a neighbouring tunnel.
      */
     @Test
     void mouthsOpenToTheSides() {
@@ -359,12 +395,19 @@ class HoneycombIslandTest {
         for (IslandLayout l : sample()) {
             Terrain t = terrain(l);
             HoneycombIsland.Shape s = t.s;
-            int mouths = 0;
+            List<double[]> openings = new ArrayList<>();
             for (int i = 0; i < s.count; i++) {
                 if (!isMouth(s, i)) {
                     continue;
                 }
-                mouths++;
+                boolean same = false;
+                for (double[] o : openings) {
+                    same |= Math.sqrt(Math.pow(o[0] - s.ex[i], 2) + Math.pow(o[1] - s.ey[i], 2) + Math.pow(o[2] - s.ez[i], 2))
+                            < SAME_OPENING;
+                }
+                if (!same) {
+                    openings.add(new double[] {s.ex[i], s.ey[i], s.ez[i]});
+                }
                 double ux = s.bx[i] - s.ax[i];
                 double uy = s.by[i] - s.ay[i];
                 double uz = s.bz[i] - s.az[i];
@@ -373,19 +416,23 @@ class HoneycombIslandTest {
                 int sx = (int) Math.round(s.ax[i] + ux / len * d);
                 int sy = (int) Math.round(s.ay[i] + uy / len * d);
                 int sz = (int) Math.round(s.az[i] + uz / len * d);
-                if (!reachesOutside(t, sx, sy, sz, 20)) {
+                if (!reachesOutside(t, sx, sy, sz, 20, s.ex[i], s.ey[i], s.ez[i])) {
                     bad.append(who(l)).append(": mouth ").append(i).append(" kind ").append(s.kind[i]).append(" from ")
                             .append(sx).append(',').append(sy).append(',').append(sz).append('\n');
                 }
             }
-            if (mouths < 24 || mouths > 40) {
-                bad.append(who(l)).append(": ").append(mouths).append(" mouths\n");
+            if (openings.size() < 24 || openings.size() > 40) {
+                bad.append(who(l)).append(": ").append(openings.size()).append(" distinct mouths\n");
             }
         }
         assertTrue(bad.length() == 0, bad.toString());
     }
 
-    private static boolean reachesOutside(Terrain t, int sx, int sy, int sz, int moves) {
+    /**
+     * True when an air flood from (sx, sy, sz) reaches, within {@code moves} moves, a block outside the island's designed
+     * outline within 8 blocks of the opening at (ex, ey, ez).
+     */
+    private static boolean reachesOutside(Terrain t, int sx, int sy, int sz, int moves, double ex, double ey, double ez) {
         if (t.solid(sx, sy, sz)) {
             return false;
         }
@@ -395,7 +442,10 @@ class HoneycombIslandTest {
         seen.put(key(sx, sy, sz), 0);
         while (!queue.isEmpty()) {
             int[] p = queue.poll();
-            if (!t.roofed(p[0], p[1], p[2]) || !t.floored(p[0], p[1], p[2])) {
+            double dx = p[0] - ex;
+            double dy = p[1] - ey;
+            double dz = p[2] - ez;
+            if (!t.inBody(p[0], p[1], p[2]) && dx * dx + dy * dy + dz * dz <= 64.0) {
                 return true;
             }
             if (p[3] == moves) {
@@ -801,18 +851,36 @@ class HoneycombIslandTest {
 
     /**
      * Block light (as the geode test works it out: each light giving what vanilla's block gives, one less per move
-     * through open blocks) is at least 1 on every open block over rock that the tunnels reach inside the island and that
-     * is shut in (rock over it, and rock before the void every way across), sky light left out; also with a snow layer
-     * on every floor under open sky a light goes on. A lichen whose face is a honey block
-     * isn't counted (it can't hold on there in the game). No light shares a block with a nest or the cache.
+     * through open blocks) is at least 1 on every open block over rock that the tunnels reach inside the island's
+     * outline, the mouths and top openings included, sky light left out. A snow layer lies on every such floor under
+     * open sky, as a snowy biome lays it before the decoration: each light there still goes in and the floor is still
+     * lit. A lichen whose face is a honey block isn't counted (it can't hold on there in the game). No light shares a
+     * block with a nest or the cache.
      */
     @Test
     void tunnelsLit() {
         StringBuilder bad = new StringBuilder();
         StringBuilder counts = new StringBuilder();
+        int allSnowed = 0;
         for (IslandLayout l : sample()) {
             Terrain t = terrain(l);
             HoneycombIsland.Shape s = t.s;
+            BitSet tunnel = flood(t, starts(s), true);
+            // The floors the tunnels reach, and those under open sky, which carry a snow layer.
+            BitSet floors = new BitSet();
+            BitSet snow = new BitSet();
+            for (int idx = tunnel.nextSetBit(0); idx >= 0; idx = tunnel.nextSetBit(idx + 1)) {
+                int y = idx % t.sizeY + t.minY;
+                int col = idx / t.sizeY;
+                int x = col / t.sizeZ + t.minX;
+                int z = col % t.sizeZ + t.minZ;
+                if (t.solid(x, y - 1, z)) {
+                    floors.set(idx);
+                    if (!t.roofed(x, y, z)) {
+                        snow.set(idx);
+                    }
+                }
+            }
             int[] sites = HoneycombIsland.lightSites(l);
             Set<Long> blocked = new HashSet<>();
             int[] nests = HoneycombIsland.nestSites(l);
@@ -828,7 +896,7 @@ class HoneycombIslandTest {
             byte[] light = new byte[t.sizeX * t.sizeZ * t.sizeY];
             ArrayDeque<int[]> queue = new ArrayDeque<>();
             int placed = 0;
-            int snowed = 0;
+            int onSnow = 0;
             for (int k = 0; k < sites.length; k += DarkSpaceLights.LIGHT_STRIDE) {
                 int x = sites[k];
                 int y = sites[k + 1];
@@ -838,13 +906,13 @@ class HoneycombIslandTest {
                             .append(',').append(z).append('\n');
                 }
                 BlockState state = DarkSpaceLights.lightBlock(sites[k + 3]);
-                BlockState there = !t.roofed(x, y, z) && t.solid(x, y - 1, z) ? Blocks.SNOW.defaultBlockState()
-                        : Blocks.AIR.defaultBlockState();
-                snowed += there.is(Blocks.SNOW) ? 1 : 0;
+                boolean snowed = t.inside(x, y, z) && snow.get(t.index(x, y, z));
+                BlockState there = snowed ? Blocks.SNOW.defaultBlockState() : Blocks.AIR.defaultBlockState();
                 if (t.solid(x, y, z) || !DarkSpaceLights.lightFits(there) || !holds(l, t, state, x, y, z)) {
                     continue;
                 }
                 placed++;
+                onSnow += snowed ? 1 : 0;
                 int e = state.getLightEmission();
                 if (e > light[t.index(x, y, z)]) {
                     light[t.index(x, y, z)] = (byte) e;
@@ -861,6 +929,7 @@ class HoneycombIslandTest {
                     int x = p[0] + f[0];
                     int y = p[1] + f[1];
                     int z = p[2] + f[2];
+                    // A snow layer lets light through as air does.
                     if (!t.inside(x, y, z) || t.solid(x, y, z)) {
                         continue;
                     }
@@ -871,35 +940,36 @@ class HoneycombIslandTest {
                     }
                 }
             }
-            BitSet tunnel = flood(t, starts(s), true);
-            int floor = 0;
             int dark = 0;
+            int darkSnow = 0;
             String first = null;
-            for (int idx = tunnel.nextSetBit(0); idx >= 0; idx = tunnel.nextSetBit(idx + 1)) {
-                int y = idx % t.sizeY + t.minY;
-                int col = idx / t.sizeY;
-                int x = col / t.sizeZ + t.minX;
-                int z = col % t.sizeZ + t.minZ;
-                if (!t.solid(x, y - 1, z) || !t.roofed(x, y, z) || t.seesVoid(x, y, z)) {
+            for (int idx = floors.nextSetBit(0); idx >= 0; idx = floors.nextSetBit(idx + 1)) {
+                if (light[idx] >= 1) {
                     continue;
                 }
-                floor++;
-                if (light[idx] < 1) {
-                    dark++;
-                    if (first == null) {
-                        int[] near = s.near(x, z);
-                        first = x + "," + y + "," + z + " wall " + String.format("%.2f", s.wallDistance(near, near.length, true, x, y, z))
-                                + " roofed " + t.roofed(x, y, z);
-                    }
+                dark++;
+                darkSnow += snow.get(idx) ? 1 : 0;
+                if (first == null) {
+                    int y = idx % t.sizeY + t.minY;
+                    int col = idx / t.sizeY;
+                    int x = col / t.sizeZ + t.minX;
+                    int z = col % t.sizeZ + t.minZ;
+                    int[] near = s.near(x, z);
+                    first = x + "," + y + "," + z + " wall "
+                            + String.format("%.2f", s.wallDistance(near, near.length, true, x, y, z)) + " snow " + snow.get(idx);
                 }
             }
-            counts.append(who(l)).append(": floor ").append(floor).append(" lights ").append(placed).append(" of ")
-                    .append(sites.length / 4).append(" (").append(snowed).append(" under open sky)\n");
+            int floor = floors.cardinality();
+            allSnowed += snow.cardinality();
+            counts.append(who(l)).append(": floor ").append(floor).append(" (").append(snow.cardinality())
+                    .append(" under open sky) lights ").append(placed).append(" of ").append(sites.length / 4)
+                    .append(" (").append(onSnow).append(" on snow)\n");
             if (floor < 500 || dark > 0) {
-                bad.append(who(l)).append(": ").append(dark).append(" dark of ").append(floor).append(", first ").append(first)
-                        .append('\n');
+                bad.append(who(l)).append(": ").append(dark).append(" dark of ").append(floor).append(" (").append(darkSnow)
+                        .append(" under snow), first ").append(first).append('\n');
             }
         }
+        assertTrue(allSnowed > 200, "floors under open sky " + allSnowed);
         assertTrue(bad.length() == 0, bad + "counts:\n" + counts);
     }
 
@@ -920,5 +990,184 @@ class HoneycombIslandTest {
             }
         }
         return true;
+    }
+
+    // ---- crumbs and the light box ---------------------------------------------------------------------------------
+
+    /** Loose pieces the honeycomb islands may show whatever the ordinary ones do. */
+    private static final int LOOSE_ALLOWANCE = 3;
+
+    /**
+     * Every solid block within 6 blocks of the outline, and round every mouth's opening, is joined through solid blocks
+     * to the island's core: tunnels and mouths cut nothing loose to float. The warp's wavering outline leaves the odd
+     * loose block on any island, so the honeycomb islands may show as many loose pieces as the same islands do with
+     * every type's chance at 0 (counted over the same places, mouth openings included), or a small allowance.
+     */
+    @Test
+    void noLooseBlocksOffRimsOrMouths() {
+        List<String> honeycombLoose = new ArrayList<>();
+        for (IslandLayout l : sample()) {
+            honeycombLoose.addAll(loosePieces(terrain(l), true));
+        }
+        for (int type = IslandType.SHATTERED; type <= IslandType.LAST; type++) {
+            SkyloreConfig.setIslandTypeChanceOverride(type, 0);
+        }
+        List<String> ordinaryLoose = new ArrayList<>();
+        for (IslandLayout h : sample()) {
+            IslandLayout l = TerrainProbe.layoutOfCell(h.cellX, h.cellZ);
+            assertEquals(IslandType.NONE, IslandType.of(l), who(l));
+            ordinaryLoose.addAll(loosePieces(new Terrain(l), true));
+        }
+        assertTrue(honeycombLoose.size() <= Math.max(ordinaryLoose.size(), LOOSE_ALLOWANCE), "loose pieces over "
+                + SAMPLE + " islands: honeycomb " + honeycombLoose + ", the same islands ordinary " + ordinaryLoose);
+    }
+
+    /**
+     * The loose pieces of the island in {@code t}: groups of solid blocks not joined through solid blocks to its core
+     * (the columns round its centre and round each satellite's and islet's centre), each touching a block of its own
+     * columns within 6 blocks of its outline or, with {@code mouths}, within a mouth's patch of where it opens.
+     */
+    private static List<String> loosePieces(Terrain t, boolean mouths) {
+        IslandLayout l = t.l;
+        HoneycombIsland.Shape s = t.s;
+        BitSet joined = new BitSet();
+        int[] stack = new int[1 << 16];
+        int top = 0;
+        // Each core as {x, z, reach}: the body's middle, and each satellite's and islet's half way out.
+        List<long[]> cores = new ArrayList<>();
+        long[] middle = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+        cores.add(new long[] {middle[0], middle[1], 2});
+        for (int o = 0; o < l.satellites.length; o += com.skylore.islands.worldgen.IslandLayout.SATELLITE_STRIDE) {
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.satellites[o], l.satellites[o + 1]);
+            cores.add(new long[] {c[0], c[1], Math.max(2, (long) (l.satellites[o + 2] / 2))});
+        }
+        for (int o = 0; o < l.islets.length; o += com.skylore.islands.worldgen.IslandLayout.ISLET_STRIDE) {
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.islets[o], l.islets[o + 1]);
+            cores.add(new long[] {c[0], c[1], Math.max(2, (long) (l.islets[o + 2] / 2))});
+        }
+        for (long[] c : cores) {
+            for (int x = (int) (c[0] - c[2]); x <= c[0] + c[2]; x++) {
+                for (int z = (int) (c[1] - c[2]); z <= c[1] + c[2]; z++) {
+                    for (int y = t.minY; y < t.minY + t.sizeY; y++) {
+                        if (t.inside(x, y, z) && t.solid(x, y, z) && !joined.get(t.index(x, y, z))) {
+                            joined.set(t.index(x, y, z));
+                            if (top == stack.length) {
+                                stack = java.util.Arrays.copyOf(stack, top * 2);
+                            }
+                            stack[top++] = t.index(x, y, z);
+                        }
+                    }
+                }
+            }
+        }
+        top = spread(t, joined, stack, top);
+        List<String> out = new ArrayList<>();
+        BitSet counted = new BitSet();
+        for (int x = t.minX; x < t.minX + t.sizeX; x++) {
+            for (int z = t.minZ; z < t.minZ + t.sizeZ; z++) {
+                boolean rim = Math.abs(rimDistance(l, x, z)) <= 6.0;
+                if (!rim && !mouths || !HoneycombIsland.ownColumn(l, x, z)) {
+                    continue;
+                }
+                for (int y = t.minY; y < t.minY + t.sizeY; y++) {
+                    if (!t.solid(x, y, z)) {
+                        continue;
+                    }
+                    int idx = t.index(x, y, z);
+                    if (joined.get(idx) || counted.get(idx) || !rim && !nearOpening(s, x, y, z)) {
+                        continue;
+                    }
+                    // A piece of its own: mark it all, count it once.
+                    int before = counted.cardinality();
+                    counted.set(idx);
+                    stack[0] = idx;
+                    spread(t, counted, stack, 1);
+                    out.add(x + "," + y + "," + z + " on " + who(l) + (rim ? " rim" : " mouth") + " size " + (counted.cardinality() - before) + " dy " + (y - l.altitude) + " rimd "
+                            + String.format("%.1f", rimDistance(l, x, z)) + nearest(s, x, y, z));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Marks in {@code seen} every solid block joined to the {@code top} blocks on {@code stack}. */
+    private static int spread(Terrain t, BitSet seen, int[] stack, int top) {
+        int[] work = stack;
+        while (top > 0) {
+            int idx = work[--top];
+            int y = idx % t.sizeY + t.minY;
+            int col = idx / t.sizeY;
+            int x = col / t.sizeZ + t.minX;
+            int z = col % t.sizeZ + t.minZ;
+            for (int[] f : FACES) {
+                int nx = x + f[0];
+                int ny = y + f[1];
+                int nz = z + f[2];
+                if (!t.inside(nx, ny, nz)) {
+                    continue;
+                }
+                int j = t.index(nx, ny, nz);
+                if (seen.get(j) || !t.solid(nx, ny, nz)) {
+                    continue;
+                }
+                seen.set(j);
+                if (top == work.length) {
+                    work = java.util.Arrays.copyOf(work, top * 2);
+                }
+                work[top++] = j;
+            }
+        }
+        return 0;
+    }
+
+    /** Warped blocks in from the outline to block column (x, z) (negative out past it). */
+    private static double rimDistance(IslandLayout l, int x, int z) {
+        double dx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z) - l.centerX;
+        double dz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z) - l.centerZ;
+        double eff = Volcano.effectiveRadius(l, Math.atan2(dz, dx));
+        return eff - Math.hypot(dx, dz);
+    }
+
+    private static String nearest(HoneycombIsland.Shape s, int x, int y, int z) {
+        int best = -1;
+        double bd = 1e9;
+        for (int i = 0; i < s.count; i++) {
+            double d = s.axisDistance(i, x, y, z) - s.radius[i];
+            if (d < bd) {
+                bd = d;
+                best = i;
+            }
+        }
+        return " nearest seg " + best + " kind " + (best < 0 ? -1 : s.kind[best]) + " wall " + String.format("%.1f", bd);
+    }
+
+    /** True within a mouth's patch (plus 2) of where it opens. */
+    private static boolean nearOpening(HoneycombIsland.Shape s, int x, int y, int z) {
+        for (int i : s.near(x, z)) {
+            if (isMouth(s, i)) {
+                double reach = s.patch[i] + 2.0;
+                double dx = x - s.ex[i];
+                double dy = y - s.ey[i];
+                double dz = z - s.ez[i];
+                if (dx * dx + dy * dy + dz * dz <= reach * reach) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * An island whose light box would pass the most blocks a build may hold gets no lights, nests or cache: never a
+     * thrown exception in the middle of worldgen.
+     */
+    @Test
+    void oversizedLightBoxGivesNoLightsRatherThanFailing() {
+        IslandLayout l = sample().get(0);
+        HoneycombIsland.Decor d = HoneycombIsland.decorWithin(l, 100_000L);
+        assertEquals(0, d.lights.length);
+        assertEquals(0, d.nests.length);
+        assertEquals(0, d.cache.length);
+        assertTrue(HoneycombIsland.lightSites(l).length > 0, "the island's own box fits");
     }
 }

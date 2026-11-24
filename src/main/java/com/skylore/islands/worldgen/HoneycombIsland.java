@@ -32,33 +32,61 @@ public final class HoneycombIsland {
     /** Pockets stand within this share of the outline out from the centre. */
     private static final double NODE_NORM = 0.7;
     /** A pocket's centre stands at least this far under the designed top. */
-    private static final double NODE_UNDER_TOP = 12.0;
+    private static final double NODE_UNDER_TOP = 17.0;
     /** A pocket's centre stands no deeper than this share of the belly under the altitude, nor NODE_MAX_DEPTH. */
     private static final double NODE_BELLY_SHARE = 0.5;
     private static final double NODE_MAX_DEPTH = 40.0;
     private static final int NODE_TRIES = 800;
     /** Pocket radius: POCKET_MIN or POCKET_MIN + 1. */
-    private static final double POCKET_MIN = 4.0;
+    private static final double POCKET_MIN = 5.0;
 
     /** The chamber: radius CHAMBER_MIN to CHAMBER_MIN + 2 across its floor, which is flat, its top block this over the altitude. */
     private static final int CHAMBER_MIN = 7;
     static final int CHAMBER_FLOOR_DY = 2;
     private static final double CHAMBER_DOME = 7.0;
 
-    /** Tunnel radius: TUBE_MIN or TUBE_MIN + 1; a sloping tunnel always the larger. */
-    private static final double TUBE_MIN = 3.0;
-    /** Mouth radius: MOUTH_MIN to MOUTH_MIN + 2; a sloping mouth at least MOUTH_MIN + 1. */
-    private static final double MOUTH_MIN = 3.0;
+    /**
+     * Tunnel radius. Between two rows of density corners 8 blocks apart a tunnel's section narrows linearly from the
+     * row its axis is on (or widens towards the middle of one it crosses), so it takes this radius to stay 5 blocks
+     * wide 3 blocks off its axis.
+     */
+    private static final double TUBE_RADIUS = 5.0;
+    /** Top opening radius: OPENING_MIN or OPENING_MIN + 1; an upright shaft is as wide as it is designed. */
+    private static final double OPENING_MIN = 4.0;
+    /**
+     * Mouth radius: MOUTH_MIN + 1 or MOUTH_MIN + 2. A level mouth's section narrows linearly from its axis's row of
+     * density corners to the rows 8 blocks over and under it, so it needs the larger radii to stay 5 wide 3 blocks off
+     * its axis.
+     */
+    private static final double MOUTH_MIN = 4.0;
     /** Mouths per island: MOUTHS_MIN to MOUTHS_MIN + MOUTHS_SPREAD - 1. */
     private static final int MOUTHS_MIN = 24;
     private static final int MOUTHS_SPREAD = 17;
+    /** Mouths are tried this many times over their number, each kept only where it opens apart from the others. */
+    private static final int MOUTH_TRIES = 64;
+    /** A mouth heads out from its pocket within half this many radians either side of straight out from the middle. */
+    private static final double MOUTH_SPREAD = 2.4;
+    /** A side mouth falls this much per block outward, up to SIDE_FALL_MIN + SIDE_FALL_SPREAD. */
+    private static final double SIDE_FALL_MIN = 0.15;
+    private static final double SIDE_FALL_SPREAD = 0.45;
+    /** A side mouth's roof stays this far under the designed top. */
+    private static final double TOP_KEPT_ROCK = 2.0;
+    /** A mouth opening through the belly keeps this far past its radius from any stalactite spire. */
+    private static final double SPIRE_CLEAR = 3.0;
+    /** Rock left between the openings of two mouths, at least. */
+    private static final double MOUTH_GAP = 4.0;
     /** Underside mouths leave from pockets at least this far out (normDist), where the belly is thin. */
     private static final double UNDER_FROM_NORM = 0.4;
     /** Openings through the top: TOPS_MIN to TOPS_MIN + TOPS_SPREAD - 1. */
     private static final int TOPS_MIN = 2;
     private static final int TOPS_SPREAD = 3;
-    /** A mouth or opening runs this far past the designed surface. */
+    /** A top opening runs this far past the designed surface. */
     private static final double PAST_SURFACE = 3.0;
+    /**
+     * A mouth runs this far past the designed surface: past the belly's detail noise, which can stand 5.5 blocks under
+     * the designed belly, so no bump of it is left as a loose ring round the opening.
+     */
+    private static final double MOUTH_PAST_SURFACE = IslandVolume.DETAIL_NOISE + 4.0;
     private static final int MAX_MOUTH_LENGTH = 200;
     /** The amber patch round a mouth: PATCH_MIN to PATCH_MIN + 3 blocks from where it opens. */
     private static final double PATCH_MIN = 6.0;
@@ -69,6 +97,8 @@ public final class HoneycombIsland {
      */
     private static final double SOFT = 4.0;
     private static final double CARVE_REACH = 5.0;
+    /** Rock thinner than about this many blocks between two tunnels opens up (see {@link Tubes#carveAt}). */
+    private static final double MERGE = 4.0;
     /** The chamber's floor and roof softness, as a geode chamber's: the floor lands on its designed block. */
     private static final double FLOOR_SOFT = 16.0;
     private static final double ROOF_SOFT = 8.0;
@@ -82,7 +112,7 @@ public final class HoneycombIsland {
     private static final int PATCH_YELLOW = 15;
     private static final int PATCH_ORANGE = 15;
     /** The flood for the lights takes open blocks this far past a tunnel's or the chamber's designed wall. */
-    private static final double LIGHT_REACH = 4.0;
+    private static final double LIGHT_REACH = 6.0;
     /**
      * Heights count at this share of a block in a tunnel's distance from its axis: density corners are 8 blocks apart
      * up, and a tunnel whose axis runs midway between two rows would otherwise be cut off there by the interpolation.
@@ -215,15 +245,9 @@ public final class HoneycombIsland {
             for (int i = 0; i < links.length; i += 2) {
                 int a = links[i];
                 int b = links[i + 1];
-                long lh = mix(h ^ (long) a * 0x9E3779B97F4A7C15L ^ (long) b * 0xC2B2AE3D27D4EB4FL);
-                double rad = TUBE_MIN + (lh & 1);
+                double rad = TUBE_RADIUS;
                 double[] pa = endOf(a, b, rad);
                 double[] pb = endOf(b, a, rad);
-                if (pa[1] != pb[1]) {
-                    rad = TUBE_MIN + 1.0;
-                    pa = endOf(a, b, rad);
-                    pb = endOf(b, a, rad);
-                }
                 s.add(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2], rad, TUNNEL);
             }
             for (int i = 1; i < nodes; i++) {
@@ -240,36 +264,50 @@ public final class HoneycombIsland {
                 norm[i] = body == null ? 1.0 : body[0];
             }
             Arrays.sort(outer, (p, q) -> Double.compare(norm[q], norm[p]));
-            int sources = Math.max(1, Math.min(outer.length, (int) Math.ceil(outer.length * 0.6)));
+            int sources = outer.length;
             long m = mix(h ^ 0x1F83D9ABFB41BD6BL);
             int mouths = MOUTHS_MIN + (int) Math.floorMod(m, (long) MOUTHS_SPREAD);
-            for (int k = 0, made = 0; k < mouths * 3 && made < mouths && outer.length > 0; k++) {
+            for (int k = 0, made = 0; k < mouths * MOUTH_TRIES && made < mouths && outer.length > 0; k++) {
                 m = m * 6364136223846793005L + 1442695040888963407L;
                 int i = outer[k % sources];
                 double out = Math.atan2(nodeZ[i] - chamberZ, nodeX[i] - chamberX);
-                double heading = out + (((m >>> 20) & 0xFFFF) / 65536.0 - 0.5) * 1.6;
+                double heading = out + (((m >>> 20) & 0xFFFF) / 65536.0 - 0.5) * MOUTH_SPREAD;
                 boolean under = k % 3 == 2 && norm[i] >= UNDER_FROM_NORM;
                 double dx = Math.cos(heading);
                 double dz = Math.sin(heading);
-                double dy = 0.0;
-                double rad = MOUTH_MIN + Math.floorMod(m >>> 40, 3L);
+                double rad = MOUTH_MIN + 1.0 + Math.floorMod(m >>> 40, 2L);
+                // A side mouth falls gently outward, so it opens through the side or the belly, not along the top.
+                double fall = SIDE_FALL_MIN + ((m >>> 44) & 0xFF) / 255.0 * SIDE_FALL_SPREAD;
+                double flat = 1.0 / Math.sqrt(1.0 + fall * fall);
+                dx *= flat;
+                dz *= flat;
+                double dy = -fall * flat;
                 if (under) {
+                    dx = Math.cos(heading);
+                    dz = Math.sin(heading);
                     double lean = ((m >>> 52) & 0xFF) / 255.0 * 0.6;
                     double len = Math.sqrt(1.0 + lean * lean);
                     dx *= lean / len;
                     dz *= lean / len;
                     dy = -1.0 / len;
-                    rad = Math.max(rad, MOUTH_MIN + 1.0);
                 }
                 double exit = exitAlong(l, nodeX[i], nodeY[i], nodeZ[i], dx, dy, dz);
                 if (exit < 0.0) {
                     continue;
                 }
-                double end = exit + PAST_SURFACE;
+                if (!under && !underTheTop(l, nodeX[i], nodeY[i], nodeZ[i], dx, dy, dz, exit, rad)) {
+                    continue;
+                }
+                double ox = nodeX[i] + dx * exit;
+                double oy = nodeY[i] + dy * exit;
+                double oz = nodeZ[i] + dz * exit;
+                if (!apartFromMouths(s, ox, oy, oz, rad) || oy < l.altitude && nearSpire(l, ox, oz, rad + SPIRE_CLEAR)) {
+                    continue;
+                }
+                double end = exit + MOUTH_PAST_SURFACE;
                 int at = s.add(nodeX[i], nodeY[i], nodeZ[i], nodeX[i] + dx * end, nodeY[i] + dy * end, nodeZ[i] + dz * end,
                         rad, under ? UNDER_MOUTH : SIDE_MOUTH);
-                s.exit(at, nodeX[i] + dx * exit, nodeY[i] + dy * exit, nodeZ[i] + dz * exit,
-                        PATCH_MIN + Math.floorMod(m >>> 56, 4L));
+                s.exit(at, ox, oy, oz, PATCH_MIN + Math.floorMod(m >>> 56, 4L));
                 made++;
             }
 
@@ -286,7 +324,7 @@ public final class HoneycombIsland {
                 if (exit < 0.0) {
                     continue;
                 }
-                double rad = TUBE_MIN + (mix(h ^ i * 0x2545F4914F6CDD1DL) & 1);
+                double rad = OPENING_MIN + (mix(h ^ i * 0x2545F4914F6CDD1DL) & 1);
                 s.add(nodeX[i], nodeY[i], nodeZ[i], nodeX[i], nodeY[i] + exit + PAST_SURFACE, nodeZ[i], rad, TOP_OPENING);
             }
 
@@ -390,17 +428,7 @@ public final class HoneycombIsland {
          * than it is wide, so it stays open wherever its axis falls between two rows of density corners.
          */
         double axisDistance(int i, double x, double y, double z) {
-            double ux = bx[i] - ax[i];
-            double uy = (by[i] - ay[i]) * VERTICAL;
-            double uz = bz[i] - az[i];
-            double py = (y - ay[i]) * VERTICAL;
-            double len2 = ux * ux + uy * uy + uz * uz;
-            double t = len2 <= 0.0 ? 0.0 : ((x - ax[i]) * ux + py * uy + (z - az[i]) * uz) / len2;
-            t = Math.max(0.0, Math.min(1.0, t));
-            double dx = x - ax[i] - t * ux;
-            double dy = py - t * uy;
-            double dz = z - az[i] - t * uz;
-            return Math.sqrt(dx * dx + dy * dy + dz * dz);
+            return HoneycombIsland.axisDistance(ax[i], ay[i], az[i], bx[i], by[i], bz[i], x, y, z);
         }
 
         /** Horizontal blocks from column (x, z) to segment {@code i}'s axis as seen from above. */
@@ -452,6 +480,45 @@ public final class HoneycombIsland {
     }
 
     private static final int[] NONE = new int[0];
+
+    /**
+     * Blocks from (x, y, z) to the axis from (ax, ay, az) to (bx, by, bz), heights counted at VERTICAL of a block: a
+     * tunnel is taller than it is wide, so it stays open wherever its axis falls between two rows of density corners.
+     */
+    private static double axisDistance(double ax, double ay, double az, double bx, double by, double bz, double x,
+            double y, double z) {
+        double ux = bx - ax;
+        double uy = (by - ay) * VERTICAL;
+        double uz = bz - az;
+        double py = (y - ay) * VERTICAL;
+        double len2 = ux * ux + uy * uy + uz * uz;
+        double t = len2 <= 0.0 ? 0.0 : ((x - ax) * ux + py * uy + (z - az) * uz) / len2;
+        t = Math.max(0.0, Math.min(1.0, t));
+        double dx = x - ax - t * ux;
+        double dy = py - t * uy;
+        double dz = z - az - t * uz;
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /**
+     * True when a mouth of radius {@code rad} opening at (x, y, z) leaves MOUTH_GAP blocks of rock between its opening
+     * and every other mouth's: each is an opening of its own.
+     */
+    private static boolean apartFromMouths(Segments s, double x, double y, double z, double rad) {
+        for (int i = 0; i < s.n; i++) {
+            if (s.kind[i] != SIDE_MOUTH && s.kind[i] != UNDER_MOUTH) {
+                continue;
+            }
+            double dx = x - s.ex[i];
+            double dy = (y - s.ey[i]) * VERTICAL;
+            double dz = z - s.ez[i];
+            double apart = rad + s.radius[i] + MOUTH_GAP;
+            if (dx * dx + dy * dy + dz * dz < apart * apart) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     /** A growing list of segments while the shape is built. */
     private static final class Segments {
@@ -610,6 +677,46 @@ public final class HoneycombIsland {
      * Blocks along unit direction (dx, dy, dz) from (x, y, z) to where the designed body ends (off the outline, over
      * the top or under the belly), -1 when it doesn't within MAX_MOUTH_LENGTH.
      */
+    /**
+     * True when a side mouth of radius {@code rad} from (x, y, z) along (dx, dy, dz) opens through the side or the
+     * belly at {@code exit} blocks, its roof staying TOP_KEPT_ROCK under the designed top all the way: it cuts no
+     * trench along the top, and leaves no thin lip of rim over its opening to break off.
+     */
+    private static boolean underTheTop(IslandLayout l, double x, double y, double z, double dx, double dy, double dz,
+            double exit, double rad) {
+        double roof = rad / VERTICAL + TOP_KEPT_ROCK;
+        for (int k = 0; k <= exit; k++) {
+            double[] body = designedBody(l, (int) Math.round(x + dx * k), (int) Math.round(z + dz * k));
+            if (body == null) {
+                return true;
+            }
+            double py = y + dy * k - l.altitude;
+            if (py + roof > body[1]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * True when a stalactite spire hangs under the belly within {@code reach} blocks of column (x, z): a mouth opening
+     * through the belly there would cut the spire loose.
+     */
+    private static boolean nearSpire(IslandLayout l, double x, double z, double reach) {
+        if (!com.skylore.islands.worldgen.IslandLayout.isLargeLand(l)) {
+            return false;
+        }
+        for (double dx = -reach; dx <= reach; dx += 2.0) {
+            for (double dz = -reach; dz <= reach; dz += 2.0) {
+                if (dx * dx + dz * dz <= reach * reach
+                        && IslandVolume.spireDepth((int) Math.round(x + dx), (int) Math.round(z + dz), 1.0, 0.0) > 0.0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static double exitAlong(IslandLayout l, double x, double y, double z, double dx, double dy, double dz) {
         for (int k = 1; k <= MAX_MOUTH_LENGTH; k++) {
             int px = (int) Math.round(x + dx * k);
@@ -689,16 +796,40 @@ public final class HoneycombIsland {
             reachTopDy = high - s.altitude;
         }
 
+        /**
+         * The lowest of the tunnels' and the chamber's carves, blended where two come within MERGE blocks of each
+         * other: a wall between them thinner than that opens up rather than standing as a thin rib, which the
+         * interpolation would leave broken into loose crumbs.
+         */
         @Override
         public double carveAt(double dy) {
             double y = s.altitude + dy;
             double best = chamber ? s.chamberCarve(x, y, z) : Double.POSITIVE_INFINITY;
             for (int k = 0; k < n; k++) {
                 int i = segments[k];
-                best = Math.min(best, (s.axisDistance(i, x, y, z) - s.radius[i]) / SOFT);
+                best = blend(best, (s.axisDistance(i, x, y, z) - s.radius[i]) / SOFT);
             }
             return Math.max(-1.0, best);
         }
+
+        /**
+         * The body's density with the tunnels cut in, blended as the tunnels are among themselves: a skin of rock thinner
+         * than about MERGE blocks between a tunnel and the island's own surface opens up too, rather than leaving a
+         * corner barely over zero among carved ones as a loose crumb.
+         */
+        @Override
+        public double cut(double body, double dy) {
+            return blend(body, carveAt(dy));
+        }
+    }
+
+    /** Carves within this much (in density) of each other blend, MERGE blocks of wall at the carve's softness. */
+    private static final double BLEND = MERGE / SOFT;
+
+    /** The lower of two carves, lowered further where they are within BLEND of each other (a smooth minimum). */
+    private static double blend(double a, double b) {
+        double h = Math.max(BLEND - Math.abs(a - b), 0.0) / BLEND;
+        return Math.min(a, b) - h * h * BLEND * 0.25;
     }
 
     /** The tunnels whose carve reaches body column (x, z) of {@code l}, or null for a column they leave whole. */
@@ -859,8 +990,16 @@ public final class HoneycombIsland {
     }
 
     private static Decor buildDecor(IslandLayout l) {
+        return decorWithin(l, DarkSpaceLights.MAX_BLOCKS);
+    }
+
+    /**
+     * The decor of {@code l} found over a light box of at most {@code maxBlocks} blocks: an island whose tunnels need a
+     * larger one gets no nests, cache or lights rather than a failed chunk.
+     */
+    static Decor decorWithin(IslandLayout l, long maxBlocks) {
         DECOR_BUILDS.incrementAndGet();
-        Lights g = Lights.of(l, shape(l));
+        Lights g = Lights.of(l, shape(l), maxBlocks);
         int[] nests = g.findNests();
         int[] cache = g.findCache();
         for (int i = 0; i < nests.length; i += 4) {
@@ -917,14 +1056,15 @@ public final class HoneycombIsland {
         /** Per column of the box: 0 not yet asked, 1 the island's own, 2 not. */
         private final byte[] own;
 
-        private Lights(IslandLayout l, Shape s, int minX, int minZ, int sizeX, int sizeZ, int minY, int sizeY) {
-            super(l, minX, minZ, sizeX, sizeZ, minY, sizeY);
+        private Lights(IslandLayout l, Shape s, int minX, int minZ, int sizeX, int sizeZ, int minY, int sizeY,
+                long maxBlocks) {
+            super(l, minX, minZ, sizeX, sizeZ, minY, sizeY, maxBlocks);
             this.s = s;
             own = new byte[sizeX * sizeZ];
         }
 
         /** The engine over the tunnels' and the chamber's bounds, four blocks round, on the terrain's corner columns. */
-        static Lights of(IslandLayout l, Shape s) {
+        static Lights of(IslandLayout l, Shape s, long maxBlocks) {
             int minX = Math.floorDiv(s.minX - 4, CELL_H) * CELL_H;
             int minZ = Math.floorDiv(s.minZ - 4, CELL_H) * CELL_H;
             int maxX = Math.floorDiv(s.maxX + 4 + CELL_H, CELL_H) * CELL_H;
@@ -932,7 +1072,7 @@ public final class HoneycombIsland {
             int minY = s.minY - 4;
             int maxY = Math.min(SkyloreConfig.maxIslandAltitude() + com.skylore.islands.worldgen.IslandLayout.Y_PAD_ABOVE,
                     s.maxY + 4);
-            return new Lights(l, s, minX, minZ, maxX - minX, maxZ - minZ, minY, maxY - minY + 1);
+            return new Lights(l, s, minX, minZ, maxX - minX, maxZ - minZ, minY, maxY - minY + 1, maxBlocks);
         }
 
         private boolean own(int x, int z) {

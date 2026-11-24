@@ -30,7 +30,7 @@ public abstract class DarkSpaceLights {
     static final int CELL_H = 4;
     static final int CELL_V = 8;
     /** The most blocks a box may hold: a build holds under 1.7 bytes a block. */
-    private static final long MAX_BLOCKS = 32L << 20;
+    static final long MAX_BLOCKS = 32L << 20;
 
     /** Light glow lichen and an amethyst cluster give. */
     private static final int LICHEN_LIGHT = 7;
@@ -91,11 +91,22 @@ public abstract class DarkSpaceLights {
 
     /**
      * Works out the terrain corners over the box of blocks {@code minX..minX + sizeX - 1} across x (and the same for z
-     * and y). The box's sides are multiples of the corner spacing across. Refuses a box of over 32M blocks.
+     * and y). The box's sides are multiples of the corner spacing across. A box of over 32M blocks is left empty, so
+     * the space gets no lights rather than holding more memory than a build may.
      */
     DarkSpaceLights(IslandLayout l, int minX, int minZ, int sizeX, int sizeZ, int minY, int sizeY) {
-        if ((long) sizeX * sizeZ * sizeY > MAX_BLOCKS) {
-            throw new IllegalArgumentException("dark space box " + sizeX + "x" + sizeZ + "x" + sizeY + " is too large");
+        this(l, minX, minZ, sizeX, sizeZ, minY, sizeY, MAX_BLOCKS);
+    }
+
+    /**
+     * As the other constructor, with a box of over {@code maxBlocks} blocks left empty: nothing is inside it, so no
+     * start opens and there are no lights.
+     */
+    DarkSpaceLights(IslandLayout l, int minX, int minZ, int sizeX, int sizeZ, int minY, int sizeY, long maxBlocks) {
+        if ((long) sizeX * sizeZ * sizeY > maxBlocks) {
+            sizeX = 0;
+            sizeZ = 0;
+            sizeY = 0;
         }
         this.l = l;
         this.minX = minX;
