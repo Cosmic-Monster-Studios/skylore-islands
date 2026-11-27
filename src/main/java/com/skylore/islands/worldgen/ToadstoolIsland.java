@@ -17,7 +17,8 @@ import net.minecraft.world.level.block.state.BlockState;
  * the gills are measured from the stalk's centre column, the lip in from the outline ({@link OutlineGrid}). Everything
  * derived from the outline is worked out once per island ({@link Shape}). The terrain reads the top from {@link #top}
  * (through {@link IslandSurface#baseTop}) and the cap, stalk and bulb from {@link #shapeColumn}; the surface paint
- * reads the blocks from {@link #capColumn}.
+ * reads the blocks from {@link #capColumn}; the decoration stands invisible lights round the stalk and the bulb
+ * ({@link #lightAt}), since no sky light reaches under the cap.
  *
  * <p>Everything here is a pure function of the layout and the block position.
  */
@@ -109,6 +110,39 @@ public final class ToadstoolIsland {
     private static final int FOOT_SLACK = 2;
     /** Paint leaves this many layers of the top as the surface laid them. */
     static final int KEPT_TOP_LAYERS = 3;
+
+    /**
+     * No sky light reaches under the cap, so invisible light blocks stand in the air round the stalk and the bulb:
+     * rings LIGHT_RISE blocks apart up the stalk from the bulb's lowest block, each ring's lights about LIGHT_ARC
+     * blocks apart round it and every other ring turned half a spacing, LIGHT_OUT blocks out from the stalk's wall, or
+     * BULB_LIGHT_OUT out from the bulb's face at the ring's height. Under the cap one more ring stands LIGHT_UNDER
+     * blocks under the underside at the wall, clear of its filled corner, and an eave ring EAVE_UNDER under it EAVE_OUT
+     * out from the wall, past the corner, for the underside near the stalk; both under the deepest the underside can
+     * stand over their column, so where the lip's slope comes near the stalk they go down with it.
+     */
+    private static final int LIGHT_RISE = 4;
+    private static final double LIGHT_ARC = 5.0;
+    /**
+     * The rings at the foot and under the cap, where the bulb's rim and the wall's filled corner turn their faces away
+     * from the rest, stand closer round, this far apart.
+     */
+    private static final double TIGHT_ARC = 3.0;
+    private static final double LIGHT_OUT = 2.0;
+    private static final double BULB_LIGHT_OUT = 1.5;
+    private static final int LIGHT_UNDER = 3;
+    private static final int EAVE_UNDER = 2;
+    private static final double EAVE_OUT = 5.0;
+    /**
+     * The bulb's noise lets its foot hang this many blocks under the stalk's lowest block; the lowest ring stands
+     * there.
+     */
+    private static final int FOOT_DROP = 1;
+    /** The lowest ring stands this far out from the wall, past the noise of the bulb's foot. */
+    private static final double FOOT_LIGHT_OUT = 2.5;
+    /** The stalk's lights reach this far past the bulb's radius, and the box swept for them as far. */
+    private static final int LIGHT_BOX_OUT = 2;
+    /** The lights' level, the brightest. */
+    public static final int LIGHT_LEVEL = 15;
 
     private static final BlockState STEM = Blocks.MUSHROOM_STEM.defaultBlockState();
     private static final BlockState CAP_FACE = Blocks.BROWN_MUSHROOM_BLOCK.defaultBlockState();
@@ -338,6 +372,22 @@ public final class ToadstoolIsland {
                 }
             }
             return false;
+        }
+
+        /**
+         * The lowest the underside's lowest block can stand over column (x, z), over the altitude: the deepest of the
+         * undersides at the four density corner columns of its cell, between which the terrain interpolates it.
+         */
+        int deepestUnder(int x, int z) {
+            int x0 = Math.floorDiv(x, OutlineGrid.GRID) * OutlineGrid.GRID;
+            int z0 = Math.floorDiv(z, OutlineGrid.GRID) * OutlineGrid.GRID;
+            double most = 0.0;
+            for (int i = 0; i <= OutlineGrid.GRID; i += OutlineGrid.GRID) {
+                for (int k = 0; k <= OutlineGrid.GRID; k += OutlineGrid.GRID) {
+                    most = Math.max(most, belly(outline.inDist(x0 + i, z0 + k)));
+                }
+            }
+            return -(int) Math.ceil(most - PLANE);
         }
 
         /** The stalk bulb's highest block over the altitude. */
@@ -600,6 +650,75 @@ public final class ToadstoolIsland {
         int dy = y - s.altitude;
         return dy >= GILL_DY - LIP_DROP - SOFT && dy <= s.topMost + SOFT
                 && Math.hypot(x - s.cx, z - s.cz) >= s.stalkR;
+    }
+
+    // ---- lights ----------------------------------------------------------------------------------------------
+
+    /** The box the stalk's lights stand in, as {min x, min y, min z, max x, max y, max z}. */
+    public static int[] lightBox(IslandLayout l) {
+        Shape s = shape(l);
+        int out = (int) Math.ceil(s.bulbR) + LIGHT_BOX_OUT;
+        return new int[] {s.cx - out, s.altitude - s.stalkDepth - FOOT_DROP, s.cz - out, s.cx + out,
+                s.altitude + GILL_DY - 1, s.cz + out};
+    }
+
+    /**
+     * True where one of the stalk's lights stands: block (x, y, z) is on a ring's height and is the column nearest a
+     * light of that ring, on the island's own column, inside {@link #lightBox}. The rings over the bulb stand out from
+     * it, the rest out from the stalk.
+     */
+    public static boolean lightAt(IslandLayout l, int x, int y, int z) {
+        Shape s = shape(l);
+        int up = y - (s.altitude - s.stalkDepth - FOOT_DROP);
+        int dy = y - s.altitude;
+        double ring;
+        int index;
+        double arc = LIGHT_ARC;
+        int under = dy >= GILL_DY - LIP_DROP - LIGHT_UNDER - 1 && dy <= GILL_DY - EAVE_UNDER ? s.deepestUnder(x, z)
+                : Integer.MIN_VALUE;
+        if (dy == under - EAVE_UNDER) {
+            ring = s.stalkR + EAVE_OUT;
+            index = 1;
+            arc = TIGHT_ARC;
+        } else if (dy == under - LIGHT_UNDER) {
+            ring = s.stalkR + LIGHT_OUT;
+            index = 0;
+            arc = TIGHT_ARC;
+        } else if (up >= 0 && up % LIGHT_RISE == 0 && dy <= GILL_DY - LIGHT_UNDER - LIGHT_RISE / 2) {
+            ring = up == 0 ? s.stalkR + FOOT_LIGHT_OUT
+                    : dy <= s.bulbTopDy() ? bulbFace(s, dy) + BULB_LIGHT_OUT : s.stalkR + LIGHT_OUT;
+            index = up / LIGHT_RISE;
+            arc = dy <= s.bulbTopDy() ? TIGHT_ARC : LIGHT_ARC;
+        } else {
+            return false;
+        }
+        double r = Math.hypot(x - s.cx, z - s.cz);
+        if (Math.abs(r - ring) > 1.0 || r > s.bulbR + LIGHT_BOX_OUT) {
+            return false;
+        }
+        int n = (int) Math.ceil(2.0 * Math.PI * ring / arc);
+        double turn = index % 2 == 0 ? 0.0 : 0.5;
+        double a = Math.atan2(z - s.cz, x - s.cx) * n / (2.0 * Math.PI) - turn;
+        double at = (Math.rint(a) + turn) * 2.0 * Math.PI / n;
+        if (Math.floor(s.cx + 0.5 + ring * Math.cos(at)) != x || Math.floor(s.cz + 0.5 + ring * Math.sin(at)) != z) {
+            return false;
+        }
+        IslandLayout own = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return own != null && own.cellX == l.cellX && own.cellZ == l.cellZ;
+    }
+
+    /**
+     * How far the bulb's face stands from the stalk's centre at {@code dy}: the stalk's wall over and under the bulb,
+     * and between them where the bulb's half height, rounding off as the square root of a cosine over BULB_OUT blocks
+     * past the wall (see {@link #shapeColumn}), comes to the height's distance from its middle.
+     */
+    private static double bulbFace(Shape s, int dy) {
+        double half = 0.5 * BULB_HEIGHT;
+        double off = Math.abs(dy - (-s.stalkDepth + half - 0.5)) / half;
+        if (off >= 1.0) {
+            return s.stalkR;
+        }
+        return s.stalkR + BULB_OUT * Math.acos(off * off) / (Math.PI / 2.0);
     }
 
     // ---- paint -----------------------------------------------------------------------------------------------

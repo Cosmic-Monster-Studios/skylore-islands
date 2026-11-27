@@ -51,6 +51,10 @@ class ToadstoolIslandTest {
     private static final double WALL_CORNER_REACH = 10.0;
     /** The lip's underside reaches this far in from the outline, its slope and a cell's diagonal included. */
     private static final int LIP_REACH = 17;
+    /** The stalk's foot more than this far inside the wall is its underside, under the stalk: no skin to light. */
+    private static final double FOOT_IN = 2.0;
+    /** Every skin face stands at most this far through air from a light, so its block light is 9 or more. */
+    private static final int LIT_REACH = 6;
     /** A bridge deck stands within this many blocks of the rim's ground where it meets the island. */
     private static final int DECK_SLACK = 2;
     /**
@@ -1404,8 +1408,8 @@ class ToadstoolIslandTest {
                         if (at == null) {
                             continue;
                         }
-                        // Near another toadstool's own outline its own shell shapes the column, and the comparison turns
-                        // that off too; deeper in, the column is compared.
+                        // Near another toadstool's own outline its own shell shapes the column, and the comparison
+                        // turns that off too; deeper in, the column is compared.
                         if (IslandType.of(at) == IslandType.TOADSTOOL) {
                             double own = ToadstoolIsland.inDist(at, x, z);
                             if (own > -SHELL_NEIGHBOURS && own <= OWN_SHELL_IN) {
@@ -1451,6 +1455,277 @@ class ToadstoolIslandTest {
         }
         System.out.println("toadstool shell neighbours: " + columns.size() + " columns, " + places.size() + " places");
         m.assertNone();
+    }
+
+    /** The sample, and the smallest and the largest toadstools in the test area, for the light tests. */
+    private static List<IslandLayout> lightSample() {
+        List<IslandLayout> out = new ArrayList<>(sample());
+        IslandLayout least = null;
+        IslandLayout most = null;
+        for (IslandLayout l : toadstools()) {
+            least = least == null || l.baseRadius < least.baseRadius ? l : least;
+            most = most == null || l.baseRadius > most.baseRadius ? l : most;
+        }
+        for (IslandLayout l : new IslandLayout[] {least, most}) {
+            if (!out.contains(l)) {
+                out.add(l);
+            }
+        }
+        return out;
+    }
+
+    /** The stalk's lights of {@code l}, as packed x, y, z, swept over its box. */
+    private static List<int[]> lights(IslandLayout l) {
+        int[] box = ToadstoolIsland.lightBox(l);
+        List<int[]> out = new ArrayList<>();
+        for (int x = box[0]; x <= box[3]; x++) {
+            for (int z = box[2]; z <= box[5]; z++) {
+                for (int y = box[1]; y <= box[4]; y++) {
+                    if (ToadstoolIsland.lightAt(l, x, y, z)) {
+                        out.add(new int[] {x, y, z});
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The stalk's and the bulb's skin is evenly lit: every air block a skin block faces (a side, the bulb's rounded
+     * foot under it past the stalk's wall, the bulb's shoulder over it) is at most LIT_REACH blocks through air from a
+     * light, walked breadth first through the terrain at block level, so the stalk's own body shadows. Skin is every
+     * solid block under the cap's underside within the bulb's reach of the stalk, but the lip's where the lip comes
+     * near.
+     */
+    @Test
+    void stalkIsLit() {
+        Misses m = new Misses();
+        int[] levels = new int[16];
+        int worst = 0;
+        List<Integer> under = new ArrayList<>();
+        List<Integer> footUnder = new ArrayList<>();
+        int[][] sides = {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}};
+        for (IslandLayout l : lightSample()) {
+            Grid g = grid(l);
+            int[] box = ToadstoolIsland.lightBox(l);
+            int[] c = ToadstoolIsland.stalkCentre(l);
+            double stalk = ToadstoolIsland.stalkRadius(l);
+            double reach = ToadstoolIsland.bulbRadius(l) + 3.0;
+            int x0 = box[0] - 8;
+            int z0 = box[2] - 8;
+            int y0 = box[1] - 3;
+            int nx = box[3] + 8 - x0 + 1;
+            int nz = box[5] + 8 - z0 + 1;
+            int ny = l.altitude + ToadstoolIsland.GILL_DY + 2 - y0 + 1;
+            boolean[] solid = new boolean[nx * ny * nz];
+            int[] dist = new int[solid.length];
+            java.util.Arrays.fill(dist, Integer.MAX_VALUE);
+            for (int i = 0; i < nx; i++) {
+                for (int k = 0; k < nz; k++) {
+                    for (int j = 0; j < ny; j++) {
+                        solid[(i * nz + k) * ny + j] = g.solid(x0 + i, y0 + j, z0 + k);
+                    }
+                }
+            }
+            ArrayDeque<Integer> queue = new ArrayDeque<>();
+            for (int[] p : lights(l)) {
+                int at = ((p[0] - x0) * nz + p[2] - z0) * ny + p[1] - y0;
+                dist[at] = 0;
+                queue.add(at);
+            }
+            while (!queue.isEmpty()) {
+                int at = queue.poll();
+                int j = at % ny;
+                int k = at / ny % nz;
+                int i = at / ny / nz;
+                if (dist[at] >= 15) {
+                    continue;
+                }
+                int[][] dirs = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+                for (int[] d : dirs) {
+                    int a = i + d[0];
+                    int b = j + d[1];
+                    int e = k + d[2];
+                    if (a < 0 || b < 0 || e < 0 || a >= nx || b >= ny || e >= nz) {
+                        continue;
+                    }
+                    int to = (a * nz + e) * ny + b;
+                    if (!solid[to] && dist[to] > dist[at] + 1) {
+                        dist[to] = dist[at] + 1;
+                        queue.add(to);
+                    }
+                }
+            }
+            int top = l.altitude + ToadstoolIsland.GILL_DY - 1;
+            int foot = l.altitude - ToadstoolIsland.stalkDepth(l);
+            Map<Long, Double> edges = new HashMap<>();
+            for (int i = 1; i < nx - 1; i++) {
+                for (int k = 1; k < nz - 1; k++) {
+                    int x = x0 + i;
+                    int z = z0 + k;
+                    double r = Math.hypot(x - c[0], z - c[1]);
+                    if (r > reach || !own(l, x, z)) {
+                        continue;
+                    }
+                    for (int j = 1; j < ny - 1; j++) {
+                        int y = y0 + j;
+                        if (y > top || !solid[(i * nz + k) * ny + j]) {
+                            continue;
+                        }
+                        if (y >= l.altitude + ToadstoolIsland.GILL_DY - ToadstoolIsland.LIP_DROP - 2) {
+                            long key = com.skylore.islands.worldgen.IslandLayout.packedXZ(x, z);
+                            double edge = edges.computeIfAbsent(key, q -> toEdge(l, x, z, LIP_REACH));
+                            if (edge < LIP_REACH) {
+                                continue;
+                            }
+                        }
+                        // The stalk's own foot, inside the wall and under its lowest designed block, faces down into
+                        // the dark under the stalk: its underside, not the bulb's rounded foot.
+                        if (r < stalk && y < foot || r < stalk - FOOT_IN && y <= foot + 1) {
+                            for (int[] d : new int[][] {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}}) {
+                                int at = ((i + d[0]) * nz + k + d[2]) * ny + j + d[1];
+                                if (!solid[at]) {
+                                    footUnder.add(15 - Math.min(15, dist[at]));
+                                }
+                            }
+                            continue;
+                        }
+                        List<int[]> faces = new ArrayList<>();
+                        for (int[] d : sides) {
+                            faces.add(new int[] {i + d[0], j, k + d[2]});
+                        }
+                        if (r >= stalk) {
+                            faces.add(new int[] {i, j - 1, k});
+                        }
+                        faces.add(new int[] {i, j + 1, k});
+                        for (int[] f : faces) {
+                            int at = (f[0] * nz + f[2]) * ny + f[1];
+                            if (solid[at]) {
+                                continue;
+                            }
+                            int d = dist[at];
+                            worst = Math.max(worst, Math.min(d, 15));
+                            levels[Math.max(0, 15 - Math.min(d, 15))]++;
+                            m.check(d <= LIT_REACH, "skin face at " + (x0 + f[0]) + "," + (y0 + f[1]) + ","
+                                    + (z0 + f[2]) + " " + d + " from a light on " + who(l));
+                        }
+                    }
+                }
+            }
+            // The underside within 8 blocks of the stalk: the air block under the cap's lowest block.
+            for (int i = 0; i < nx; i++) {
+                for (int k = 0; k < nz; k++) {
+                    int x = x0 + i;
+                    int z = z0 + k;
+                    double r = Math.hypot(x - c[0], z - c[1]);
+                    if (r <= stalk + 1.0 || r > stalk + 8.0 || !own(l, x, z)) {
+                        continue;
+                    }
+                    for (int j = ny - 1; j > 0; j--) {
+                        if (solid[(i * nz + k) * ny + j] && !solid[(i * nz + k) * ny + j - 1]) {
+                            under.add(15 - Math.min(15, dist[(i * nz + k) * ny + j - 1]));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        StringBuilder spread = new StringBuilder();
+        for (int v = 15; v >= 0; v--) {
+            if (levels[v] > 0) {
+                spread.append(" ").append(v).append(":").append(levels[v]);
+            }
+        }
+        System.out.println("toadstool skin faces by light level" + spread + "; worst distance " + worst
+                + "; underside within 8 of the stalk " + summary(under) + "; the stalk's own foot underside "
+                + summary(footUnder));
+        m.assertNone();
+    }
+
+    /**
+     * Every light stands in a block that is air at block level, on the island's own column, inside the stalk's box,
+     * where the paint puts nothing; and how many each toadstool gets.
+     */
+    @Test
+    void lightsStandInAir() {
+        Misses m = new Misses();
+        for (IslandLayout l : lightSample()) {
+            Grid g = grid(l);
+            int[] box = ToadstoolIsland.lightBox(l);
+            List<int[]> ls = lights(l);
+            m.check(ls.size() > 50, "lights " + ls.size() + " on " + who(l));
+            for (int[] p : ls) {
+                String at = " at " + p[0] + "," + p[1] + "," + p[2] + " on " + who(l);
+                m.refute(g.solid(p[0], p[1], p[2]), "light in rock" + at);
+                m.check(own(l, p[0], p[2]), "light off the island" + at);
+                m.check(p[0] >= box[0] && p[0] <= box[3] && p[1] >= box[1] && p[1] <= box[4] && p[2] >= box[2]
+                        && p[2] <= box[5], "light outside the box" + at);
+            }
+        }
+        List<Integer> counts = new ArrayList<>();
+        IslandLayout least = null;
+        IslandLayout most = null;
+        int leastN = 0;
+        int mostN = 0;
+        for (IslandLayout l : toadstools()) {
+            int n = lights(l).size();
+            counts.add(n);
+            if (least == null || l.baseRadius < least.baseRadius) {
+                least = l;
+                leastN = n;
+            }
+            if (most == null || l.baseRadius > most.baseRadius) {
+                most = l;
+                mostN = n;
+            }
+        }
+        System.out.println("toadstool lights per island " + summary(counts) + "; smallest island " + leastN
+                + " (radius " + least.baseRadius + "), largest " + mostN + " (radius " + most.baseRadius + ")");
+        m.assertNone();
+    }
+
+    /**
+     * The lights are the same whichever order the chunks come in: swept chunk by chunk over the box forwards, then with
+     * the shape built again from cold and swept backwards.
+     */
+    @Test
+    void lightsSameWhateverChunkOrder() {
+        Misses m = new Misses();
+        for (IslandLayout l : lightSample()) {
+            java.util.Set<Long> forward = sweepLights(l, true);
+            l.typeShape = null;
+            ToadstoolIsland.forgetShapes();
+            java.util.Set<Long> back = sweepLights(l, false);
+            m.check(!forward.isEmpty() && forward.equals(back), "lights differ on " + who(l));
+        }
+        m.assertNone();
+    }
+
+    /** The lights found sweeping the box chunk by chunk, in one order or its reverse. */
+    private static java.util.Set<Long> sweepLights(IslandLayout l, boolean forwards) {
+        int[] box = ToadstoolIsland.lightBox(l);
+        List<int[]> chunks = new ArrayList<>();
+        for (int cx = box[0] >> 4; cx <= box[3] >> 4; cx++) {
+            for (int cz = box[2] >> 4; cz <= box[5] >> 4; cz++) {
+                chunks.add(new int[] {cx, cz});
+            }
+        }
+        if (!forwards) {
+            java.util.Collections.reverse(chunks);
+        }
+        java.util.Set<Long> out = new java.util.HashSet<>();
+        for (int[] ch : chunks) {
+            for (int x = Math.max(box[0], ch[0] << 4); x <= Math.min(box[3], (ch[0] << 4) + 15); x++) {
+                for (int z = Math.max(box[2], ch[1] << 4); z <= Math.min(box[5], (ch[1] << 4) + 15); z++) {
+                    for (int y = box[1]; y <= box[4]; y++) {
+                        if (ToadstoolIsland.lightAt(l, x, y, z)) {
+                            out.add(((long) x << 40) ^ ((long) (y & 0xFFF) << 28) ^ (z & 0xFFFFFFFL));
+                        }
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     /** The kept shape stays small: it holds no per-block arrays. */
