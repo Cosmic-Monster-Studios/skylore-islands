@@ -100,6 +100,10 @@ public final class IslandVolume {
             if (dist >= layout.baseRadius * IslandLayout.MAX_SHAPE_SCALE) {
                 // Outside any shape: only the satellites and islets above can contribute.
                 if (contrib.satCount > 0 && column.contribCount < column.contribs.length) {
+                    if (IslandType.of(layout) == IslandType.ARCHWAY) {
+                        // An archway's gap runs out past the edge through its own satellites and islets.
+                        ArchwayIsland.mouthColumn(contrib, layout, x, z, nearby, nearbyCount);
+                    }
                     column.contribs[column.contribCount++] = contrib;
                 }
                 continue;
@@ -187,7 +191,8 @@ public final class IslandVolume {
                 contrib.bowlRim1 = layout.archetype == 1 && normDist >= 0.42 && normDist <= 0.58;
             } else {
                 // Just past a mesa's or a toadstool's outline, where nothing else stands: density shaped from 0 down to
-                // -1, so its cap (and a mesa's ledge) keep their edge on the outline.
+                // -1, so its cap (and a mesa's ledge) keep their edge on the outline. Past an archway's outline its gap
+                // runs on through its own satellites and islets.
                 int type = IslandType.of(layout);
                 // One compare for ordinary islands.
                 if (type != IslandType.NONE) {
@@ -195,6 +200,8 @@ public final class IslandVolume {
                         MesaIsland.shellColumn(contrib, layout, x, z, nearby, nearbyCount);
                     } else if (type == IslandType.TOADSTOOL) {
                         ToadstoolIsland.shellColumn(contrib, layout, x, z, nearby, nearbyCount);
+                    } else if (type == IslandType.ARCHWAY) {
+                        ArchwayIsland.mouthColumn(contrib, layout, x, z, nearby, nearbyCount);
                     }
                 }
             }

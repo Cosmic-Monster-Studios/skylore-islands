@@ -106,6 +106,15 @@ final class OutlineGrid {
      */
     static boolean clearOfOthers(IslandLayout l, int x, int z, IslandLayout[] nearby, int nearbyCount,
             int reach, int stride) {
+        return clearOfOthers(l, x, z, nearby, nearbyCount, reach, stride, true);
+    }
+
+    /**
+     * {@link #clearOfOthers}, with island {@code l}'s own satellites, islets and rim ledges counted as standing near or,
+     * when {@code ownExtras} is false, left out: for a change that only cuts the island's own rock away.
+     */
+    static boolean clearOfOthers(IslandLayout l, int x, int z, IslandLayout[] nearby, int nearbyCount,
+            int reach, int stride, boolean ownExtras) {
         // Only the islands and bridges that could reach so far round the column are looked at, point by point.
         double cwx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
         double cwz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
@@ -139,7 +148,7 @@ final class OutlineGrid {
                 for (int i = 0; i < n; i++) {
                     IslandLayout o = near[i];
                     boolean own = o.cellX == l.cellX && o.cellZ == l.cellZ;
-                    if (own ? onOwnExtra(l, px, pz, wx, wz)
+                    if (own ? ownExtras && onOwnExtra(l, px, pz, wx, wz)
                             : com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(o, px, pz, wx, wz)) {
                         return false;
                     }

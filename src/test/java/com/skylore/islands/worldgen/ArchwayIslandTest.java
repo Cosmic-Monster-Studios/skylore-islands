@@ -1009,7 +1009,10 @@ class ArchwayIslandTest {
         m.assertNone();
     }
 
-    /** Trees stay off the arch's columns, and are allowed on the lobes 6 blocks out from its sides and ends. */
+    /**
+     * Trees stay off the arch's columns, and are allowed on the lobes 6 blocks out from its sides and 6 past the 3
+     * columns kept clear round each end.
+     */
     @Test
     void noTreesOnTheArch() {
         Misses m = new Misses();
@@ -1041,7 +1044,7 @@ class ArchwayIslandTest {
                 }
             }
             for (int sign = -1; sign <= 1; sign += 2) {
-                int[] c = column(l, sign * (span / 2.0 + ArchwayIsland.FOOT_OUT + 6.5), 0);
+                int[] c = column(l, sign * (span / 2.0 + s.runOut[sign < 0 ? 0 : 1] + 3 + 6.5), 0);
                 if (own(l, c[0], c[1])) {
                     m.refute(IslandType.treelessAt(c[0], c[1]), "tree kept off past the foot at " + c[0] + "," + c[1]
                             + on);
@@ -1262,5 +1265,465 @@ class ArchwayIslandTest {
 
 
 
+
+
+    // ---- mouths, the walk from ground to ground, trees ------------------------------------------------------------
+
+    /** The seed and island seen in game, with the pack's own config (the test config's values). */
+    private static final long SEEN_SEED = 20261126L;
+    private static final int SEEN_CELL_X = -39;
+    private static final int SEEN_CELL_Z = 7;
+    /** The gap stays open this far past the island's edge, in blocks from the outline. */
+    private static final int MOUTH_PAST = 8;
+    /** The mouth tests look this far in from the outline too. */
+    private static final int MOUTH_IN = 12;
+    /** Trees are kept off where the walk passes within TREE_REACH over the lobes, and 2 columns either side. */
+    private static final int TREE_REACH = 14;
+
+    /** The sample and every archway whose fit took a fallback: the block-level tests' islands. */
+    private static List<IslandLayout> blockSet() {
+        List<IslandLayout> out = new ArrayList<>(sample());
+        for (IslandLayout l : archways()) {
+            if (ArchwayIsland.shape(l).fit != ArchwayIsland.FIT_FIRST && !out.contains(l)) {
+                out.add(l);
+            }
+        }
+        return out;
+    }
+
+    /** Block distance in from {@code l}'s outline at column (x, z), negative past it. */
+    private static double inFromEdge(IslandLayout l, int x, int z) {
+        return ArchwayIsland.shape(l).outline.inDist(x, z);
+    }
+
+    /**
+     * The gap's mouths, at block level with the terrain as {@link TerrainProbe} gives it: on its axis and on a row 3
+     * blocks in from each wall, every column from MOUTH_IN in from the outline to MOUTH_PAST past it is open through the
+     * whole band. Records each miss's column.
+     */
+    private static void mouthsOpen(IslandLayout l, Misses m, int[] columns) {
+        ArchwayIsland.Shape s = ArchwayIsland.shape(l);
+        int floor = l.altitude - com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW;
+        int ceiling = l.altitude + com.skylore.islands.worldgen.IslandLayout.Y_PAD_ABOVE;
+        int reach = (int) (l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 60;
+        for (double u : new double[] {3.0 - s.gapHalf, 0.0, s.gapHalf - 3.0}) {
+            for (int t = -reach; t <= reach; t++) {
+                int x = (int) Math.round(s.cx + s.ax * t + s.px * u);
+                int z = (int) Math.round(s.cz + s.az * t + s.pz * u);
+                double in = inFromEdge(l, x, z);
+                if (in > MOUTH_IN || in < -MOUTH_PAST) {
+                    continue;
+                }
+                columns[0]++;
+                for (int y = floor; y <= ceiling; y++) {
+                    if (TerrainProbe.solid(x, y, z)) {
+                        m.check(false, "rock at " + y + " in the mouth at " + x + "," + z + " (" + String.format("%.1f",
+                                in) + " in) on " + who(l));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /** The gap is open through both mouths and MOUTH_PAST blocks past the island's edge, at every height. */
+    @Test
+    void gapClearThroughTheMouths() {
+        Misses m = new Misses();
+        int[] columns = new int[1];
+        for (IslandLayout l : blockSet()) {
+            mouthsOpen(l, m, columns);
+        }
+        System.out.println("archway mouth columns probed " + columns[0] + " on " + blockSet().size() + " islands");
+        assertTrue(columns[0] > 100 * blockSet().size(), "mouth columns " + columns[0]);
+        m.assertNone();
+    }
+
+    /**
+     * Whatever the gap's cut does past the outline leaves other islands alone: near every mouth, on columns that are
+     * not the archway's own (another island's body, satellite or islet, or a land bridge), the blocks are the same with
+     * the cut as without it. Such columns are rare at the usual chance, so here every eligible island is an archway.
+     */
+    @Test
+    void mouthCutLeavesNeighboursAlone() {
+        Misses m = new Misses();
+        List<int[]> columns = new ArrayList<>();
+        try {
+            SkyloreConfig.setIslandTypeChanceOverride(IslandType.ARCHWAY, 1);
+            for (int cx = -HALF / 2; cx < HALF / 2; cx++) {
+                for (int cz = -HALF / 2; cz < HALF / 2; cz++) {
+                    IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                    if (l == null || l.archetype < 0 || !IslandType.isArchway(l)) {
+                        continue;
+                    }
+                    ArchwayIsland.Shape s = ArchwayIsland.shape(l);
+                    int reach = (int) (l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 60;
+                    for (int t = -reach; t <= reach; t++) {
+                        for (double u = -s.gapHalf - 8; u <= s.gapHalf + 8; u += 1.0) {
+                            int x = (int) Math.round(s.cx + s.ax * t + s.px * u);
+                            int z = (int) Math.round(s.cz + s.az * t + s.pz * u);
+                            double in = inFromEdge(l, x, z);
+                            if (in >= 0.0 || in < -MOUTH_IN - 8) {
+                                continue;
+                            }
+                            IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                            double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
+                            double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
+                            boolean ownExtra = com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(l, x, z, wx,
+                                    wz);
+                            if (at != null && !ownExtra) {
+                                columns.add(new int[] {x, z, l.altitude});
+                            }
+                        }
+                    }
+                }
+            }
+            List<boolean[]> with = new ArrayList<>();
+            int span = com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW
+                    + com.skylore.islands.worldgen.IslandLayout.Y_PAD_ABOVE;
+            for (int[] c : columns) {
+                boolean[] b = new boolean[span + 1];
+                for (int y = 0; y <= span; y++) {
+                    b[y] = TerrainProbe.solid(c[0], c[2] - com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW + y, c[1]);
+                }
+                with.add(b);
+            }
+            ArchwayIsland.mouthsOff = true;
+            SkyloreConfig.setIslandTypeChanceOverride(IslandType.ARCHWAY, 1);
+            for (int i = 0; i < columns.size(); i++) {
+                int[] c = columns.get(i);
+                for (int y = 0; y <= span; y++) {
+                    int by = c[2] - com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW + y;
+                    m.check(TerrainProbe.solid(c[0], by, c[1]) == with.get(i)[y], "block at " + c[0] + "," + by + ","
+                            + c[1] + " changed by the mouth's cut");
+                }
+            }
+        } finally {
+            ArchwayIsland.mouthsOff = false;
+            SkyloreConfig.setIslandTypeChanceOverride(IslandType.ARCHWAY, null);
+        }
+        System.out.println("archway mouths: neighbour columns compared " + columns.size());
+        m.assertNone();
+    }
+
+    /** The arch's column stands, by packed column: x, z, the stand's y (the arch's top, or rock over it), the top. */
+    private static Map<Long, int[]> archStands(IslandLayout l) {
+        int[] box = ArchwayIsland.archBox(l);
+        Map<Long, int[]> out = new HashMap<>();
+        for (int x = box[0]; x <= box[3]; x++) {
+            for (int z = box[2]; z <= box[5]; z++) {
+                int[] col = archSpan(l, x, z);
+                if (col == null) {
+                    continue;
+                }
+                int y = col[0];
+                while (solidAt(l, x, y + 1, z)) {
+                    y++;
+                }
+                out.put(com.skylore.islands.worldgen.IslandLayout.packedXZ(x, z), new int[] {x, z, y, col[0]});
+            }
+        }
+        return out;
+    }
+
+    /** The arch's block or the terrain's rock at (x, y, z), as {@link TerrainProbe} gives the terrain. */
+    private static boolean solidAt(IslandLayout l, int x, int y, int z) {
+        return ArchwayIsland.archBlock(l, x, y, z) != null || TerrainProbe.solid(x, y, z);
+    }
+
+    /** True when the HEADROOM blocks over stand y in column (x, z) are open. */
+    private static boolean headroom(IslandLayout l, int x, int y, int z) {
+        for (int h = 1; h <= HEADROOM; h++) {
+            if (solidAt(l, x, y + h, z)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The terrain's highest rock in column (x, z) from {@code from} down to {@code to}, or Integer.MIN_VALUE. */
+    private static int groundY(int x, int z, int from, int to) {
+        for (int y = from; y >= to; y--) {
+            if (TerrainProbe.solid(x, y, z)) {
+                return y;
+            }
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    private static final int[][] SIDES4 = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+    /**
+     * Each foot's walk-ons and the crossing between them on archway {@code l}, at block level with the arch's blocks
+     * laid over the terrain. A walk-on is an arch column, on the lobe, whose stand has a 4-neighbour off the arch on the
+     * island's own ground within a block of it, up or down, with HEADROOM open blocks over both stands. The crossing is
+     * a walk over the arch's columns by 4-neighbour moves from a walk-on of one foot to one of the other's, no move
+     * rising or falling more than a block, every stand with HEADROOM open blocks over it (the cache's column apart).
+     * Returns how many feet have a walk-on.
+     */
+    private static int walkOnsAndCrossing(IslandLayout l, Misses m) {
+        ArchwayIsland.Shape s = ArchwayIsland.shape(l);
+        String on = " on " + who(l);
+        int[] crown = ArchwayIsland.crownTop(l);
+        Map<Long, int[]> stands = archStands(l);
+        Map<Long, Boolean> open = new HashMap<>();
+        List<List<Long>> walkOns = List.of(new ArrayList<>(), new ArrayList<>());
+        for (Map.Entry<Long, int[]> e : stands.entrySet()) {
+            int[] c = e.getValue();
+            boolean cache = c[0] == crown[0] && c[1] == crown[2];
+            open.put(e.getKey(), cache || headroom(l, c[0], c[2], c[1]));
+            double u = across(l, c[0], c[1]);
+            if (Math.abs(u) <= s.gapHalf || !open.get(e.getKey())) {
+                continue;
+            }
+            for (int[] d : SIDES4) {
+                int nx = c[0] + d[0];
+                int nz = c[1] + d[1];
+                if (stands.containsKey(com.skylore.islands.worldgen.IslandLayout.packedXZ(nx, nz)) || !own(l, nx, nz)) {
+                    continue;
+                }
+                int g = groundY(nx, nz, c[2] + 2, c[2] - 2);
+                if (g != Integer.MIN_VALUE && Math.abs(g - c[2]) <= 1 && headroom(l, nx, g, nz)) {
+                    walkOns.get(u < 0 ? 0 : 1).add(e.getKey());
+                    break;
+                }
+            }
+        }
+        int feet = 0;
+        for (int side = 0; side < 2; side++) {
+            m.check(!walkOns.get(side).isEmpty(), "no walk-on at the " + (side == 0 ? "first" : "second") + " foot" + on);
+            feet += walkOns.get(side).isEmpty() ? 0 : 1;
+        }
+        // The crossing: every arch column reachable from the first foot's walk-ons.
+        Set<Long> seen = new HashSet<>(walkOns.get(0));
+        ArrayDeque<Long> queue = new ArrayDeque<>(walkOns.get(0));
+        while (!queue.isEmpty()) {
+            int[] c = stands.get(queue.poll());
+            for (int[] d : SIDES4) {
+                long q = com.skylore.islands.worldgen.IslandLayout.packedXZ(c[0] + d[0], c[1] + d[1]);
+                int[] n = stands.get(q);
+                if (n != null && open.get(q) && Math.abs(n[2] - c[2]) <= 1 && seen.add(q)) {
+                    queue.add(q);
+                }
+            }
+        }
+        boolean crossed = false;
+        for (long w : walkOns.get(1)) {
+            crossed |= seen.contains(w);
+        }
+        m.check(crossed || walkOns.get(0).isEmpty() || walkOns.get(1).isEmpty(), "no crossing from foot to foot" + on);
+        return feet;
+    }
+
+    /**
+     * The arch's top never rises or falls more than a block from a column to any of its eight neighbours on the arch
+     * (a landing's single treads left out), so a walker crossing it straight on any heading meets no step of 2.
+     */
+    private static void archTopsWithinABlock(IslandLayout l, Misses m) {
+        int[] box = ArchwayIsland.archBox(l);
+        Map<Long, Integer> tops = new HashMap<>();
+        for (int x = box[0]; x <= box[3]; x++) {
+            for (int z = box[2]; z <= box[5]; z++) {
+                int[] col = archSpan(l, x, z);
+                if (col != null && col[0] > col[1]) {
+                    tops.put(com.skylore.islands.worldgen.IslandLayout.packedXZ(x, z), col[0]);
+                }
+            }
+        }
+        for (Map.Entry<Long, Integer> e : tops.entrySet()) {
+            int x = (int) (e.getKey() >> 32);
+            int z = (int) (long) e.getKey();
+            for (int dx = 0; dx <= 1; dx++) {
+                for (int dz = dx == 0 ? 1 : -1; dz <= 1; dz++) {
+                    Integer n = tops.get(com.skylore.islands.worldgen.IslandLayout.packedXZ(x + dx, z + dz));
+                    if (n != null) {
+                        m.check(Math.abs(n - e.getValue()) <= 1, "top " + e.getValue() + " at " + x + "," + z + " beside "
+                                + n + " at " + (x + dx) + "," + (z + dz) + " on " + who(l));
+                    }
+                }
+            }
+        }
+    }
+
+    /** On every archway, the arch's top steps by at most a block between neighbouring columns, diagonals included. */
+    @Test
+    void archTopStepsByABlock() {
+        Misses m = new Misses();
+        for (IslandLayout l : archways()) {
+            archTopsWithinABlock(l, m);
+        }
+        m.assertNone();
+    }
+
+    /** Both feet have a walk-on and the arch's top is a crossing between them (see {@link #walkOnsAndCrossing}). */
+    @Test
+    void walkOnAndCrossing() {
+        Misses m = new Misses();
+        List<IslandLayout> islands = new ArrayList<>(blockSet());
+        for (IslandLayout l : archways()) {
+            int[] landing = ArchwayIsland.shape(l).landing;
+            if ((landing[0] > 0 || landing[1] > 0) && !islands.contains(l)) {
+                islands.add(l);
+            }
+        }
+        int feet = 0;
+        for (IslandLayout l : islands) {
+            feet += walkOnsAndCrossing(l, m);
+        }
+        System.out.println("archway walk-ons at block level: " + feet + " feet of " + 2 * islands.size() + " on "
+                + islands.size() + " islands");
+        m.assertNone();
+    }
+
+    /**
+     * Over every archway in the test area, by the kept shape: each foot has a walk-on as designed, by itself or by a
+     * landing of at most 6 treads; none has neither.
+     */
+    @Test
+    void everyFootHasAWalkOn() {
+        int natural = 0;
+        int landed = 0;
+        int neither = 0;
+        List<Integer> treads = new ArrayList<>();
+        for (IslandLayout l : archways()) {
+            ArchwayIsland.Shape s = ArchwayIsland.shape(l);
+            for (int side = 0; side < 2; side++) {
+                if (s.walkOn[side]) {
+                    natural++;
+                } else if (s.landing[side] > 0) {
+                    landed++;
+                    treads.add(s.landing[side]);
+                } else {
+                    neither++;
+                }
+            }
+        }
+        System.out.println("archway feet: walk-on " + natural + ", landing " + landed + " (treads " + treads + "), neither "
+                + neither);
+        assertEquals(0, neither, "feet with neither a walk-on nor a landing");
+        for (int t : treads) {
+            assertTrue(t <= 6, "landing of " + t + " treads");
+        }
+    }
+
+    /**
+     * The archway seen in game (seed 20261126, the pack's config): its north mouth open where rock was left across the
+     * gap (x -19716 to -19680, z 3770 to 3792), both mouths open, the arch's top stepping by at most a block between
+     * neighbouring columns (it had a step of 2 at the west foot, from -19785,3885 to -19784,3886), a walk-on at each foot
+     * and the crossing between them.
+     */
+    @Test
+    void seenArchwayMouthAndWalk() {
+        Misses m = new Misses();
+        try {
+            TerrainProbe.useSeed(SEEN_SEED);
+            IslandLayout l = TerrainProbe.layoutOfCell(SEEN_CELL_X, SEEN_CELL_Z);
+            assertNotNull(l);
+            assertEquals(IslandType.ARCHWAY, IslandType.of(l), who(l));
+            int floor = l.altitude - com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW;
+            int ceiling = l.altitude + com.skylore.islands.worldgen.IslandLayout.Y_PAD_ABOVE;
+            for (int x = -19716; x <= -19680; x++) {
+                for (int z = 3770; z <= 3792; z++) {
+                    if (ArchwayIsland.gapEdge(l, x, z) >= -1.0) {
+                        continue;
+                    }
+                    for (int y = floor; y <= ceiling; y++) {
+                        if (TerrainProbe.solid(x, y, z)) {
+                            m.check(false, "rock at " + x + "," + y + "," + z + " across the seen gap");
+                            break;
+                        }
+                    }
+                }
+            }
+            mouthsOpen(l, m, new int[1]);
+            archTopsWithinABlock(l, m);
+            walkOnsAndCrossing(l, m);
+        } finally {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+        }
+        m.assertNone();
+    }
+
+    /**
+     * Trees are kept off wherever the walk passes within TREE_REACH over the lobes' table, and 2 columns either side,
+     * as well as round the feet; they are allowed on the lobes 6 blocks out from that guard.
+     */
+    @Test
+    void treeGuardCoversTheWalk() {
+        Misses m = new Misses();
+        for (IslandLayout l : archways()) {
+            ArchwayIsland.Shape s = ArchwayIsland.shape(l);
+            String on = " on " + who(l);
+            int table = l.altitude + s.lobeTop;
+            int[] box = ArchwayIsland.archBox(l);
+            int guarded = 0;
+            for (int x = box[0]; x <= box[3]; x++) {
+                for (int z = box[2]; z <= box[5]; z++) {
+                    int[] col = archSpan(l, x, z);
+                    if (col == null || col[0] > table + TREE_REACH || ArchwayIsland.gapEdge(l, x, z) < 0.0) {
+                        continue;
+                    }
+                    for (int dx = -2; dx <= 2; dx++) {
+                        for (int dz = -2; dz <= 2; dz++) {
+                            if (own(l, x + dx, z + dz)) {
+                                guarded++;
+                                m.check(IslandType.treelessAt(x + dx, z + dz), "tree allowed by the walk at " + (x + dx)
+                                        + "," + (z + dz) + on);
+                            }
+                        }
+                    }
+                }
+            }
+            m.check(guarded > 100, "guarded columns " + guarded + on);
+            // 6 blocks out from the guard's widest reach, 3 blocks (2 columns, diagonals included) from the arch's side.
+            double out = s.archHalf + 3 + 6.5;
+            for (int u = -s.span / 2; u <= s.span / 2; u++) {
+                for (double w : new double[] {-out, out}) {
+                    int[] c = column(l, u, w);
+                    if (ArchwayIsland.gapEdge(l, c[0], c[1]) >= 0.0 && own(l, c[0], c[1])) {
+                        m.refute(IslandType.treelessAt(c[0], c[1]), "tree kept off 6 from the guard at " + c[0] + ","
+                                + c[1] + on);
+                    }
+                }
+            }
+        }
+        m.assertNone();
+    }
+
+    /**
+     * Over the arch's top block in every column, the HEADROOM blocks are cleared of leaves, vines and plants, and the
+     * block over them is not; the rule clears leaves, vines, grass and snow layers, never a log, fluid, a container or
+     * rock.
+     */
+    @Test
+    void clearedOverTheWalk() {
+        Misses m = new Misses();
+        for (IslandLayout l : archways()) {
+            int[] box = ArchwayIsland.archBox(l);
+            for (int x = box[0]; x <= box[3]; x++) {
+                for (int z = box[2]; z <= box[5]; z++) {
+                    int[] col = archSpan(l, x, z);
+                    if (col == null) {
+                        continue;
+                    }
+                    String at = " at " + x + "," + z + " on " + who(l);
+                    m.refute(ArchwayIsland.clearedAt(l, x, col[0], z), "the top block cleared" + at);
+                    for (int h = 1; h <= HEADROOM; h++) {
+                        m.check(ArchwayIsland.clearedAt(l, x, col[0] + h, z), "not cleared " + h + " over the walk" + at);
+                    }
+                    m.refute(ArchwayIsland.clearedAt(l, x, col[0] + HEADROOM + 1, z), "cleared over the headroom" + at);
+                }
+            }
+        }
+        for (BlockState b : List.of(Blocks.OAK_LEAVES.defaultBlockState(), Blocks.VINE.defaultBlockState(),
+                Blocks.SHORT_GRASS.defaultBlockState(), Blocks.SNOW.defaultBlockState())) {
+            m.check(ArchwayIsland.clears(b), "keeps " + b);
+        }
+        for (BlockState b : List.of(Blocks.AIR.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(),
+                Blocks.WATER.defaultBlockState(), Blocks.CHEST.defaultBlockState(), Blocks.STONE.defaultBlockState())) {
+            m.refute(ArchwayIsland.clears(b), "clears " + b);
+        }
+        m.assertNone();
+    }
 
 }

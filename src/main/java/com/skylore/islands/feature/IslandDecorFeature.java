@@ -475,8 +475,10 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
      * An archway's arch, vines and cache inside this chunk, in that order. The arch is a block per position over its box,
      * swept over the part of the box in this chunk, so each chunk places its own blocks whichever comes first, those
      * wholly over the gap included. A block of the arch is placed only over air, a snow layer, a plant or the island's
-     * ground (see {@link ArchwayIsland#replaces}), a plant cleared with its other half; a vine only into air, each run
-     * stopping at the first block that is not, so no vine hangs under a gap in its run; the cache on the crown.
+     * ground (see {@link ArchwayIsland#replaces}), a plant cleared with its other half, and the open blocks over its walk
+     * are cleared of leaves, vines and plants ({@link ArchwayIsland#clears}), so a tree grown there before the arch leaves
+     * the walk open (a log stays); a vine only into air, each run stopping at the first block that is not, so no vine
+     * hangs under a gap in its run; the cache on the crown.
      */
     private static boolean placeArchway(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int chunkX,
             int chunkZ) {
@@ -489,15 +491,18 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         int maxZ = Math.min(box[5], (chunkZ << 4) + 15);
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
-                for (int y = box[1]; y <= box[4]; y++) {
+                for (int y = box[1]; y <= box[4] + ArchwayIsland.HEADROOM; y++) {
                     BlockState state = ArchwayIsland.archBlock(l, x, y, z);
-                    if (state == null) {
+                    if (state == null && !ArchwayIsland.clearedAt(l, x, y, z)) {
                         continue;
                     }
                     pos.set(x, y, z);
                     BlockState there = level.getBlockState(pos);
-                    if (ArchwayIsland.replaces(there)) {
+                    if (state != null && ArchwayIsland.replaces(there)) {
                         replacePlant(level, pos, there, state);
+                        placed = true;
+                    } else if (state == null && ArchwayIsland.clears(there)) {
+                        replacePlant(level, pos, there, Blocks.AIR.defaultBlockState());
                         placed = true;
                     }
                 }

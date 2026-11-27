@@ -83,6 +83,40 @@ public final class ArchwayIsland {
     static final int FIT_NONE = 4;
 
     /**
+     * Past FOOT_OUT a foot runs on down, a block per column, until its top is RUN_OUT_BURY under the designed ground, so
+     * the walk meets the ground wherever the lobe falls away; at most RUN_OUT_MAX more columns, and never off the body.
+     */
+    private static final int RUN_OUT_BURY = 2;
+    private static final int RUN_OUT_MAX = 16;
+    /**
+     * Added to the walk's height before it is stepped to whole blocks, so the column nearest the arch's middle reaches
+     * the full rise: its height there is at most about 0.011 under it.
+     */
+    private static final double CROWN_EASE = 0.02;
+    /** Open blocks kept over the walk: decoration clears leaves and plants from them. */
+    public static final int HEADROOM = 3;
+    /**
+     * Where a foot has no walk-on (an arch column whose stand has a 4-neighbour of the lobe's ground within a block), a
+     * landing of at most LANDING_MAX treads steps down off it, one block lower each, on the island's own columns.
+     */
+    static final int LANDING_MAX = 6;
+    /**
+     * Trees stay off where the walk passes within TREE_REACH over the lobes' table, and 2 columns either side, diagonals
+     * included: WALK_CLEAR blocks from the arch's side, over columns whose top is within TREE_REACH and 2 more blocks
+     * (two columns' worth of the walk's rise) of the table.
+     */
+    private static final int TREE_REACH = 14;
+    private static final int WALK_CLEAR = 3;
+    /** A foot's walk-on is looked for from this many blocks in from its inner end out to its end. */
+    private static final int WALK_ON_IN = 8;
+    /**
+     * Past the outline the gap's cut reaches MOUTH_REACH blocks out (the mouth is kept open a corner's width and a
+     * little less than that), only where nothing but the archway stands within OTHERS_CLEAR blocks.
+     */
+    private static final double MOUTH_REACH = 14.0;
+    private static final int OTHERS_CLEAR = 3;
+
+    /**
      * Carvers stay out of the ground GUARD_REACH columns round each foot, from GUARD_DEPTH under its lowest ground up,
      * and GUARD_SLACK more, since the terrain's ground can lie a couple of blocks under the designed top.
      */
@@ -177,8 +211,29 @@ public final class ArchwayIsland {
         final double archHalf;
         final int crownThick;
         final int endThick;
+        /**
+         * The walk's height goes by whole columns along the arch's line on the axis it runs most along (x when
+         * {@code alongX}), counted from the arch's middle ({@code stepFrom}, signed as u by {@code stepSign}), so every
+         * move from a column to any of its eight neighbours changes it by at most one: a parabola from the crown with
+         * {@code curve}, steepening to a block per column at {@code bend} columns out, then a block per column on.
+         */
+        final boolean alongX;
+        final double stepFrom;
+        final int stepSign;
+        final double curve;
+        final double bend;
         /** The lowest designed ground under each foot (u negative, then positive), over the altitude. */
         final int[] footLow = new int[2];
+        /** How far past span / 2 each end of the arch runs on, in blocks along its line. */
+        final int[] runOut = new int[2];
+        /** Whether each foot has a walk-on as designed by itself, and else how many treads its landing takes (0: none). */
+        final boolean[] walkOn = new boolean[2];
+        final int[] landing = new int[2];
+        /** Each landing's arch column it leads off, its direction (Direction 2D data) and that column's top over the altitude. */
+        final int[] landX = new int[2];
+        final int[] landZ = new int[2];
+        final int[] landDir = new int[2];
+        final int[] landTop = new int[2];
         /** The lowest designed ground round each foot, out to GUARD_REACH, over the altitude. */
         final int[] guardLow = new int[2];
         /** The arch's bounds: min x, y, z, then max x, y, z. */
@@ -255,35 +310,89 @@ public final class ArchwayIsland {
             rise = span / 4;
             gapHalf = best[3];
             lobeShare = best[4];
+            alongX = Math.abs(px) >= Math.abs(pz);
+            stepFrom = alongX ? cx + ax * offset : cz + az * offset;
+            stepSign = (alongX ? px : pz) >= 0.0 ? 1 : -1;
+            // Columns from the middle to a span's end on that axis, and the profile: a plain parabola where its slope
+            // stays within a block per column, else one that steepens to it and runs on straight.
+            double steps = Math.max(Math.abs(px), Math.abs(pz)) * span / 2.0;
+            if (2.0 * (steps - rise) >= steps) {
+                curve = rise / (steps * steps);
+                bend = steps * steps / (2.0 * rise);
+            } else {
+                curve = 1.0 / (4.0 * (steps - rise));
+                bend = 2.0 * (steps - rise);
+            }
 
-            // The ground under each foot and round it, as the terrain lays it.
+            // The ground under each foot, as the terrain lays it.
             for (int side = 0; side < 2; side++) {
                 int sign = side == 0 ? -1 : 1;
                 double foot = Double.POSITIVE_INFINITY;
-                double guard = Double.POSITIVE_INFINITY;
-                for (int du = -FOOT_IN - GUARD_REACH; du <= FOOT_OUT + GUARD_REACH; du++) {
-                    for (int dw = -(int) archHalf - GUARD_REACH; dw <= (int) archHalf + GUARD_REACH; dw++) {
+                for (int du = -FOOT_IN; du <= FOOT_OUT; du++) {
+                    for (int dw = -(int) archHalf; dw <= (int) archHalf; dw++) {
                         int[] col = column(this, sign * (span / 2.0 + du), dw);
-                        if (outline.inDist(col[0], col[1]) <= 0.0) {
-                            continue;
-                        }
-                        double g = groundAt(corners, col[0], col[1]);
-                        guard = Math.min(guard, g);
-                        if (du >= -FOOT_IN && du <= FOOT_OUT && Math.abs(dw) <= archHalf) {
-                            foot = Math.min(foot, g);
+                        if (outline.inDist(col[0], col[1]) > 0.0) {
+                            foot = Math.min(foot, groundAt(corners, col[0], col[1]));
                         }
                     }
                 }
                 footLow[side] = foot == Double.POSITIVE_INFINITY ? lobeTop : (int) Math.floor(foot);
+            }
+
+            // Each end runs on down into the lobe until it is buried, while its columns stay on the body.
+            for (int side = 0; side < 2; side++) {
+                int sign = side == 0 ? -1 : 1;
+                int out = FOOT_OUT;
+                for (int run = FOOT_OUT; run <= FOOT_OUT + RUN_OUT_MAX; run++) {
+                    double u = sign * (span / 2.0 + run);
+                    boolean on = true;
+                    for (int sw = -1; sw <= 1 && on; sw++) {
+                        int[] col = column(this, u, sw * archHalf);
+                        on = outline.inDist(col[0], col[1]) >= ARCH_RIM;
+                    }
+                    if (run > FOOT_OUT && !on) {
+                        break;
+                    }
+                    out = run;
+                    int[] mid = column(this, u, 0.0);
+                    if (topDy(this, mid[0], mid[1]) <= Math.floor(groundAt(corners, mid[0], mid[1])) - RUN_OUT_BURY) {
+                        break;
+                    }
+                }
+                runOut[side] = out;
+            }
+
+            // Each foot's walk-on, as the terrain lays the ground, else the shortest landing that gives one.
+            for (int side = 0; side < 2; side++) {
+                walkOn[side] = footWalkOn(corners, side);
+                if (!walkOn[side]) {
+                    landing(corners, side);
+                }
+            }
+
+            // The ground round each foot, out to GUARD_REACH, for the carvers' guard.
+            for (int side = 0; side < 2; side++) {
+                int sign = side == 0 ? -1 : 1;
+                double guard = Double.POSITIVE_INFINITY;
+                for (int du = -FOOT_IN - GUARD_REACH; du <= runOut[side] + GUARD_REACH; du++) {
+                    for (int dw = -(int) archHalf - GUARD_REACH; dw <= (int) archHalf + GUARD_REACH; dw++) {
+                        int[] col = column(this, sign * (span / 2.0 + du), dw);
+                        if (outline.inDist(col[0], col[1]) > 0.0) {
+                            guard = Math.min(guard, groundAt(corners, col[0], col[1]));
+                        }
+                    }
+                }
                 guardLow[side] = guard == Double.POSITIVE_INFINITY ? lobeTop : (int) Math.floor(guard);
             }
 
+            // Over every column of the arch: its bounds, and the crown, its highest top block on the column nearest
+            // the arch's middle that reaches it.
             int minX = Integer.MAX_VALUE;
             int minZ = Integer.MAX_VALUE;
             int maxX = Integer.MIN_VALUE;
             int maxZ = Integer.MIN_VALUE;
-            double reach = span / 2.0 + FOOT_OUT;
             for (int su = -1; su <= 1; su += 2) {
+                double reach = span / 2.0 + runOut[su < 0 ? 0 : 1];
                 for (int sw = -1; sw <= 1; sw += 2) {
                     double x = cx + px * su * reach + ax * (offset + sw * archHalf);
                     double z = cz + pz * su * reach + az * (offset + sw * archHalf);
@@ -293,44 +402,49 @@ public final class ArchwayIsland {
                     maxZ = Math.max(maxZ, (int) Math.ceil(z) + 1);
                 }
             }
-            // The lowest block: the underside falls as |u| grows (the top falls and the arch thickens), so it is lowest
-            // just inside each foot's inner end, or at the outer end, where a foot is sunk under its ground.
-            int lowest = Integer.MAX_VALUE;
-            for (int sign = -1; sign <= 1; sign += 2) {
-                lowest = Math.min(lowest, bottomDy(this, sign * (span / 2.0 - FOOT_IN - 1e-9)));
-                lowest = Math.min(lowest, bottomDy(this, sign * (span / 2.0 + FOOT_OUT)));
-            }
-            box = new int[] {minX, altitude + lowest, minZ, maxX, altitude + lobeTop + rise, maxZ};
-
-            // The crown: the arch's highest top block, on the column nearest the arch's middle that reaches it. The
-            // top is highest where |u| is least, and every column within a block of u = 0 lies in this square.
-            int mx = (int) Math.round(cx + ax * offset);
-            int mz = (int) Math.round(cz + az * offset);
-            int square = (int) Math.ceil(archHalf) + 2;
-            int topX = mx;
-            int topZ = mz;
-            int topY = Integer.MIN_VALUE;
+            int[] bounds = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE,
+                    Integer.MIN_VALUE, Integer.MIN_VALUE};
+            int topX = cx;
+            int topZ = cz;
             double near = Double.MAX_VALUE;
-            for (int x = mx - square; x <= mx + square; x++) {
-                for (int z = mz - square; z <= mz + square; z++) {
+            for (int x = minX; x <= maxX; x++) {
+                for (int z = minZ; z <= maxZ; z++) {
                     double w = along(this, x, z);
                     double u = across(this, x, z);
-                    if (Math.abs(w) > archHalf || Math.abs(u) > 1.0) {
+                    if (!onFootprint(this, u, w)) {
                         continue;
                     }
-                    int y = topDy(this, u);
+                    int top = topDy(this, x, z);
                     double d = Math.hypot(w, u);
-                    if (y > topY || y == topY && d < near) {
+                    if (top > bounds[4] || top == bounds[4] && d < near) {
                         topX = x;
                         topZ = z;
-                        topY = y;
                         near = d;
                     }
+                    bounds[0] = Math.min(bounds[0], x);
+                    bounds[2] = Math.min(bounds[2], z);
+                    bounds[3] = Math.max(bounds[3], x);
+                    bounds[5] = Math.max(bounds[5], z);
+                    bounds[1] = Math.min(bounds[1], bottomDy(this, x, z));
+                    bounds[4] = Math.max(bounds[4], top);
                 }
             }
+            for (int side = 0; side < 2; side++) {
+                Direction d = Direction.from2DDataValue(landDir[side]);
+                for (int i = 1; i <= landing[side]; i++) {
+                    int x = landX[side] + d.getStepX() * i;
+                    int z = landZ[side] + d.getStepZ() * i;
+                    bounds[0] = Math.min(bounds[0], x);
+                    bounds[2] = Math.min(bounds[2], z);
+                    bounds[3] = Math.max(bounds[3], x);
+                    bounds[5] = Math.max(bounds[5], z);
+                    bounds[1] = Math.min(bounds[1], landTop[side] - i);
+                }
+            }
+            box = new int[] {bounds[0], altitude + bounds[1], bounds[2], bounds[3], altitude + bounds[4], bounds[5]};
             crownX = topX;
             crownZ = topZ;
-            crownY = altitude + topY;
+            crownY = altitude + bounds[4];
 
             // Vine runs beside the arch over the gap, each against a column of the arch's side.
             SplittableRandom r = new SplittableRandom(l.cellHash ^ 0x510E527FADE682D1L);
@@ -351,7 +465,98 @@ public final class ArchwayIsland {
 
         /** About how many bytes the shape holds: its fields, the distance grid and the arrays. */
         long retainedBytes() {
-            return 16 + 4L * 12 + 8L * 8 + outline.retainedBytes() + 4 * 16 + 4L * (2 + 2 + box.length + vines.length);
+            return 16 + 4L * 14 + 8L * 11 + outline.retainedBytes() + 11 * 16
+                    + 4L * (2 + 2 + 2 + 2 + 5 * 2 + box.length + vines.length);
+        }
+
+        /** The stand over the altitude in arch column (x, z) as designed: its top, or the ground where that is higher. */
+        private int stand(Corners corners, int x, int z) {
+            return Math.max(topDy(this, x, z), (int) Math.floor(groundAt(corners, x, z)));
+        }
+
+        /**
+         * True when designed ground {@code ground} meets a stand at {@code y}: level with it or a block over it. The
+         * terrain's ground near a falling rim lies up to a block or two under the designed one, so a block under it is
+         * not taken.
+         */
+        private static boolean meets(double ground, int y) {
+            double g = Math.floor(ground);
+            return g >= y && g <= y + 1;
+        }
+
+        /** True when column (x, z), off the arch, is the island's own ground outside the gap. */
+        private boolean lobeGround(int x, int z) {
+            return !onFootprint(this, across(this, x, z), along(this, x, z)) && outline.inDist(x, z) >= ARCH_RIM
+                    && Math.abs(across(this, x, z)) > gapHalf;
+        }
+
+        /**
+         * True when foot {@code side} has a walk-on as designed: an arch column of the foot whose stand has a 4-neighbour
+         * of the lobe's ground that {@link #meets} it.
+         */
+        private boolean footWalkOn(Corners corners, int side) {
+            int sign = side == 0 ? -1 : 1;
+            double from = Math.max(gapHalf + 1.0, span / 2.0 - FOOT_IN - WALK_ON_IN);
+            for (double u = from; u <= span / 2.0 + runOut[side]; u += 1.0) {
+                for (double w = -archHalf; w <= archHalf; w += 1.0) {
+                    int[] c = column(this, sign * u, w);
+                    if (!onFootprint(this, across(this, c[0], c[1]), along(this, c[0], c[1]))) {
+                        continue;
+                    }
+                    int y = stand(corners, c[0], c[1]);
+                    for (Direction d : Direction.Plane.HORIZONTAL) {
+                        int nx = c[0] + d.getStepX();
+                        int nz = c[1] + d.getStepZ();
+                        if (lobeGround(nx, nz) && meets(groundAt(corners, nx, nz), y)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        /**
+         * The shortest landing for foot {@code side}: off an exposed arch column of the foot, in one of the four
+         * directions, treads a block lower each over the island's own ground, until the column past the last tread is
+         * ground that {@link #meets} it; at most LANDING_MAX treads. Leaves the landing at 0 when none reaches.
+         */
+        private void landing(Corners corners, int side) {
+            int sign = side == 0 ? -1 : 1;
+            int best = LANDING_MAX + 1;
+            double from = Math.max(gapHalf + 1.0, span / 2.0 - FOOT_IN - WALK_ON_IN);
+            for (double u = from; u <= span / 2.0 + runOut[side]; u += 1.0) {
+                for (double w = -archHalf; w <= archHalf; w += 1.0) {
+                    int[] c = column(this, sign * u, w);
+                    if (!onFootprint(this, across(this, c[0], c[1]), along(this, c[0], c[1]))) {
+                        continue;
+                    }
+                    int top = topDy(this, c[0], c[1]);
+                    if (top < Math.floor(groundAt(corners, c[0], c[1]))) {
+                        continue;
+                    }
+                    for (Direction d : Direction.Plane.HORIZONTAL) {
+                        for (int i = 1; i < best; i++) {
+                            int tx = c[0] + d.getStepX() * i;
+                            int tz = c[1] + d.getStepZ() * i;
+                            if (!lobeGround(tx, tz) || Math.floor(groundAt(corners, tx, tz)) > top - i) {
+                                break;
+                            }
+                            int nx = tx + d.getStepX();
+                            int nz = tz + d.getStepZ();
+                            if (lobeGround(nx, nz) && meets(groundAt(corners, nx, nz), top - i)) {
+                                best = i;
+                                landing[side] = i;
+                                landX[side] = c[0];
+                                landZ[side] = c[1];
+                                landDir[side] = d.get2DDataValue();
+                                landTop[side] = top;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         /** Columns in both feet. */
@@ -362,7 +567,8 @@ public final class ArchwayIsland {
         /**
          * How many columns of both feet stand for placement {@code p} (heading, offset, span, gap half width): at least
          * FOOT_RIM in from the outline, FOOT_BACK back from the gap's edge, and with designed ground reaching the arch's
-         * lowest block there as the curve lays it before the foot is buried.
+         * lowest block there as a parabola over u lays it before the foot is buried (the walk's stepped profile never
+         * stands over that parabola on the arch's line, so the foot reaches the ground at least as well).
          */
         private int standing(Corners corners, double[] p) {
             double ux = -Math.sin(p[0]);
@@ -591,6 +797,30 @@ public final class ArchwayIsland {
         }
     }
 
+    /** True leaves the gap's cut off the columns past the outline, for comparing the terrain without it (test hook). */
+    static volatile boolean mouthsOff;
+
+    /**
+     * The gap's mouth at column (x, z) of {@code l} past its outline: within the cut's reach of the gap's walls and
+     * MOUTH_REACH blocks of the outline, the column carries the same cut, so the island's own satellites, islets and rim
+     * rock standing there are cut too and the gap runs open out past the edge. The cut lowers only this island's own
+     * rock, and is left off wherever another island's body, satellite or islet or a land bridge stands within
+     * OTHERS_CLEAR blocks.
+     */
+    static void mouthColumn(IslandVolume.ColumnContrib c, IslandLayout l, int x, int z, IslandLayout[] nearby,
+            int nearbyCount) {
+        if (mouthsOff) {
+            return;
+        }
+        Shape s = shape(l);
+        double edge = Math.abs(across(s, x, z)) - s.gapHalf;
+        if (edge >= CARVE_REACH || s.outline.inDist(x, z) < -MOUTH_REACH
+                || !OutlineGrid.clearOfOthers(l, x, z, nearby, nearbyCount, OTHERS_CLEAR, 1, false)) {
+            return;
+        }
+        c.chamber = GeodeIsland.crackOnly(edge);
+    }
+
     /**
      * True where no carver may cut on archway {@code l}: the ground under and round each foot, GUARD_REACH columns
      * round it, from GUARD_DEPTH and GUARD_SLACK under the lowest ground there to over the lobes' table.
@@ -599,7 +829,7 @@ public final class ArchwayIsland {
         Shape s = shape(l);
         double u = across(s, x, z);
         double out = Math.abs(u) - s.span / 2.0;
-        if (out < -FOOT_IN - GUARD_REACH || out > FOOT_OUT + GUARD_REACH
+        if (out < -FOOT_IN - GUARD_REACH || out > s.runOut[u < 0 ? 0 : 1] + GUARD_REACH
                 || Math.abs(along(s, x, z)) > s.archHalf + GUARD_REACH) {
             return false;
         }
@@ -609,12 +839,30 @@ public final class ArchwayIsland {
 
     // ---- the arch --------------------------------------------------------------------------------------------
 
-    /** The arch's walk surface over the altitude at u blocks across the gap: lobeTop + rise * (1 - (2u / span)^2). */
+    /**
+     * The arch's walk surface over the altitude on its line, u blocks across the gap: lobeTop plus the walk's height at
+     * that many columns along the axis the line runs most along (see {@link Shape#curve}), before it is stepped.
+     */
     public static double archTopDy(IslandLayout l, double u) {
         Shape s = shape(l);
-        return archTop(s.lobeTop, s.span, u);
+        return s.lobeTop + walk(s, u * Math.max(Math.abs(s.px), Math.abs(s.pz)));
     }
 
+    /** The walk's height over the table {@code steps} columns from the arch's middle: rise at the crown, 0 at the span's ends. */
+    private static double walk(Shape s, double steps) {
+        double a = Math.abs(steps);
+        if (a <= s.bend) {
+            return s.rise - s.curve * a * a;
+        }
+        return s.rise - s.curve * s.bend * s.bend - (a - s.bend);
+    }
+
+    /** Columns from the arch's middle to column (x, z), along the axis the arch's line runs most along, signed as u. */
+    private static double steps(Shape s, int x, int z) {
+        return s.stepSign * ((s.alongX ? x : z) - s.stepFrom);
+    }
+
+    /** A parabola over u from lobeTop + rise at u = 0 to lobeTop at u = ± span / 2, as the fit judges a foot by. */
     private static double archTop(int lobeTop, int span, double u) {
         double t = 2.0 * u / span;
         return lobeTop + span / 4 * (1.0 - t * t);
@@ -626,18 +874,45 @@ public final class ArchwayIsland {
         return s.crownThick + (int) Math.round((s.endThick - s.crownThick) * Math.min(1.0, t * t));
     }
 
-    /** The arch's top block over the altitude at u: the walk surface stepped to whole blocks. */
-    private static int topDy(Shape s, double u) {
-        return (int) Math.floor(archTop(s.lobeTop, s.span, u));
+    /**
+     * The arch's top block over the altitude in column (x, z): the walk's height stepped to whole blocks. Moving to any
+     * of the column's eight neighbours moves the column count by at most one and the height by at most a block per
+     * column, so the top changes by at most a block.
+     */
+    private static int topDy(Shape s, int x, int z) {
+        return s.lobeTop + (int) Math.floor(walk(s, steps(s, x, z)) + CROWN_EASE);
     }
 
-    /** The arch's lowest block over the altitude at u: its thickness under the top, in a foot FOOT_SINK underground. */
-    private static int bottomDy(Shape s, double u) {
-        int bottom = topDy(s, u) - thickness(s, s.span, u) + 1;
+    /** The arch's lowest block over the altitude in column (x, z): its thickness under the top, in a foot FOOT_SINK underground. */
+    private static int bottomDy(Shape s, int x, int z) {
+        double u = across(s, x, z);
+        int bottom = topDy(s, x, z) - thickness(s, s.span, u) + 1;
         if (Math.abs(u) >= s.span / 2.0 - FOOT_IN) {
             bottom = Math.min(bottom, s.footLow[u < 0 ? 0 : 1] - FOOT_SINK);
         }
         return bottom;
+    }
+
+    /** The tread of a landing at column (x, z), as {its top over the altitude}, or Integer.MIN_VALUE where there is none. */
+    private static int treadTop(Shape s, int x, int z) {
+        for (int side = 0; side < 2; side++) {
+            if (s.landing[side] == 0) {
+                continue;
+            }
+            Direction d = Direction.from2DDataValue(s.landDir[side]);
+            int dx = x - s.landX[side];
+            int dz = z - s.landZ[side];
+            int i = dx * d.getStepX() + dz * d.getStepZ();
+            if (dx * d.getStepZ() - dz * d.getStepX() == 0 && i >= 1 && i <= s.landing[side]) {
+                return s.landTop[side] - i;
+            }
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    /** True on the arch's columns: within its half width of its line, and out to each end's run past the span. */
+    private static boolean onFootprint(Shape s, double u, double w) {
+        return Math.abs(w) <= s.archHalf && u >= -s.span / 2.0 - s.runOut[0] && u <= s.span / 2.0 + s.runOut[1];
     }
 
     /** The arch's bounds: min x, y, z, then max x, y, z, every block included. */
@@ -646,22 +921,23 @@ public final class ArchwayIsland {
     }
 
     /**
-     * The arch's block at (x, y, z), or null: within its half width of its line and FOOT_OUT past its span's ends, from
-     * its lowest block to its top block; the top block moss or grass, the rest the cliff rock of a waterfall's face.
+     * The arch's block at (x, y, z), or null: on its columns, from its lowest block to its top block, and a landing's
+     * treads; the top block (and a tread) moss or grass, the rest the cliff rock of a waterfall's face.
      */
     public static BlockState archBlock(IslandLayout l, int x, int y, int z) {
         Shape s = shape(l);
-        if (Math.abs(along(s, x, z)) > s.archHalf) {
-            return null;
-        }
-        double u = across(s, x, z);
-        if (Math.abs(u) > s.span / 2.0 + FOOT_OUT) {
-            return null;
-        }
         int dy = y - s.altitude;
-        int top = topDy(s, u);
-        if (dy > top || dy < bottomDy(s, u)) {
-            return null;
+        int top;
+        if (!onFootprint(s, across(s, x, z), along(s, x, z))) {
+            top = treadTop(s, x, z);
+            if (dy != top) {
+                return null;
+            }
+        } else {
+            top = topDy(s, x, z);
+            if (dy > top || dy < bottomDy(s, x, z)) {
+                return null;
+            }
         }
         if (dy == top) {
             long roll = Math.floorMod(WallOres.hash(l.cellHash ^ 0x7A3C9E1DL, x, y, z), 100L);
@@ -678,15 +954,51 @@ public final class ArchwayIsland {
         return StormcapIsland.replaces(there);
     }
 
-    /** True on the arch's columns and TREE_CLEAR columns round each foot, where trees are kept off. */
+    /**
+     * True for the HEADROOM blocks over the arch's top block at (x, y, z): decoration clears leaves and plants from them
+     * ({@link #clears}), so a tree grown there before the arch was laid leaves the walk open.
+     */
+    public static boolean clearedAt(IslandLayout l, int x, int y, int z) {
+        Shape s = shape(l);
+        int top = onFootprint(s, across(s, x, z), along(s, x, z)) ? topDy(s, x, z) : treadTop(s, x, z);
+        if (top == Integer.MIN_VALUE) {
+            return false;
+        }
+        int over = y - s.altitude - top;
+        return over >= 1 && over <= HEADROOM;
+    }
+
+    /** True for what is cleared over the walk: leaves, vines, plants and snow layers. Never air, a log, fluid or rock. */
+    public static boolean clears(BlockState there) {
+        return !there.isAir() && RootedIsland.treeReplaces(there);
+    }
+
+    /**
+     * True where trees are kept off: the arch's columns; TREE_CLEAR columns round each foot; and where the walk passes
+     * within TREE_REACH over the lobes' table (a tall tree's reach over ground no higher than the table), the columns
+     * within WALK_CLEAR of the arch's sides. Trees grow before the arch is laid, and the arch keeps a log. Reads the kept shape
+     * only.
+     */
     public static boolean onArch(IslandLayout l, int x, int z) {
         Shape s = shape(l);
+        double u = across(s, x, z);
         double w = Math.abs(along(s, x, z));
-        double out = Math.abs(across(s, x, z)) - s.span / 2.0;
-        if (w <= s.archHalf && out <= FOOT_OUT) {
+        if (onFootprint(s, u, w)) {
             return true;
         }
-        return w <= s.archHalf + TREE_CLEAR && out >= -FOOT_IN - TREE_CLEAR && out <= FOOT_OUT + TREE_CLEAR;
+        for (int dx = -WALK_CLEAR; dx <= WALK_CLEAR; dx++) {
+            for (int dz = -WALK_CLEAR; dz <= WALK_CLEAR; dz++) {
+                if (treadTop(s, x + dx, z + dz) != Integer.MIN_VALUE) {
+                    return true;
+                }
+            }
+        }
+        double out = Math.abs(u) - s.span / 2.0;
+        int run = s.runOut[u < 0 ? 0 : 1];
+        if (w <= s.archHalf + TREE_CLEAR && out >= -FOOT_IN - TREE_CLEAR && out <= run + TREE_CLEAR) {
+            return true;
+        }
+        return w <= s.archHalf + WALK_CLEAR && out <= run && topDy(s, x, z) <= s.lobeTop + 1 + TREE_REACH + 2;
     }
 
     /** The crown's top block, as {x, y, z}: the arch's highest block, at mid-span. The cache stands on it. */
@@ -724,10 +1036,11 @@ public final class ArchwayIsland {
         if (face == null) {
             return false;
         }
-        double u = across(s, x + face.getStepX(), z + face.getStepZ());
+        int nx = x + face.getStepX();
+        int nz = z + face.getStepZ();
         int o = n * VINE_STRIDE;
         out[o] = x;
-        out[o + 1] = s.altitude + Math.min(topDy(s, u), bottomDy(s, u) + 1);
+        out[o + 1] = s.altitude + Math.min(topDy(s, nx, nz), bottomDy(s, nx, nz) + 1);
         out[o + 2] = z;
         out[o + 3] = face.get2DDataValue();
         out[o + 4] = length;
