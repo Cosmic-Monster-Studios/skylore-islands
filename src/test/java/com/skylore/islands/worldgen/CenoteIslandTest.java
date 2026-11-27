@@ -43,7 +43,7 @@ class CenoteIslandTest {
     private static final int RAYS = 32;
     /**
      * The ledge is 2 to 3 columns across, counted a block at a time along the line from the pit's centre; where that line
-     * crosses the columns slantwise it meets one more or one fewer (on the sample 18 of 410 heights count 4 and 3 count
+     * crosses the columns slantwise it meets one more or one fewer (on the sample 22 of 578 heights count 4 and 5 count
      * 1, of 2.5 blocks of walk).
      */
     private static final int ACROSS_LEAST = 1;
@@ -93,7 +93,7 @@ class CenoteIslandTest {
         return out;
     }
 
-    /** SAMPLE cenotes with a pit, spread over the radius range. */
+    /** SAMPLE cenotes with a pit, spread over the radius range, and every pit that moved or got a narrower mouth. */
     private static List<IslandLayout> sample() {
         if (sampleCache != null) {
             return sampleCache;
@@ -109,6 +109,12 @@ class CenoteIslandTest {
         List<IslandLayout> out = new ArrayList<>();
         for (int i = 0; i < SAMPLE; i++) {
             out.add(all.get(i * (all.size() - 1) / (SAMPLE - 1)));
+        }
+        for (IslandLayout l : all) {
+            CenoteIsland.Shape s = CenoteIsland.shape(l);
+            if ((s.fit == CenoteIsland.FIT_MOVED || s.mouth < s.wantedMouth) && !out.contains(l)) {
+                out.add(l);
+            }
         }
         sampleCache = out;
         return out;
@@ -801,7 +807,11 @@ class CenoteIslandTest {
                     continue;
                 }
                 double a = Math.atan2(e.getValue()[1], e.getValue()[0]);
+                // The unbroken run of walkable columns that holds the ledge (out past the lip the island's own top can
+                // lie at the same height).
                 Set<Long> across = new HashSet<>();
+                Set<Long> run = new HashSet<>();
+                boolean ledge = false;
                 for (double d = s.mouth - 6.0; d <= CenoteIsland.widest(s) + 4.0; d += 1.0) {
                     int[] c = at(s, a, d);
                     boolean walk = w.solid(c[0], y, c[1]);
@@ -809,8 +819,18 @@ class CenoteIslandTest {
                         walk = w.open(c[0], y + h, c[1]);
                     }
                     if (walk) {
-                        across.add(BlockPos.asLong(c[0], y, c[1]));
+                        run.add(BlockPos.asLong(c[0], y, c[1]));
+                        ledge |= w.ledge.contains(BlockPos.asLong(c[0], y, c[1]));
+                    } else {
+                        if (ledge && run.size() > across.size()) {
+                            across = new HashSet<>(run);
+                        }
+                        run.clear();
+                        ledge = false;
                     }
+                }
+                if (ledge && run.size() > across.size()) {
+                    across = run;
                 }
                 widths.add(across.size());
                 m.check(across.size() >= ACROSS_LEAST && across.size() <= ACROSS_MOST, "ledge " + across.size()
@@ -941,59 +961,105 @@ class CenoteIslandTest {
     }
 
     /**
-     * The ledge and the garden swept chunk by chunk in two orders, other islands asked in between, give the same blocks
-     * and sites; every site falls in one chunk's sweep.
+     * Drops every kept cenote shape (on the test's layouts, the terrain's and the shared builds), warms the other sample
+     * islands' column and water caches, then has the game's water cache build {@code l}'s shape again while it fills
+     * the chunk over the pit's centre (or, where that cache already held the centre's column, the uncached water it
+     * fills from): the context a shape built cold in the game meets.
+     */
+    private static void rebuildInsideWaterFill(IslandLayout l, int px, int pz) {
+        for (IslandLayout o : cenotes()) {
+            o.typeShape = null;
+        }
+        com.skylore.islands.worldgen.IslandLayout.layoutContaining(px, pz).typeShape = null;
+        TerrainProbe.layoutOfCell(l.cellX, l.cellZ).typeShape = null;
+        CenoteIsland.forgetShapes();
+        for (IslandLayout o : sample()) {
+            if (o != l) {
+                long[] c = centre(o);
+                IslandWater.waterColumnAt((int) c[0], (int) c[1]);
+                TerrainProbe.corner((int) c[0], o.altitude, (int) c[1]);
+            }
+        }
+        ChunkGenColumnCache.ensureFor(px + 4096, pz);
+        ChunkGenColumnCache.ensureFor(px, pz);
+        IslandLayout filled = com.skylore.islands.worldgen.IslandLayout.layoutContaining(px, pz);
+        if (filled.typeShape == null) {
+            // The water cache already held the pit's centre: ask the water the cache fills from, uncached.
+            IslandWater.computeWaterColumnUncached(px, pz, SkyloreConfig.cellSize(), SkyloreConfig.minIslandAltitude(),
+                    SkyloreConfig.maxIslandAltitude(), SkyloreConfig.minIslandRadius(), SkyloreConfig.maxIslandRadius());
+        }
+        l.typeShape = null;
+    }
+
+    /** The ledge's blocks and the garden's sites, swept chunk by chunk over the box, forwards or backwards. */
+    private static Map<String, Object> sweep(IslandLayout l, boolean forwards) {
+        int[] box = CenoteIsland.decorBox(l);
+        Map<String, Object> out = new HashMap<>();
+        int x0 = box[0] >> 4;
+        int x1 = box[3] >> 4;
+        int z0 = box[2] >> 4;
+        int z1 = box[5] >> 4;
+        for (int i = 0; i <= x1 - x0; i++) {
+            for (int k = 0; k <= z1 - z0; k++) {
+                int chx = forwards ? x0 + i : x1 - i;
+                int chz = forwards ? z0 + k : z1 - k;
+                for (int x = Math.max(box[0], chx << 4); x <= Math.min(box[3], (chx << 4) + 15); x++) {
+                    for (int z = Math.max(box[2], chz << 4); z <= Math.min(box[5], (chz << 4) + 15); z++) {
+                        for (int y = box[1]; y <= box[4]; y++) {
+                            BlockState b = CenoteIsland.ledgeBlock(l, x, y, z);
+                            if (b != null) {
+                                out.put("ledge " + x + "," + y + "," + z, b);
+                            }
+                        }
+                    }
+                }
+                int[] g = CenoteIsland.gardenSites(l);
+                for (int q = 0; q < g.length; q += CenoteIsland.SITE_STRIDE) {
+                    if (g[q] >> 4 == chx && g[q + 2] >> 4 == chz) {
+                        out.merge("site " + g[q] + "," + g[q + 1] + "," + g[q + 2], g[q + 3], (a, b) -> -1);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The ledge and the garden come out the same from a shape built in the test and from one built afresh inside the
+     * game's water cache filling a chunk over the pit, after other islands' caches were warmed, and swept chunk by chunk
+     * the other way round: the same blocks, sites, treads, box and landing.
      */
     @Test
     void gardenSameWhateverChunkOrder() {
         Misses m = new Misses();
         for (IslandLayout l : sample()) {
+            String on = " on " + who(l);
+            CenoteIsland.Shape s = CenoteIsland.shape(l);
+            int px = (int) Math.floor(s.ox);
+            int pz = (int) Math.floor(s.oz);
+            Map<String, Object> forward = sweep(l, true);
+            int[] path = CenoteIsland.ledgePath(l);
+            int[] sites = CenoteIsland.gardenSites(l);
             int[] box = CenoteIsland.decorBox(l);
-            Map<Long, BlockState> forward = new HashMap<>();
-            Map<Long, Integer> forwardSites = new HashMap<>();
-            Map<Long, BlockState> back = new HashMap<>();
-            Map<Long, Integer> backSites = new HashMap<>();
-            for (int pass = 0; pass < 2; pass++) {
-                Map<Long, BlockState> blocks = pass == 0 ? forward : back;
-                Map<Long, Integer> sites = pass == 0 ? forwardSites : backSites;
-                int from = pass == 0 ? box[0] >> 4 : box[3] >> 4;
-                int step = pass == 0 ? 1 : -1;
-                for (int chx = from; pass == 0 ? chx <= box[3] >> 4 : chx >= box[0] >> 4; chx += step) {
-                    for (int chz = pass == 0 ? box[2] >> 4 : box[5] >> 4;
-                            pass == 0 ? chz <= box[5] >> 4 : chz >= box[2] >> 4; chz += step) {
-                        if (pass == 1) {
-                            for (IslandLayout o : sample()) {
-                                CenoteIsland.ledgeBlock(o, chx << 4, box[1], chz << 4);
-                                CenoteIsland.gardenSites(o);
-                            }
-                        }
-                        for (int x = Math.max(box[0], chx << 4); x <= Math.min(box[3], (chx << 4) + 15); x++) {
-                            for (int z = Math.max(box[2], chz << 4); z <= Math.min(box[5], (chz << 4) + 15); z++) {
-                                for (int y = box[1]; y <= box[4]; y++) {
-                                    BlockState b = CenoteIsland.ledgeBlock(l, x, y, z);
-                                    if (b != null) {
-                                        blocks.put(BlockPos.asLong(x, y, z), b);
-                                    }
-                                }
-                            }
-                        }
-                        int[] g = CenoteIsland.gardenSites(l);
-                        for (int i = 0; i < g.length; i += CenoteIsland.SITE_STRIDE) {
-                            if (g[i] >> 4 == chx && g[i + 2] >> 4 == chz) {
-                                sites.merge(BlockPos.asLong(g[i], g[i + 1], g[i + 2]), g[i + 3], (a, b) -> -1);
-                            }
-                        }
-                    }
-                }
+            int[] top = CenoteIsland.mouthTop(l);
+            rebuildInsideWaterFill(l, px, pz);
+            IslandLayout filled = com.skylore.islands.worldgen.IslandLayout.layoutContaining(px, pz);
+            m.check(filled.typeShape instanceof CenoteIsland.Shape, "shape not built by the water" + on);
+            m.check(CenoteIsland.shape(l) != s, "shape not built again" + on);
+            Map<String, Object> back = sweep(l, false);
+            m.check(!forward.isEmpty() && forward.equals(back), "ledge or garden differs" + on);
+            m.check(java.util.Arrays.equals(path, CenoteIsland.ledgePath(l)), "treads differ" + on);
+            m.check(java.util.Arrays.equals(sites, CenoteIsland.gardenSites(l)), "sites differ" + on);
+            m.check(java.util.Arrays.equals(box, CenoteIsland.decorBox(l)), "box differs" + on);
+            m.check(java.util.Arrays.equals(top, CenoteIsland.mouthTop(l)), "landing differs" + on);
+            int swept = 0;
+            for (String k : back.keySet()) {
+                swept += k.startsWith("site") ? 1 : 0;
             }
-            m.check(!forward.isEmpty() && forward.equals(back), "ledge differs by chunk order on " + who(l));
-            m.check(forwardSites.equals(backSites), "garden differs by chunk order on " + who(l));
-            m.check(forwardSites.size() * CenoteIsland.SITE_STRIDE == CenoteIsland.gardenSites(l).length,
-                    "sites outside the sweep on " + who(l));
-            int[] p = CenoteIsland.ledgePath(l);
-            for (int i = 0; i < p.length; i += 3) {
-                m.check(p[i] >= box[0] && p[i] <= box[3] && p[i + 2] >= box[2] && p[i + 2] <= box[5]
-                        && p[i + 1] >= box[1] && p[i + 1] <= box[4], "tread outside the box on " + who(l));
+            m.check(swept * CenoteIsland.SITE_STRIDE == sites.length, "sites outside the sweep" + on);
+            for (int i = 0; i < path.length; i += 3) {
+                m.check(path[i] >= box[0] && path[i] <= box[3] && path[i + 2] >= box[2] && path[i + 2] <= box[5]
+                        && path[i + 1] >= box[1] && path[i + 1] <= box[4], "tread outside the box" + on);
             }
         }
         m.assertNone();
@@ -1024,34 +1090,158 @@ class CenoteIslandTest {
         }
     }
 
-    /** The pit's paint depends on the position alone, whatever order the columns are asked in. */
+    /**
+     * The pit's paint depends on the position alone: the same whatever order the columns are asked in, and the same from
+     * a shape built afresh, cold, as from the one the test built.
+     */
     @Test
     void paintIsPerBlock() {
         for (IslandLayout l : sample().subList(0, 3)) {
             CenoteIsland.Shape s = CenoteIsland.shape(l);
-            int checked = 0;
+            Map<Long, BlockState> first = new HashMap<>();
             int reach = (int) Math.ceil(CenoteIsland.widest(s)) + 3;
-            for (int x = (int) s.ox - reach; x <= (int) s.ox + reach; x += 2) {
-                for (int z = (int) s.oz - reach; z <= (int) s.oz + reach; z += 2) {
-                    CenoteIsland.Column col = CenoteIsland.pitColumn(l, x, z);
-                    if (col == null) {
-                        continue;
-                    }
-                    for (int y = col.bottomY(); y <= col.topY(); y += 3) {
-                        for (int d = 0; d < 3; d++) {
-                            BlockState first = col.blockAt(x, y, z, d);
-                            CenoteIsland.Column other = CenoteIsland.pitColumn(l, x + 1, z - 2);
-                            if (other != null) {
-                                other.blockAt(x + 1, y + 1, z - 2, d);
+            for (int pass = 0; pass < 2; pass++) {
+                int checked = 0;
+                for (int x = (int) s.ox - reach; x <= (int) s.ox + reach; x += 2) {
+                    for (int z = (int) s.oz - reach; z <= (int) s.oz + reach; z += 2) {
+                        CenoteIsland.Column col = CenoteIsland.pitColumn(l, x, z);
+                        if (col == null) {
+                            continue;
+                        }
+                        for (int y = col.bottomY(); y <= col.topY(); y += 3) {
+                            for (int d = 0; d < 3; d++) {
+                                BlockState b = col.blockAt(x, y, z, d);
+                                CenoteIsland.Column other = CenoteIsland.pitColumn(l, x + 1, z - 2);
+                                if (other != null) {
+                                    other.blockAt(x + 1, y + 1, z - 2, d);
+                                }
+                                assertEquals(b, CenoteIsland.pitColumn(l, x, z).blockAt(x, y, z, d), x + "," + y + "," + z);
+                                long key = BlockPos.asLong(x, y, z) * 4 + d;
+                                if (pass == 0) {
+                                    first.put(key, b);
+                                } else {
+                                    assertEquals(first.get(key), b, "rebuilt shape paints " + x + "," + y + "," + z);
+                                }
+                                checked += b != null ? 1 : 0;
                             }
-                            assertEquals(first, CenoteIsland.pitColumn(l, x, z).blockAt(x, y, z, d), x + "," + y + "," + z);
-                            checked += first != null ? 1 : 0;
                         }
                     }
                 }
+                assertTrue(checked > 300, "checked " + checked);
+                for (IslandLayout o : cenotes()) {
+                    o.typeShape = null;
+                }
+                CenoteIsland.forgetShapes();
+                assertTrue(CenoteIsland.shape(l) != s, "shape not built again");
             }
-            assertTrue(checked > 300, "checked " + checked);
         }
+    }
+
+    /**
+     * The pit's belly stays off the outline: on every cenote, along RAYS headings, the last column of the island's own
+     * body nearest the pit has the plain belly, as the terrain works it out for an ordinary column there. Prints the
+     * nearest such column's distance past the widest wall.
+     */
+    @Test
+    void bellyStaysOffTheOutline() {
+        Misses m = new Misses();
+        double nearest = Double.MAX_VALUE;
+        for (IslandLayout l : cenotes()) {
+            CenoteIsland.Shape s = CenoteIsland.shape(l);
+            if (!s.pit) {
+                continue;
+            }
+            for (int i = 0; i < RAYS; i++) {
+                double a = i * 2.0 * Math.PI / RAYS;
+                int[] last = null;
+                for (double d = 0.0; d < 120.0; d += 0.5) {
+                    int[] c = at(s, a, d);
+                    if (!own(l, c[0], c[1]) || normDist(l, c[0], c[1]) >= 1.0) {
+                        break;
+                    }
+                    last = c;
+                }
+                if (last == null) {
+                    continue;
+                }
+                nearest = Math.min(nearest, s.rho(last[0], last[1]) - CenoteIsland.widest(s));
+                IslandVolume.ColumnDensity cd = IslandVolume.columnDensityAt(last[0], last[1], SkyloreConfig.cellSize(),
+                        SkyloreConfig.minIslandAltitude(), SkyloreConfig.maxIslandAltitude(),
+                        SkyloreConfig.minIslandRadius(), SkyloreConfig.maxIslandRadius());
+                IslandVolume.ColumnContrib mine = null;
+                for (int k = 0; k < cd.contribCount; k++) {
+                    IslandVolume.ColumnContrib c = cd.contribs[k];
+                    if (c.onBody && c.altitude == l.altitude && c.archetype == l.archetype) {
+                        mine = c;
+                    }
+                }
+                String at = " at " + last[0] + "," + last[1] + " on " + who(l);
+                m.check(mine != null, "no body" + at);
+                if (mine == null) {
+                    continue;
+                }
+                double plain = IslandVolume.bottomBase(l, mine.smoothHoriz, IslandVolume.surfaceNoise2D(last[0], last[1]));
+                if (com.skylore.islands.worldgen.IslandLayout.isLargeLand(l)) {
+                    plain += IslandVolume.spireDepth(last[0], last[1], mine.smoothHoriz, plain);
+                }
+                m.check(Math.abs(mine.bottomBase - plain) < 1e-6, "belly " + mine.bottomBase + " for the plain "
+                        + plain + at);
+            }
+        }
+        System.out.printf("cenote outline nearest past the widest wall %.1f%n", nearest);
+        m.assertNone();
+    }
+
+    /**
+     * Trees are kept off the columns under the ledge where its walk stands within 24 over the floor, a column either side
+     * of it, and off the walk's columns by its head for its first 6 treads; they may grow on the floor 4 blocks in from
+     * the walk and on the plain top 8 blocks out from the mouth.
+     */
+    @Test
+    void noTreesUnderTheLedge() {
+        Misses m = new Misses();
+        for (IslandLayout l : sample()) {
+            CenoteIsland.Shape s = CenoteIsland.shape(l);
+            String on = " on " + who(l);
+            int[] p = CenoteIsland.ledgePath(l);
+            int floorSeen = 0;
+            for (int i = 0; i < p.length; i += 3) {
+                int x = p[i];
+                int y = p[i + 1];
+                int z = p[i + 2];
+                boolean low = y <= s.floorY + CenoteIsland.TREE_REACH;
+                if (!low && i / 3 >= CenoteIsland.TREE_HEAD) {
+                    continue;
+                }
+                String at = " at " + x + "," + z + on;
+                m.check(IslandType.treelessAt(x, z), "tree allowed under the walk" + at);
+                double a = Math.atan2(z - s.oz, x - s.ox);
+                double r = s.rho(x, z);
+                if (low && CenoteIsland.ledgeBlock(l, x, y, z) != null) {
+                    // The walk is about 2.5 blocks across; its columns either side of the tread's are under it too. (A
+                    // tread on the floor's own ground by the ledge's foot is the floor's.)
+                    for (double d : new double[] {r - 1.0, r + 1.0}) {
+                        int[] c = at(s, a, d);
+                        m.check(IslandType.treelessAt(c[0], c[1]), "tree allowed beside the walk at " + c[0] + ","
+                                + c[1] + on);
+                    }
+                    int[] in = at(s, a, r - 1.25 - 4.0);
+                    if (s.rho(in[0], in[1]) < s.mouth - 4 && own(l, in[0], in[1])) {
+                        floorSeen++;
+                        m.refute(IslandType.treelessAt(in[0], in[1]), "tree kept off the floor at " + in[0] + "," + in[1]
+                                + on);
+                    }
+                }
+            }
+            m.check(floorSeen > 5, "floor columns in from the walk " + floorSeen + on);
+            for (int i = 0; i < 32; i++) {
+                int[] c = at(s, i * Math.PI / 16.0, s.mouth + 8.0);
+                if (own(l, c[0], c[1])) {
+                    m.refute(IslandType.treelessAt(c[0], c[1]), "tree kept off the top at " + c[0] + "," + c[1] + on);
+                }
+            }
+        }
+        m.assertNone();
     }
 
     /** The kept shape stays small: it holds no per-block arrays. */
@@ -1112,6 +1302,21 @@ class CenoteIslandTest {
             mouths.merge(s.mouth, 1, Integer::sum);
             depthsSeen.merge(s.depth, 1, Integer::sum);
             m.check(s.mouth >= CenoteIsland.MOUTH_MIN && s.mouth <= CenoteIsland.MOUTH_MAX, "mouth" + on);
+            // The reward and the walk's links, from the shape alone, on every pit.
+            int[] sites = CenoteIsland.gardenSites(l);
+            int spores = 0;
+            for (int i = 0; i < sites.length; i += CenoteIsland.SITE_STRIDE) {
+                spores += sites[i + 3] == CenoteIsland.SPORE_BLOSSOM ? 1 : 0;
+            }
+            m.check(spores >= CenoteIsland.SPORE_MIN && spores <= 8, "spore blossoms " + spores + on);
+            int[] path = CenoteIsland.ledgePath(l);
+            m.check(path.length > 0 && path[path.length - 2] - s.floorY <= 1, "ledge short of the floor" + on);
+            for (int i = 3; i < path.length; i += 3) {
+                int step = Math.abs(path[i] - path[i - 3]) + Math.abs(path[i + 2] - path[i - 1]);
+                m.check(step == 1 && Math.abs(path[i + 1] - path[i - 2]) <= 1, "tread " + step + " across and "
+                        + (path[i + 1] - path[i - 2]) + " up from the last at " + path[i] + "," + path[i + 1] + ","
+                        + path[i + 2] + on);
+            }
             m.check(s.depth >= CenoteIsland.DEPTH_MIN && s.depth <= CenoteIsland.DEPTH_MAX, "depth" + on);
             Grid g = pitGrid(l, Math.max(s.lipY, l.altitude + s.rimHighDy) + 16);
             int widestY = l.altitude + (int) Math.round(s.rimDy - s.depth / 1.8);

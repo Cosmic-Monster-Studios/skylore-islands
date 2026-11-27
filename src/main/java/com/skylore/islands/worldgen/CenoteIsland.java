@@ -79,8 +79,6 @@ public final class CenoteIsland {
     /** Blocks of rock kept under the pool's bed, and a few more for the belly's fade. */
     static final int FLOOR_ROCK = 18;
     private static final int BELLY_SLACK = 4;
-    /** Past the widest wall and ROCK, the pit's belly gives way to the island's own over this many blocks. */
-    private static final double BELLY_FADE = 16.0;
 
     /** The pool's radius, as a share of the floor's; the dry rim round it is RIM wide. */
     static final double POOL_SHARE = 0.55;
@@ -113,6 +111,14 @@ public final class CenoteIsland {
     private static final double CARRY = 6.0;
     /** Open blocks kept over every tread. */
     static final int HEADROOM = 3;
+    /**
+     * Trees are kept off the columns under the walk where its top stands up to this far over the floor (the tallest tree
+     * and the headroom over the walk), and off the walk's columns for its first TREE_HEAD levels by the lip.
+     */
+    static final int TREE_REACH = 24;
+    static final int TREE_HEAD = 6;
+    /** Trees are kept off this far either side of the walk, a column and a half for the columns' rounding. */
+    private static final double TREE_SIDE = 1.5;
     /** The ledge is THICK_MIN thick at its inner edge, a block more per block in, up to THICK_MAX. */
     private static final int THICK_MIN = 2;
     private static final int THICK_MAX = 5;
@@ -563,8 +569,9 @@ public final class CenoteIsland {
     /**
      * The pit at body column (x, z) of {@code l}: within REACH of the mouth the column carries the {@link Pit} and full
      * density through its middle; within CALM of the widest wall no noise, so the wall and the floor stand on their
-     * planes; and out to BELLY_FADE past the widest wall and ROCK, a belly deep enough for FLOOR_ROCK blocks under the
-     * pool's bed, whatever the plain belly does there.
+     * planes; and under the pit a belly deep enough for FLOOR_ROCK blocks under the pool's bed, whatever the plain belly
+     * does there, giving way to the island's own between the widest wall and ROCK past it, so it never reaches the
+     * outline (the fit keeps the outline at least ROCK out) as a sheer curtain.
      */
     static void shapeColumn(IslandVolume.ColumnContrib c, IslandLayout l, int x, int z) {
         Shape s = shape(l);
@@ -572,11 +579,10 @@ public final class CenoteIsland {
             return;
         }
         double rho = s.rho(x, z);
-        double full = widest(s) + ROCK;
-        if (rho >= full + BELLY_FADE) {
+        if (rho >= widest(s) + ROCK) {
             return;
         }
-        double share = Math.min(1.0, (full + BELLY_FADE - rho) / BELLY_FADE);
+        double share = Math.min(1.0, (widest(s) + ROCK - rho) / ROCK);
         c.bottomBase = Math.max(c.bottomBase, s.belly * share);
         c.deepRamp = 1.0;
         if (rho < widest(s) + CALM) {
@@ -853,6 +859,41 @@ public final class CenoteIsland {
         return false;
     }
 
+    /**
+     * True on a column trees are kept off: under the ledge's walk and a column either side of it, where the walk's top
+     * stands within TREE_REACH over the floor, and the walk's columns by its head for its first TREE_HEAD levels. A tree grows
+     * before the ledge is laid and a trunk there would stand in the walk, which keeps logs. Reads the kept shape only.
+     */
+    public static boolean underLedge(IslandLayout l, int x, int z) {
+        Shape s = shape(l);
+        if (!s.pit || x < s.box[0] || x > s.box[3] || z < s.box[2] || z > s.box[5]) {
+            return false;
+        }
+        double a = along(s, x, z);
+        double rho = s.rho(x, z);
+        int last = s.levelWall.length - 1;
+        double end = s.levelFrom[last + 1];
+        for (int w = 0; w < 2; w++) {
+            double at = a + w * Math.PI * 2.0;
+            int k = levelAt(s, at);
+            if (k < 0 && at >= end && at < end + ARC / (s.levelWall[last] - WIDTH)) {
+                // Just past the foot, a column on: the ledge's last level.
+                k = last;
+            }
+            if (k < 0) {
+                continue;
+            }
+            // The column's own level and those either side of it, so a column by a change of level is kept off for both.
+            for (int q = Math.max(0, k - 1); q <= Math.min(last, k + 1); q++) {
+                boolean near = rho >= inner(s, q) - TREE_SIDE && rho < s.levelWall[q] + TREE_SIDE;
+                if (near && (q < TREE_HEAD || s.lipY - q <= s.floorY + TREE_REACH)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** The top block of the ledge's walk over column (x, z) nearest {@code y}, or Integer.MIN_VALUE. */
     private static int treadTopNear(Shape s, int x, int z, int y) {
         int[] tops = treadTops(s, x, z, true);
@@ -892,25 +933,44 @@ public final class CenoteIsland {
             if (y == Integer.MIN_VALUE) {
                 continue;
             }
-            if (lastX != Integer.MIN_VALUE && x != lastX && z != lastZ) {
-                // A diagonal move: pass through whichever side column is a tread too, or else ground to stand on with
-                // open blocks over it (by the floor, where the ledge's walk narrows to the wall's foot).
-                int[] side = {x, lastZ, lastX, z};
-                for (int i = 0; i < 4; i += 2) {
-                    int t = treadTopNear(s, side[i], side[i + 1], y);
-                    if (t == Integer.MIN_VALUE && standing(terrain, side[i], y, side[i + 1])) {
-                        t = y;
+            // Not next to the last tread (a diagonal move, or a jump where the wall moves at a change of level): pass
+            // through columns that are treads too, or else ground to stand on with open blocks over it (by the floor,
+            // where the walk narrows to the wall's foot), a column at a time towards this one.
+            int lastY = n > 0 ? out[n - 2] : y;
+            while (lastX != Integer.MIN_VALUE && Math.abs(x - lastX) + Math.abs(z - lastZ) > 1) {
+                int sx = Integer.signum(x - lastX);
+                int sz = Integer.signum(z - lastZ);
+                boolean alongX = Math.abs(x - lastX) >= Math.abs(z - lastZ);
+                int[] side = alongX ? new int[] {lastX + sx, lastZ, lastX, lastZ + sz}
+                        : new int[] {lastX, lastZ + sz, lastX + sx, lastZ};
+                int pick = 0;
+                int t = Integer.MIN_VALUE;
+                for (int q = 0; q < 4 && t == Integer.MIN_VALUE; q += 2) {
+                    if (side[q] == lastX && side[q + 1] == lastZ) {
+                        continue;
                     }
-                    if (t != Integer.MIN_VALUE) {
-                        if (n + 3 > out.length) {
-                            out = java.util.Arrays.copyOf(out, out.length * 2);
+                    t = treadTopNear(s, side[q], side[q + 1], lastY);
+                    for (int dy = 0; dy <= 2 && t == Integer.MIN_VALUE; dy++) {
+                        int at = lastY + (dy == 2 ? 1 : -dy);
+                        if (standing(terrain, side[q], at, side[q + 1])) {
+                            t = at;
                         }
-                        out[n++] = side[i];
-                        out[n++] = t;
-                        out[n++] = side[i + 1];
-                        break;
                     }
+                    pick = q;
                 }
+                if (t == Integer.MIN_VALUE) {
+                    pick = 0;
+                    t = lastY;
+                }
+                if (n + 3 > out.length) {
+                    out = java.util.Arrays.copyOf(out, out.length * 2);
+                }
+                lastX = side[pick];
+                lastZ = side[pick + 1];
+                lastY = t;
+                out[n++] = lastX;
+                out[n++] = lastY;
+                out[n++] = lastZ;
             }
             if (n + 3 > out.length) {
                 out = java.util.Arrays.copyOf(out, out.length * 2);
