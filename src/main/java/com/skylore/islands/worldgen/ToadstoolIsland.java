@@ -13,11 +13,11 @@ import net.minecraft.world.level.block.state.BlockState;
  * lip. Under it the stalk stands {@link #stalkDepth} deep, with a bulb round its foot. The underside is mushroom pores,
  * with paler gills running out from the stalk and shroomlight set along them.
  *
- * <p>Sizes are block distances, not warped ones (the warp stretches those by up to about three times): the stalk and the
- * gills are measured from the stalk's centre column, the lip in from the outline ({@link OutlineGrid}). Everything
+ * <p>Sizes are block distances, not warped ones (the warp stretches those by up to about three times): the stalk and
+ * the gills are measured from the stalk's centre column, the lip in from the outline ({@link OutlineGrid}). Everything
  * derived from the outline is worked out once per island ({@link Shape}). The terrain reads the top from {@link #top}
- * (through {@link IslandSurface#baseTop}) and the cap, stalk and bulb from {@link #shapeColumn}; the surface paint reads
- * the blocks from {@link #capColumn}.
+ * (through {@link IslandSurface#baseTop}) and the cap, stalk and bulb from {@link #shapeColumn}; the surface paint
+ * reads the blocks from {@link #capColumn}.
  *
  * <p>Everything here is a pure function of the layout and the block position.
  */
@@ -28,7 +28,9 @@ public final class ToadstoolIsland {
     /** The cap overhangs the stalk by at least this many blocks at every heading. */
     private static final double MIN_OVERHANG = 24.0;
 
-    /** The stalk's lowest block stands STALK_DEPTH_MIN to STALK_DEPTH_MIN + STALK_DEPTH_SPREAD - 1 under the altitude. */
+    /**
+     * The stalk's lowest block stands STALK_DEPTH_MIN to STALK_DEPTH_MIN + STALK_DEPTH_SPREAD - 1 under the altitude.
+     */
     private static final int STALK_DEPTH_MIN = 85;
     private static final int STALK_DEPTH_SPREAD = 31;
     /** The underside's lowest block between the stalk and the lip, over the altitude. */
@@ -88,7 +90,9 @@ public final class ToadstoolIsland {
      * with the underside can fill blocks under GILL_DY ({@link Shape#byWall}), SOFT blocks and a cell's diagonal out.
      */
     private static final double GILL_FROM = SOFT + OutlineGrid.GRID * Math.sqrt(2.0);
-    /** Neighbouring gills are at least GILL_GAP blocks apart where they meet the lip, GILL_GAP_START where they start. */
+    /**
+     * Neighbouring gills are at least GILL_GAP blocks apart where they meet the lip, GILL_GAP_START where they start.
+     */
     private static final double GILL_GAP = 5.0;
     private static final double GILL_GAP_START = 3.0;
     /** A gill shorter than this is left out. */
@@ -156,7 +160,9 @@ public final class ToadstoolIsland {
         final int topMost;
         /** Block distance in from the outline. */
         final OutlineGrid outline;
-        /** The gills' headings from the stalk's centre, ascending in [-pi, pi), and where each ends along its heading. */
+        /**
+         * The gills' headings from the stalk's centre, ascending in [-pi, pi), and where each ends along its heading.
+         */
         final float[] gillHeading;
         final float[] gillEnd;
         /** The share of gill columns lit with shroomlight. */
@@ -204,8 +210,8 @@ public final class ToadstoolIsland {
             cz = bz;
 
             // The gills, laid round the stalk: walking the headings from one of the island's own, a gill wherever it
-            // stands GILL_GAP_START from the last one where they start and GILL_GAP from it where they meet the lip (and
-            // as far from the first, coming round), and is GILL_MIN_LENGTH long or more.
+            // stands GILL_GAP_START from the last one where they start and GILL_GAP from it where they meet the lip
+            // (and as far from the first, coming round), and is GILL_MIN_LENGTH long or more.
             double start = stalkR + GILL_FROM;
             double minTurn = GILL_GAP_START / start;
             double[] ends = new double[GILL_SCAN];
@@ -442,12 +448,16 @@ public final class ToadstoolIsland {
 
     // ---- terrain ---------------------------------------------------------------------------------------------
 
-    /** The lip's share of its drop at {@code in} blocks in from the outline: all of it to LIP_FULL, none from LIP_IN. */
+    /**
+     * The lip's share of its drop at {@code in} blocks in from the outline: all of it to LIP_FULL, none from LIP_IN.
+     */
     private static double lip(double in) {
         return Math.max(0.0, Math.min(1.0, (LIP_IN - in) / (LIP_IN - LIP_FULL)));
     }
 
-    /** The cap's underside, as a plane PLANE under its lowest block, under the altitude at {@code in} from the outline. */
+    /**
+     * The cap's underside, as a plane PLANE under its lowest block, under the altitude at {@code in} from the outline.
+     */
     private static double belly(double in) {
         return -GILL_DY + PLANE + LIP_DROP * lip(in);
     }
@@ -539,9 +549,10 @@ public final class ToadstoolIsland {
     /**
      * One column's cut. Near the stalk's wall the body under the cap is the wall's side (linear in the distance to it,
      * one per SOFT blocks), the cap over it the underside's (one per FADE_BLOCKS), the higher of the two, so the wall
-     * stands on its radius and meets the underside in a sharp corner. Within SOFT blocks of the outline, inside and out,
-     * the whole column is multiplied by its distance in over SOFT (the shell's, past the outline, is negative), and where
-     * both are negative the product is turned: the cap's edge stands on the outline, and no rock reaches past it.
+     * stands on its radius and meets the underside in a sharp corner. Within SOFT blocks of the outline, inside and
+     * out, the whole column is multiplied by its distance in over SOFT (the shell's, past the outline, is negative),
+     * and where both are negative the product is turned: the cap's edge stands on the outline, and no rock reaches past
+     * it.
      *
      * <p>Satellites and islets over the column are cut away under the cap's underside, so none hangs under the lip.
      */

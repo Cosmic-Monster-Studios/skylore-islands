@@ -55,6 +55,8 @@ class MesaIslandTest {
      * from it, so the neighbour test compares columns this far out.
      */
     private static final int SHELL_NEIGHBOURS = 7;
+    /** An island's own shell, with its body's factor, shapes its columns up to this far in from its outline. */
+    private static final int OWN_SHELL_IN = 3;
     /** Beside the path within this far of the bay's edge the floor ramps between the canyon's and the bay's. */
     private static final double BAY_JUNCTION = 5.0;
     /** Rim points where the outline turns more than this over half a step to the next are left out: tips of lobes. */
@@ -1055,9 +1057,10 @@ class MesaIslandTest {
 
     /**
      * The rim shell holds no rock and changes nothing that stands on another island's columns, a satellite's, an
-     * islet's or a bridge's: within its reach past every mesa's outline, the blocks of every column something else stands
-     * on are the same with the shell as without it, but for another mesa's own columns, which its own shell shapes. Such columns are rare at the usual chance, so here every
-     * island the other types leave eligible is a mesa.
+     * islet's or a bridge's: within its reach past every mesa's outline, the blocks of every column something else
+     * stands on are the same with the shell as without it, but for another mesa's own columns within its own shell's
+     * reach of its outline, which that shell shapes. Such columns are rare at the usual chance, so here every island
+     * the other types leave eligible is a mesa.
      */
     @Test
     void shellLeavesNeighboursAlone() {
@@ -1082,10 +1085,16 @@ class MesaIslandTest {
                             continue;
                         }
                         IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
-                        // A column of another mesa is shaped by that island's own shell, which the comparison turns
-                        // off too.
-                        if (at == null || IslandType.of(at) == IslandType.MESA) {
+                        if (at == null) {
                             continue;
+                        }
+                        // Near another mesa's own outline its own shell shapes the column, and the comparison turns
+                        // that off too; deeper in, the column is compared.
+                        if (IslandType.of(at) == IslandType.MESA) {
+                            double own = MesaIsland.inDist(at, x, z);
+                            if (own > -SHELL_NEIGHBOURS && own <= OWN_SHELL_IN) {
+                                continue;
+                            }
                         }
                         columns.add(new int[] {x, z});
                         owners.add(l);

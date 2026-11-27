@@ -88,6 +88,15 @@ final class OutlineGrid {
         };
     }
 
+    /**
+     * The warp's greatest offset as a vector: each axis is a broad and a fine noise times its amplitude, and the noise
+     * never leaves -1..1. (It blends four corners' terms of the form +-dx +-dy; summed over the blend, the dx parts
+     * come to (1 - u) x + u (1 - x) = 1/2 + (x - 1/2)(1 - 2 fade(x)), never over 1/2 since fade(x) is at most 1/2 just
+     * where x is, and the dy parts likewise.)
+     */
+    private static final double WARP_MOST = Math.sqrt(2.0) * (com.skylore.islands.worldgen.IslandLayout.BROAD_WARP
+            + com.skylore.islands.worldgen.IslandLayout.FINE_WARP);
+
     /** The shape bounds are widened by this share, far past rounding, so a column judged without its angle is sure. */
     private static final double SURE = 1e-9;
 
@@ -110,8 +119,8 @@ final class OutlineGrid {
     }
 
     /**
-     * {@link #clearOfOthers}, with island {@code l}'s own satellites, islets and rim ledges counted as standing near or,
-     * when {@code ownExtras} is false, left out: for a change that only cuts the island's own rock away.
+     * {@link #clearOfOthers}, with island {@code l}'s own satellites, islets and rim ledges counted as standing near
+     * or, when {@code ownExtras} is false, left out: for a change that only cuts the island's own rock away.
      */
     static boolean clearOfOthers(IslandLayout l, int x, int z, IslandLayout[] nearby, int nearbyCount,
             int reach, int stride, boolean ownExtras) {
@@ -228,21 +237,24 @@ final class OutlineGrid {
             z0 = cz - far;
             side = 2 * far + 1;
             body = new boolean[side * side];
-            // The body lies within far blocks of the centre column, so the square's corners past that disc are left
-            // off; and a column surely inside the least shape factor or outside the greatest needs no angle.
+            // A column further from the warped centre than the greatest shape factor's reach plus the warp's greatest
+            // offset cannot be on the body, so it is left off unread; and a column whose warped distance is surely
+            // inside the least shape factor or outside the greatest needs no angle.
             double[] bounds = shapeBounds(l.archetype);
             double least = l.baseRadius * bounds[0] * (1.0 - SURE);
             double most = l.baseRadius * bounds[1] * (1.0 + SURE);
             double least2 = least * least;
             double most2 = most * most;
-            long far2 = (long) far * far;
+            double empty = (l.baseRadius * bounds[1] + WARP_MOST) * (1.0 + SURE);
+            double empty2 = empty * empty;
+            boolean every = fullScan;
             for (int i = 0; i < side; i++) {
+                double ex = x0 + i - l.centerX;
                 for (int k = 0; k < side; k++) {
-                    long di = i - far;
-                    long dk = k - far;
-                    if (fullScan) {
+                    double ez = z0 + k - l.centerZ;
+                    if (every) {
                         body[i * side + k] = normAt(l, x0 + i, z0 + k) < 1.0;
-                    } else if (di * di + dk * dk <= far2) {
+                    } else if (ex * ex + ez * ez <= empty2) {
                         body[i * side + k] = onBody(l, x0 + i, z0 + k, least2, most2);
                     }
                 }
@@ -387,8 +399,9 @@ final class OutlineGrid {
 
         /**
          * The signed distances on the grid of corner columns from (gx, gz), GRID apart, gnx by gnz, in 1/DIST_SCALE
-         * blocks: each midpoint lowers the distance of the corners within REACH of it, the corners so reached take their
-         * side from the body, and the rest, all further from the outline, take the side of the reached ones they adjoin.
+         * blocks: each midpoint lowers the distance of the corners within REACH of it, the corners so reached take
+         * their side from the body, and the rest, all further from the outline, take the side of the reached ones they
+         * adjoin.
          */
         private short[] distances(int gx, int gz, int gnx, int gnz) {
             float[] near = new float[gnx * gnz];

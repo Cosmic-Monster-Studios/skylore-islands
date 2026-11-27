@@ -70,6 +70,8 @@ class ToadstoolIslandTest {
      * from it, so the neighbour test compares columns this far out.
      */
     private static final int SHELL_NEIGHBOURS = 7;
+    /** An island's own shell, with its body's factor, shapes its columns up to this far in from its outline. */
+    private static final int OWN_SHELL_IN = 3;
     /**
      * The cover test leaves out the plain ground's outermost lattice column, this many blocks, where the plain rim is
      * a block or two thick and its edge falls between the lattice's columns.
@@ -283,7 +285,9 @@ class ToadstoolIslandTest {
             return y;
         }
 
-        /** The cap's lowest block at column (x, z) of {@code l}: the bottom of the run under its top; MIN_VALUE if none. */
+        /**
+         * The cap's lowest block at column (x, z) of {@code l}: the bottom of the run under its top; MIN_VALUE if none.
+         */
         int capBottom(IslandLayout l, int x, int z) {
             int top = rockTop(x, z, l.altitude + 60);
             return top == Integer.MIN_VALUE ? top : runBottom(x, top, z);
@@ -542,9 +546,9 @@ class ToadstoolIslandTest {
     }
 
     /**
-     * The cap's rim hangs down as a lip: at every rim point the lowest solid block of the outermost OUTER_COLUMNS columns
-     * of the cap (from the first along the normal with any rock: the edge rounds back by up to EDGE_ROUNDING) is 4 to 8
-     * under the lowest solid block FURTHER_IN columns further in. Rim points whose inner columns stand within
+     * The cap's rim hangs down as a lip: at every rim point the lowest solid block of the outermost OUTER_COLUMNS
+     * columns of the cap (from the first along the normal with any rock: the edge rounds back by up to EDGE_ROUNDING)
+     * is 4 to 8 under the lowest solid block FURTHER_IN columns further in. Rim points whose inner columns stand within
      * FURTHER_IN - 1 blocks of the outline some other way (a step along the normal is not a step in there), or over the
      * stalk, are left out.
      */
@@ -1168,8 +1172,8 @@ class ToadstoolIslandTest {
 
     /**
      * The trace's scan, which leaves out the square's corners past the disc the body lies in and the angle wherever the
-     * shape's bounds settle a column, builds exactly the grid and outer outline that scanning every column of the square
-     * with normAt builds: on every mesa, toadstool and archway in the test area.
+     * shape's bounds settle a column, builds exactly the grid and outer outline that scanning every column of the
+     * square with normAt builds: on every mesa, toadstool and archway in the test area.
      */
     @Test
     void quickScanMatchesTheFullScan() {
@@ -1233,8 +1237,8 @@ class ToadstoolIslandTest {
      * The cap covers what the plain island covers: on every toadstool in the test area, every column of its body with
      * ground on the same island built plain (its type and the later ones off) more than COVER_SLACK blocks in from the
      * edge of that ground has cap rock; and no column more than PAST_SLACK blocks past the outline, with nothing else
-     * standing within 3 blocks of it, has cap rock. (The plain island's own rim thins to nothing up to 15 blocks in from the outline, so cap
-     * rock where it has none is the cap reaching its outline, not a fault.)
+     * standing within 3 blocks of it, has cap rock. (The plain island's own rim thins to nothing up to 15 blocks in
+     * from the outline, so cap rock where it has none is the cap reaching its outline, not a fault.)
      */
     @Test
     void capCoversThePlainIsland() {
@@ -1370,8 +1374,9 @@ class ToadstoolIslandTest {
 
     /**
      * The rim shell holds no rock and changes nothing that stands on another island's columns, a satellite's, an
-     * islet's or a bridge's: within its reach past every toadstool's outline, the blocks of every column something else stands
-     * on are the same with the shell as without it, but for another toadstool's own columns, which its own shell shapes. Such columns are rare at the usual chance, so here every
+     * islet's or a bridge's: within its reach past every toadstool's outline, the blocks of every column something else
+     * stands on are the same with the shell as without it, but for another toadstool's own columns within its own
+     * shell's reach of its outline, which that shell shapes. Such columns are rare at the usual chance, so here every
      * island the other types leave eligible is a toadstool.
      */
     @Test
@@ -1396,10 +1401,16 @@ class ToadstoolIslandTest {
                             continue;
                         }
                         IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
-                        // A column of another toadstool is shaped by that island's own shell, which the comparison turns
-                        // off too.
-                        if (at == null || IslandType.of(at) == IslandType.TOADSTOOL) {
+                        if (at == null) {
                             continue;
+                        }
+                        // Near another toadstool's own outline its own shell shapes the column, and the comparison turns
+                        // that off too; deeper in, the column is compared.
+                        if (IslandType.of(at) == IslandType.TOADSTOOL) {
+                            double own = ToadstoolIsland.inDist(at, x, z);
+                            if (own > -SHELL_NEIGHBOURS && own <= OWN_SHELL_IN) {
+                                continue;
+                            }
                         }
                         columns.add(new int[] {x, z});
                         owners.add(l);

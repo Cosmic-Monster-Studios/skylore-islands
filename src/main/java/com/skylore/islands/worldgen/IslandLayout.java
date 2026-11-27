@@ -659,14 +659,17 @@ public final class IslandLayout {
     /** Amplitude of the warp's fine part, which on its own can fold the plane; the broad part hardly ever does. */
     public static final double FINE_WARP = 14.0;
 
+    /** Amplitude of the warp's broad part. */
+    public static final double BROAD_WARP = 45.0;
+
     /** The broad, slow part of {@link #warpOffsetX}. */
     public static double broadWarpOffsetX(int x, int z) {
-        return FastNoise.noise2D(x * 0.008, z * 0.008, 101) * 45.0;
+        return FastNoise.noise2D(x * 0.008, z * 0.008, 101) * BROAD_WARP;
     }
 
     /** The broad, slow part of {@link #warpOffsetZ}. */
     public static double broadWarpOffsetZ(int x, int z) {
-        return FastNoise.noise2D((x + 600) * 0.008, (z + 600) * 0.008, 103) * 45.0;
+        return FastNoise.noise2D((x + 600) * 0.008, (z + 600) * 0.008, 103) * BROAD_WARP;
     }
 
     /**
