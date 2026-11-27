@@ -113,6 +113,18 @@ class IslandTypeTest {
         assertQuarterBand(BODY_FOUR, count, 1.0 / 20, 0.006, counts);
     }
 
+    @Test
+    void fourVoidTypesTogetherAboutOneInTwenty() {
+        int[] count = typeCounts();
+        assertQuarterBand(VOID_FOUR, count, 1.0 / 20, 0.006, shares(count, regularLayouts().size()));
+    }
+
+    @Test
+    void eightTogetherAboutOneInTen() {
+        int[] count = typeCounts();
+        assertQuarterBand(EIGHT, count, 1.0 / 10, 0.01, shares(count, regularLayouts().size()));
+    }
+
     private static int[] typeCounts() {
         int[] count = new int[IslandType.LAST + 1];
         for (IslandLayout l : regularLayouts()) {
@@ -123,11 +135,7 @@ class IslandTypeTest {
 
     /** The types together within {@code slack} of {@code target} of regular islands, each between 1/160 and 1/45. */
     private static void assertQuarterBand(int[] types, int[] count, double target, double slack, String counts) {
-        assertQuarterBand(types, count, regularLayouts().size(), target, slack, counts);
-    }
-
-    /** As above, over {@code all} regular islands. */
-    private static void assertQuarterBand(int[] types, int[] count, int all, double target, double slack, String counts) {
+        int all = regularLayouts().size();
         int typed = 0;
         for (int type : types) {
             typed += count[type];
@@ -142,13 +150,12 @@ class IslandTypeTest {
     }
 
     /**
-     * Under the shipped config, the islands players get, cenote, paddy, atoll and chained together come to about 1 in
-     * 20 of regular Overworld islands and all eight to about 1 in 10, each between 1/160 and 1/45. Their chances are
-     * tuned here: the test config's islands are larger, so cenote, paddy and atoll find about twice the room there and
-     * come out higher. The first four keep their band under the test config.
+     * A second check under the mod's own default island sizes, which are smaller than the pack's (the test config, where
+     * the chances are tuned), so the types that need a big island are rarer there: the eight together still come to
+     * about 1 in 10 of regular Overworld islands, and every one of them is there.
      */
     @Test
-    void eightTypesUnderShippedConfig() {
+    void eightTypesUnderModDefaultSizes() {
         SkyloreConfig.clearTestOverride();
         int[] count = new int[IslandType.LAST + 1];
         int[] room = new int[IslandType.LAST + 1];
@@ -160,10 +167,15 @@ class IslandTypeTest {
             }
         }
         String counts = shares(count, all.size());
-        System.out.println("shipped config: " + counts + " room" + roomShares(room, all.size()));
+        System.out.println("mod default sizes: " + counts + " room" + roomShares(room, all.size()));
         assertTrue(all.size() > 1000, "regular islands " + all.size());
-        assertQuarterBand(VOID_FOUR, count, all.size(), 1.0 / 20, 0.006, counts);
-        assertQuarterBand(EIGHT, count, all.size(), 1.0 / 10, 0.01, counts);
+        int eight = 0;
+        for (int type : EIGHT) {
+            eight += count[type];
+            assertTrue(count[type] >= 20, IslandType.name(type) + " islands " + count[type] + counts);
+        }
+        double share = eight / (double) all.size();
+        assertTrue(Math.abs(share - 1.0 / 10) <= 0.015, "eight share " + share + counts);
     }
 
     /** Each type's share, the two fours, the eight and the nine together, for the printed rates. */

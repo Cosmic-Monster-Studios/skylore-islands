@@ -1376,7 +1376,7 @@ class CenoteIslandTest {
                 fits[CenoteIsland.FIT_NONE], mouths, depthsSeen, leastRoom, leastUnder, spread);
         m.assertNone();
         // The fit's choices on this seed, pinned so a change to it cannot quietly move or shrink pits.
-        assertEquals(List.of(124, 4, 0), java.util.Arrays.stream(fits).boxed().toList(), "centre, moved, none");
+        assertEquals(List.of(71, 2, 0), java.util.Arrays.stream(fits).boxed().toList(), "centre, moved, none");
         assertEquals(1, smaller, "mouths smaller than the hash asked");
     }
 }

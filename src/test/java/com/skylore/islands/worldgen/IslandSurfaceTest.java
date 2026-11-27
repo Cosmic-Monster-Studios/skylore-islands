@@ -72,13 +72,15 @@ class IslandSurfaceTest {
                     if (l == null || l.archetype < 0 || l.archetype > 5 || Volcano.isVolcano(l) || IslandType.isGeode(l)
                             || IslandType.isShattered(l) || IslandType.isCapsized(l) || IslandType.isHoneycomb(l)
                             || IslandType.isFossil(l) || IslandType.isRooted(l) || IslandType.isCascade(l)
-                            || IslandType.isToadstool(l) || IslandType.isStormcap(l) || IslandType.isArchway(l)) {
+                            || IslandType.isToadstool(l) || IslandType.isStormcap(l) || IslandType.isArchway(l)
+                            || IslandType.isCenote(l)) {
                         // The frozen old formula has no cone, no dome, no lifted pieces, no tilt, no lake or shelf, no
-                        // horn, no levelled table and no plain-step top in place of ridge or twin peak, so volcanoes,
-                        // geodes, shattered, capsized, honeycomb, fossil, rooted, cascade, toadstool, stormcap and
-                        // archway islands differ by design (VolcanoTest, GeodeIslandTest, ShatteredIslandTest,
-                        // CapsizedIslandTest, HoneycombIslandTest, FossilIslandTest, RootedIslandTest, CascadeIslandTest,
-                        // ToadstoolIslandTest, StormcapIslandTest and ArchwayIslandTest cover them).
+                        // horn, no levelled table, no pit and no plain-step top in place of ridge or twin peak, so
+                        // volcanoes, geodes, shattered, capsized, honeycomb, fossil, rooted, cascade, toadstool,
+                        // stormcap, archway and cenote islands differ by design (VolcanoTest, GeodeIslandTest,
+                        // ShatteredIslandTest, CapsizedIslandTest, HoneycombIslandTest, FossilIslandTest,
+                        // RootedIslandTest, CascadeIslandTest, ToadstoolIslandTest, StormcapIslandTest,
+                        // ArchwayIslandTest and CenoteIslandTest cover them).
                         continue;
                     }
                     seen[l.archetype] = true;

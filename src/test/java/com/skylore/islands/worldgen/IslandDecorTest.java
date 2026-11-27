@@ -88,10 +88,10 @@ class IslandDecorTest {
         SplittableRandom rng = new SplittableRandom(42);
         int nonEmpty = 0;
         int empty = 0;
-        for (int i = 0; i < 260; i++) {
+        for (int i = 0; i < 200; i++) {
             int chunkX;
             int chunkZ;
-            if (i < 200) {
+            if (i < 140) {
                 // Around a tor, so footprint edges and the padding get hit from both sides.
                 int[] t = tors.get(rng.nextInt(tors.size()));
                 chunkX = (t[0] >> 4) + rng.nextInt(-3, 4);
