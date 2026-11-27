@@ -2,24 +2,51 @@ package com.skylore.islands.worldgen;
 
 import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Run with ./gradlew benchTest. Prints median ns per chunk of corner density evaluation. */
+/**
+ * Run with ./gradlew benchTest. Prints median ns per chunk of corner density evaluation, under the pack's island
+ * config. The mega and normal rows run first, so they see the same warm-up whatever else the class holds.
+ */
 @Tag("bench")
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class TerrainBenchTest {
     private static final int CHUNKS = 24;
     private static final int WARMUP = 3;
     private static final int ROUNDS = 10;
     private static volatile double sink;
 
+    @BeforeEach
+    void packConfig() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        SkyloreConfig.configChanged();
+    }
+
+    @AfterEach
+    void clearConfig() {
+        SkyloreConfig.clearTestOverride();
+        SkyloreConfig.configChanged();
+    }
+
     @Test
+    @Order(1)
     void benchMegaAndNormal() {
         TerrainProbe.useSeed(TerrainProbe.SEED);
         IslandLayout mega = TerrainProbe.findLayout(l -> l.mega, 40);
@@ -31,10 +58,12 @@ class TerrainBenchTest {
         report("normal", normal);
     }
 
+    /** Every type that is built so far, the oldest first. */
     @Test
+    @Order(2)
     void benchTypedIslands() {
         TerrainProbe.useSeed(TerrainProbe.SEED);
-        for (int type = IslandType.SHATTERED; type <= IslandType.LAST; type++) {
+        for (int type = IslandType.SHATTERED; type <= IslandType.CENOTE; type++) {
             int wanted = type;
             IslandLayout l = TerrainProbe.findLayout(i -> !i.mega && IslandType.of(i) == wanted, 60);
             assertNotNull(l, IslandType.name(type));
@@ -43,10 +72,11 @@ class TerrainBenchTest {
     }
 
     /**
-     * Median ms of each once-per-island build of the five newer types, from cold: the shared builds are dropped and the
-     * config generation moved before every round, so each round works the shape and the lights out again.
+     * Median ms of each once-per-island build of the types that keep one, from cold: the shared builds are dropped and
+     * the config generation moved before every round, so each round works the shape and the lights out again.
      */
     @Test
+    @Order(3)
     void benchTypeBuilds() {
         TerrainProbe.useSeed(TerrainProbe.SEED);
         IslandLayout capsized = typed(IslandType.CAPSIZED);
@@ -60,6 +90,70 @@ class TerrainBenchTest {
         build("fossil lights", fossil, () -> FossilIsland.lightSites(fossil));
         build("rooted tree", rooted, () -> RootedIsland.shape(rooted));
         build("cascade lights", cascade, () -> CascadeIsland.lightSites(cascade));
+        IslandLayout mesa = typed(IslandType.MESA);
+        IslandLayout toadstool = typed(IslandType.TOADSTOOL);
+        IslandLayout stormcap = typed(IslandType.STORMCAP);
+        IslandLayout archway = typed(IslandType.ARCHWAY);
+        IslandLayout cenote = typed(IslandType.CENOTE);
+        build("mesa shape", mesa, () -> MesaIsland.shape(mesa));
+        build("toadstool shape", toadstool, () -> ToadstoolIsland.shape(toadstool));
+        build("stormcap shape", stormcap, () -> StormcapIsland.shape(stormcap));
+        build("archway shape", archway, () -> ArchwayIsland.shape(archway));
+        build("cenote shape", cenote, () -> CenoteIsland.shape(cenote));
+    }
+
+    /**
+     * Each kept type shape holds under 64 KiB, on every island of its type in the test area. Every shape is built twice
+     * from cold, the first pass only to warm the code, and the second pass's build times are printed with the most
+     * any shape keeps.
+     */
+    @Test
+    @Order(4)
+    void shapesStaySmall() {
+        TerrainProbe.useSeed(TerrainProbe.SEED);
+        int half = 100;
+        List<List<IslandLayout>> byType = new ArrayList<>();
+        for (int type = IslandType.MESA; type <= IslandType.CENOTE; type++) {
+            byType.add(new ArrayList<>());
+        }
+        for (int cx = -half; cx < half; cx++) {
+            for (int cz = -half; cz < half; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l != null && l.archetype >= 0) {
+                    int type = IslandType.of(l);
+                    if (type >= IslandType.MESA && type <= IslandType.CENOTE) {
+                        byType.get(type - IslandType.MESA).add(l);
+                    }
+                }
+            }
+        }
+        kept("mesa", byType.get(0), MesaIsland::forgetShapes, MesaIsland::retainedBytes);
+        kept("toadstool", byType.get(1), ToadstoolIsland::forgetShapes, ToadstoolIsland::retainedBytes);
+        kept("stormcap", byType.get(2), StormcapIsland::forgetShapes, StormcapIsland::retainedBytes);
+        kept("archway", byType.get(3), ArchwayIsland::forgetShapes, ArchwayIsland::retainedBytes);
+        kept("cenote", byType.get(4), CenoteIsland::forgetShapes, CenoteIsland::retainedBytes);
+    }
+
+    private static void kept(String name, List<IslandLayout> all, Runnable forget, ToLongFunction<IslandLayout> bytes) {
+        assertFalse(all.isEmpty(), name);
+        long[] ns = new long[all.size()];
+        long most = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            for (IslandLayout l : all) {
+                l.typeShape = null;
+            }
+            forget.run();
+            for (int i = 0; i < all.size(); i++) {
+                long start = System.nanoTime();
+                long b = bytes.applyAsLong(all.get(i));
+                ns[i] = System.nanoTime() - start;
+                most = Math.max(most, b);
+            }
+        }
+        Arrays.sort(ns);
+        System.out.printf("BENCH kept %s shapes: %d islands, build median %.2f ms, worst %.2f ms, most kept %d bytes%n",
+                name, all.size(), ns[ns.length / 2] / 1e6, ns[ns.length - 1] / 1e6, most);
+        assertTrue(most < 64 * 1024, name + " kept shape " + most + " bytes");
     }
 
     private static IslandLayout typed(int type) {
@@ -93,6 +187,11 @@ class TerrainBenchTest {
         FossilIsland.forgetShared();
         RootedIsland.forgetShapes();
         CascadeIsland.forgetShared();
+        MesaIsland.forgetShapes();
+        ToadstoolIsland.forgetShapes();
+        StormcapIsland.forgetShapes();
+        ArchwayIsland.forgetShapes();
+        CenoteIsland.forgetShapes();
         l.typeShape = null;
     }
 

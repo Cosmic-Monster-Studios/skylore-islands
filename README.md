@@ -40,9 +40,13 @@ Needs a **new world**. Existing terrain wont regenerate.
 - Fossil islands (about 1 in 22) have a giant skeleton buried in them. Huge bone ribs break out of the island, the tail breaks out of the ground, and you get into the skull through its eye sockets. The skull floor has suspicious gravel to brush (loot table `skylore_islands:archaeology/fossil_skull`).
 - Rooted islands (about 1 in 22) are crowned by a giant tree. Its roots run over the ground to the rim and hang in long strands under the island, and a hollow at the foot of the trunk holds a cache (loot table `skylore_islands:chests/rooted_cache`).
 - Cascade islands (about 1 in 28) have a lake that spills over a notch and down a tall cliff into a pool on a lower shelf. There's a lit cave in the cliff behind the falling water with a cache in the back (loot table `skylore_islands:chests/cascade_cache`).
-- Structures stay off shattered, spire, geode, capsized, honeycomb, fossil, rooted and cascade islands too.
+- Mesa islands (about 1 in 43) are a flat-topped table of rock with sheer sides banded in terracotta colours, the top 30 to 52 blocks up. A rock cap overhangs a ledge that runs all round the foot. The way up is one slot canyon that climbs from the ledge to the top in 1-block steps, and a bay halfway up holds a cache (loot table `skylore_islands:chests/mesa_cache`).
+- Toadstool islands (about 1 in 22) are a giant mushroom: a wide thin cap on a narrow stalk 85 to 115 blocks deep, with a bulb at its foot. The cap's rim hangs down as a lip. The underside is mushroom block with pale gills, and 60 to 150 shroomlight along the gills light it at night. Invisible light blocks light the stalk so it shows by day too.
+- Stormcap islands (about 1 in 29) have a steep scorched horn in the middle with a copper spire on the peak (40 to 80 copper blocks) and a lightning rod on top. Charred trunks stand on the scorched ground round it. The outer half of the island is ordinary.
+- Archway islands (about 1 in 38) have a gap 16 to 24 blocks wide cut straight through them, leaving two level halves. One stone arch 56 to 96 blocks long spans the gap and you can walk over it from one half to the other. Vines hang down its sides and there's a cache on the crown (loot table `skylore_islands:chests/archway_cache`).
+- Structures stay off shattered, spire, geode, capsized, honeycomb, fossil, rooted, cascade, mesa, toadstool, stormcap and archway islands too.
 - Structures, crash craters and cargo pods stay off all of these features. They only show up in new chunks, existing terrain is unchanged.
-- Ops can run `/skylore_islands debug feature <type>` (permission level 2) to teleport 20 blocks above the nearest feature of that type. Types are `pond`, `river`, `spring`, `waterfall`, `sinkhole`, `tor`, `gorge`, `volcano`, `shattered`, `spire`, `geode`, `frozen`, `capsized`, `honeycomb`, `fossil`, `rooted` and `cascade`. Only works in the Overworld and the Nether.
+- Ops can run `/skylore_islands debug feature <type>` (permission level 2) to teleport 20 blocks above the nearest feature of that type. Types are `pond`, `river`, `spring`, `waterfall`, `sinkhole`, `tor`, `gorge`, `volcano`, `shattered`, `spire`, `geode`, `frozen`, `capsized`, `honeycomb`, `fossil`, `rooted`, `cascade`, `mesa`, `toadstool`, `stormcap` and `archway`. Only works in the Overworld and the Nether.
 - Each player crash lands on there own forested island on first join: a scorched impact crater, a wrecked ship and a Black Box with a bare starter kit (loot table `skylore_islands:chests/black_box`). The island is picked at random, 3000 to 10000 blocks from the world spawn point, and everyone on the server is told when someone comes down (not where). With the arrival cutscene on, each player watches their own ship go down first, on servers too.
 - Falling into the void gets you an updraft back toward land (slow falling).
 - A title cutscene packs can fire with `/skylore_islands title <player-or-uuid>`: the camera pulls back from the player, the title card comes up and it snaps back on the music's last hit. Offline players get it at their next login. Off by default, see [docs/title-cutscene.md](docs/title-cutscene.md).
@@ -90,6 +94,10 @@ Server config is `config/skylore_islands-server.toml` (world `serverconfig` afte
     fossilChance = 22
     rootedChance = 22
     cascadeChance = 28
+    mesaChance = 43
+    toadstoolChance = 22
+    stormcapChance = 29
+    archwayChance = 38
 ```
 
 `islandDensity` 0 = only the island at the world spawn point. 50 is more isolated. 70 (default) is a bit denser and can clump. Changing cell size or density on an old save wont move islands you already explored.
@@ -102,9 +110,9 @@ Crash sites only go on islands whose biome is in `#skylore_islands:crash_site_bi
 
 `relocateStructures = false` goes back to only spawning structures whose vanilla spot already lands on an island (much rarer). `mushroomIslandChance` is 1 in N regular overworld islands, 0 turns them off. `volcanoChance` is 1 in N big regular overworld islands (radius 70 and up), 0 turns volcanoes off. All three only affect new chunks.
 
-`shatteredChance`, `spireChance`, `geodeChance`, `frozenChance`, `capsizedChance`, `honeycombChance`, `fossilChance`, `rootedChance` and `cascadeChance` are 1 in N of the islands that can take that type, 0 turns it off. They only affect new chunks.
+`shatteredChance`, `spireChance`, `geodeChance`, `frozenChance`, `capsizedChance`, `honeycombChance`, `fossilChance`, `rootedChance`, `cascadeChance`, `mesaChance`, `toadstoolChance`, `stormcapChance` and `archwayChance` are 1 in N of the islands that can take that type, 0 turns it off. They only affect new chunks.
 
-The last five only take islands that would otherwise be plain. Setting all five to 0 gives you back the islands a world made before they were added would have, so new chunks still line up with the old ones.
+The last nine only take islands that would otherwise be plain. Mesa, toadstool, stormcap and archway roll after the other types, so they never change which islands get an older type.
 
 ---
 
