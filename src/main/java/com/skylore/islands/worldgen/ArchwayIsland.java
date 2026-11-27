@@ -208,11 +208,13 @@ public final class ArchwayIsland {
             endThick = END_THICK + (int) ((k >>> 21) & 1);
 
             // The placement: as first laid out, else slid, else shorter, else with the gap turned; the first that
-            // stands, else the one with the most foot columns standing.
+            // stands, else the one with the most foot columns standing, of those whose arch stays on the body if any.
+            Corners corners = new Corners(l, this, trace.reach);
             int start = span(l);
             double base = heading(l);
             double[] best = null;
             int bestScore = -1;
+            boolean bestInside = false;
             int found = FIT_NONE;
             search:
             for (int t = 0; t < 2 * TURNS; t++) {
@@ -225,16 +227,20 @@ public final class ArchwayIsland {
                     for (int i = 0; i <= 2 * MAX_SLIDES; i++) {
                         int slide = (i + 1) / 2 * (i % 2 == 1 ? 1 : -1);
                         double[] p = {h, slide * SLIDE, sp, half, share};
-                        int score = standing(l, p);
+                        int score = standing(corners, p);
                         if (score == footColumns() && share >= LOBE_SHARE_MIN && inside(p)) {
                             best = p;
                             found = turn != 0 ? FIT_TURNED : sp != start ? FIT_SHORTER : slide != 0 ? FIT_SLIDE
                                     : FIT_FIRST;
                             break search;
                         }
-                        if (score > bestScore) {
-                            bestScore = score;
-                            best = p;
+                        if (score > bestScore || !bestInside) {
+                            boolean in = inside(p);
+                            if (betterFallback(score, in, bestScore, bestInside)) {
+                                bestScore = score;
+                                bestInside = in;
+                                best = p;
+                            }
                         }
                     }
                 }
@@ -261,7 +267,7 @@ public final class ArchwayIsland {
                         if (outline.inDist(col[0], col[1]) <= 0.0) {
                             continue;
                         }
-                        double g = groundAt(l, this, col[0], col[1]);
+                        double g = groundAt(corners, col[0], col[1]);
                         guard = Math.min(guard, g);
                         if (du >= -FOOT_IN && du <= FOOT_OUT && Math.abs(dw) <= archHalf) {
                             foot = Math.min(foot, g);
@@ -287,11 +293,44 @@ public final class ArchwayIsland {
                     maxZ = Math.max(maxZ, (int) Math.ceil(z) + 1);
                 }
             }
-            box = new int[] {minX, altitude + Math.min(footLow[0], footLow[1]) - FOOT_SINK, minZ, maxX,
-                    altitude + lobeTop + rise, maxZ};
-            crownX = (int) Math.round(cx + ax * offset);
-            crownZ = (int) Math.round(cz + az * offset);
-            crownY = altitude + topDy(this, across(this, crownX, crownZ));
+            // The lowest block: the underside falls as |u| grows (the top falls and the arch thickens), so it is lowest
+            // just inside each foot's inner end, or at the outer end, where a foot is sunk under its ground.
+            int lowest = Integer.MAX_VALUE;
+            for (int sign = -1; sign <= 1; sign += 2) {
+                lowest = Math.min(lowest, bottomDy(this, sign * (span / 2.0 - FOOT_IN - 1e-9)));
+                lowest = Math.min(lowest, bottomDy(this, sign * (span / 2.0 + FOOT_OUT)));
+            }
+            box = new int[] {minX, altitude + lowest, minZ, maxX, altitude + lobeTop + rise, maxZ};
+
+            // The crown: the arch's highest top block, on the column nearest the arch's middle that reaches it. The
+            // top is highest where |u| is least, and every column within a block of u = 0 lies in this square.
+            int mx = (int) Math.round(cx + ax * offset);
+            int mz = (int) Math.round(cz + az * offset);
+            int square = (int) Math.ceil(archHalf) + 2;
+            int topX = mx;
+            int topZ = mz;
+            int topY = Integer.MIN_VALUE;
+            double near = Double.MAX_VALUE;
+            for (int x = mx - square; x <= mx + square; x++) {
+                for (int z = mz - square; z <= mz + square; z++) {
+                    double w = along(this, x, z);
+                    double u = across(this, x, z);
+                    if (Math.abs(w) > archHalf || Math.abs(u) > 1.0) {
+                        continue;
+                    }
+                    int y = topDy(this, u);
+                    double d = Math.hypot(w, u);
+                    if (y > topY || y == topY && d < near) {
+                        topX = x;
+                        topZ = z;
+                        topY = y;
+                        near = d;
+                    }
+                }
+            }
+            crownX = topX;
+            crownZ = topZ;
+            crownY = altitude + topY;
 
             // Vine runs beside the arch over the gap, each against a column of the arch's side.
             SplittableRandom r = new SplittableRandom(l.cellHash ^ 0x510E527FADE682D1L);
@@ -325,7 +364,7 @@ public final class ArchwayIsland {
          * FOOT_RIM in from the outline, FOOT_BACK back from the gap's edge, and with designed ground reaching the arch's
          * lowest block there as the curve lays it before the foot is buried.
          */
-        private int standing(IslandLayout l, double[] p) {
+        private int standing(Corners corners, double[] p) {
             double ux = -Math.sin(p[0]);
             double uz = Math.cos(p[0]);
             double wx = Math.cos(p[0]);
@@ -343,7 +382,7 @@ public final class ArchwayIsland {
                             continue;
                         }
                         int top = (int) Math.floor(archTop(lobeTop, sp, across));
-                        if (groundAt(l, this, x, z) >= top - thickness(this, sp, across) + 1) {
+                        if (groundAt(corners, x, z) >= top - thickness(this, sp, across) + 1) {
                             count++;
                         }
                     }
@@ -395,6 +434,15 @@ public final class ArchwayIsland {
             }
             return Math.min(count[0], count[1]) / (double) Math.max(1, count[0] + count[1]);
         }
+    }
+
+    /**
+     * True when a placement that does not stand, with {@code score} foot columns standing and its arch on the body or
+     * not ({@code inside}), is a better fallback than the best so far: one whose arch stays on the body beats one whose
+     * does not, then the most foot columns standing.
+     */
+    static boolean betterFallback(int score, boolean inside, int bestScore, boolean bestInside) {
+        return inside != bestInside ? inside : score > bestScore;
     }
 
     private static long mix(long h) {
@@ -468,19 +516,59 @@ public final class ArchwayIsland {
     }
 
     /**
+     * {@link #designedTop} at the terrain's corner columns round a shape's centre, each worked out once while the shape
+     * is built: the fit asks the same corners for thousands of placements. Dropped with the constructor.
+     */
+    private static final class Corners {
+        private final IslandLayout l;
+        private final Shape s;
+        private final int x0;
+        private final int z0;
+        private final int n;
+        private final double[] top;
+
+        Corners(IslandLayout l, Shape s, double reach) {
+            this.l = l;
+            this.s = s;
+            int g = OutlineGrid.GRID;
+            int far = (int) Math.ceil(reach) + 2 * g;
+            x0 = Math.floorDiv(s.cx - far, g) * g;
+            z0 = Math.floorDiv(s.cz - far, g) * g;
+            n = 2 * far / g + 3;
+            top = new double[n * n];
+            java.util.Arrays.fill(top, Double.NaN);
+        }
+
+        /** The designed top at corner column (x, z), on the GRID. */
+        double at(int x, int z) {
+            int i = (x - x0) / OutlineGrid.GRID;
+            int k = (z - z0) / OutlineGrid.GRID;
+            if (x < x0 || z < z0 || i >= n || k >= n) {
+                return designedTop(l, s, x, z);
+            }
+            double v = top[i * n + k];
+            if (Double.isNaN(v)) {
+                v = designedTop(l, s, x, z);
+                top[i * n + k] = v;
+            }
+            return v;
+        }
+    }
+
+    /**
      * The ground's top thickness at block column (x, z) as the terrain lays it: the top at the four density corners
      * round the column, interpolated across.
      */
-    private static double groundAt(IslandLayout l, Shape s, int x, int z) {
+    private static double groundAt(Corners c, int x, int z) {
         int g = OutlineGrid.GRID;
         int x0 = Math.floorDiv(x, g) * g;
         int z0 = Math.floorDiv(z, g) * g;
         double tx = (x - x0) / (double) g;
         double tz = (z - z0) / (double) g;
-        double t00 = designedTop(l, s, x0, z0);
-        double t01 = designedTop(l, s, x0, z0 + g);
-        double near = t00 + tx * (designedTop(l, s, x0 + g, z0) - t00);
-        double far = t01 + tx * (designedTop(l, s, x0 + g, z0 + g) - t01);
+        double t00 = c.at(x0, z0);
+        double t01 = c.at(x0, z0 + g);
+        double near = t00 + tx * (c.at(x0 + g, z0) - t00);
+        double far = t01 + tx * (c.at(x0 + g, z0 + g) - t01);
         return near + tz * (far - near);
     }
 

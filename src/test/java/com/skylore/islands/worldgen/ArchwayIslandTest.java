@@ -837,6 +837,7 @@ class ArchwayIslandTest {
             }
         }
         System.out.println("archway chunks under the arch " + chunks + ", wholly in the gap " + inGap);
+        assertTrue(inGap > 0, "no chunk wholly in a gap on the sample");
         m.assertNone();
     }
 
@@ -1140,23 +1141,41 @@ class ArchwayIslandTest {
     void everyArchStandsOnItsLobes() {
         Misses m = new Misses();
         int[] fits = new int[5];
+        Map<Integer, Integer> spans = new java.util.TreeMap<>();
         int lo = Integer.MAX_VALUE;
         int hi = Integer.MIN_VALUE;
         double share = 1.0;
         for (IslandLayout l : archways()) {
             ArchwayIsland.Shape s = ArchwayIsland.shape(l);
             fits[s.fit]++;
+            spans.merge(s.span, 1, Integer::sum);
             lo = Math.min(lo, s.span);
             hi = Math.max(hi, s.span);
             share = Math.min(share, s.lobeShare);
             String on = " on " + who(l);
             int[] box = ArchwayIsland.archBox(l);
+            int[] crown = ArchwayIsland.crownTop(l);
             for (int x = box[0]; x <= box[3]; x++) {
                 for (int z = box[2]; z <= box[5]; z++) {
                     if (archSpan(l, x, z) != null) {
                         m.check(own(l, x, z), "arch off the island at " + x + "," + z + on);
                     }
+                    // Nothing of the arch just outside its box's heights, nothing over the crown.
+                    m.check(ArchwayIsland.archBlock(l, x, box[1] - 1, z) == null
+                            && ArchwayIsland.archBlock(l, x, box[4] + 1, z) == null, "arch outside its box at " + x
+                            + "," + z + on);
+                    for (int y = crown[1] + 1; y <= box[4]; y++) {
+                        m.check(ArchwayIsland.archBlock(l, x, y, z) == null, "arch over the crown at " + x + "," + y
+                                + "," + z + on);
+                    }
                 }
+            }
+            // The cache's column: an arch column whose top block is the crown, with HEADROOM open blocks over it.
+            int[] top = archSpan(l, crown[0], crown[2]);
+            m.check(top != null && top[0] == crown[1], "crown " + crown[1] + " not the top of its column" + on);
+            for (int y = crown[1] + 1; y <= crown[1] + HEADROOM; y++) {
+                m.refute(ArchwayIsland.archBlock(l, crown[0], y, crown[2]) != null
+                        || TerrainProbe.solid(crown[0], y, crown[2]), "no room over the crown at " + y + on);
             }
             int[] vines = ArchwayIsland.vineSites(l);
             for (int i = 0; i < vines.length; i += ArchwayIsland.VINE_STRIDE) {
@@ -1199,6 +1218,22 @@ class ArchwayIslandTest {
                 fits[ArchwayIsland.FIT_SLIDE], fits[ArchwayIsland.FIT_SHORTER], fits[ArchwayIsland.FIT_TURNED],
                 fits[ArchwayIsland.FIT_NONE], lo, hi, share);
         m.assertNone();
+        // The fit's placements on this seed, pinned so a change to its cost cannot quietly change its choices.
+        assertEquals(List.of(54, 17, 4, 9, 0), java.util.Arrays.stream(fits).boxed().toList(), "fallbacks");
+        assertEquals(Map.of(60, 1, 74, 1, 76, 2, 78, 1, 80, 3, 82, 1, 88, 3, 92, 2, 94, 2, 96, 68), spans, "spans");
+    }
+
+    /**
+     * When no placement stands, the fallback is one whose arch stays on the body if any does, then the one with the
+     * most foot columns standing (no archway in the test area needs it, so made-up cases).
+     */
+    @Test
+    void fallbackKeepsTheArchOnTheBody() {
+        assertTrue(ArchwayIsland.betterFallback(10, true, 50, false), "on the body beats more feet off it");
+        assertFalse(ArchwayIsland.betterFallback(60, false, 50, true), "more feet off the body loses");
+        assertTrue(ArchwayIsland.betterFallback(60, true, 50, true), "more feet wins on the body");
+        assertFalse(ArchwayIsland.betterFallback(50, true, 50, true), "a tie keeps the first");
+        assertTrue(ArchwayIsland.betterFallback(0, false, -1, false), "anything beats nothing");
     }
 
     /** The kept shape stays small: it holds no per-block arrays. */
@@ -1224,6 +1259,7 @@ class ArchwayIslandTest {
         assertTrue(most < 64 * 1024, "kept shape " + most + " bytes");
         assertFalse(archways().isEmpty());
     }
+
 
 
 
