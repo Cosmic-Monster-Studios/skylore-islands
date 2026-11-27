@@ -50,6 +50,11 @@ class MesaIslandTest {
     private static final int ROOF_FILLET = 2;
     /** The rim shell reaches this far past the outline, plus its clearance round what else stands there. */
     private static final int SHELL_REACH = 8;
+    /**
+     * The shell's corners reach 4 blocks past the outline and a block takes its density from corners up to 3 blocks
+     * from it, so the neighbour test compares columns this far out.
+     */
+    private static final int SHELL_NEIGHBOURS = 7;
     /** Beside the path within this far of the bay's edge the floor ramps between the canyon's and the bay's. */
     private static final double BAY_JUNCTION = 5.0;
     /** Rim points where the outline turns more than this over half a step to the next are left out: tips of lobes. */
@@ -1050,8 +1055,8 @@ class MesaIslandTest {
 
     /**
      * The rim shell holds no rock and changes nothing that stands on another island's columns, a satellite's, an
-     * islet's or a bridge's: within its reach past every mesa's outline, the blocks of every column something else
-     * stands on are the same with the shell as without it. Such columns are rare at the usual chance, so here every
+     * islet's or a bridge's: within its reach past every mesa's outline, the blocks of every column something else stands
+     * on are the same with the shell as without it, but for another mesa's own columns, which its own shell shapes. Such columns are rare at the usual chance, so here every
      * island the other types leave eligible is a mesa.
      */
     @Test
@@ -1073,11 +1078,13 @@ class MesaIslandTest {
                 for (int x = (int) c[0] - reach; x <= c[0] + reach; x += 2) {
                     for (int z = (int) c[1] - reach; z <= c[1] + reach; z += 2) {
                         double in = MesaIsland.inDist(l, x, z);
-                        if (in > 0.0 || in <= -4.0 || normDist(l, x, z) < 1.0) {
+                        if (in > 0.0 || in <= -SHELL_NEIGHBOURS || normDist(l, x, z) < 1.0) {
                             continue;
                         }
                         IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
-                        if (at == null) {
+                        // A column of another mesa is shaped by that island's own shell, which the comparison turns
+                        // off too.
+                        if (at == null || IslandType.of(at) == IslandType.MESA) {
                             continue;
                         }
                         columns.add(new int[] {x, z});

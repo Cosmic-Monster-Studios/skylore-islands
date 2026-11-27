@@ -56,6 +56,11 @@ final class OutlineGrid {
         return (near + (far - near) * tz) / DIST_SCALE;
     }
 
+    /** True when {@code o} covers the same corners with the same distances (test hook). */
+    boolean sameAs(OutlineGrid o) {
+        return gx == o.gx && gz == o.gz && gnx == o.gnx && gnz == o.gnz && java.util.Arrays.equals(dist, o.dist);
+    }
+
     /** About how many bytes the grid holds: its fields and the distances. */
     long retainedBytes() {
         return 16 + 4L * 4 + 16 + 2L * dist.length;
@@ -67,6 +72,27 @@ final class OutlineGrid {
         double dz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z) - l.centerZ;
         return Math.sqrt(dx * dx + dz * dz) / Volcano.effectiveRadius(l, Math.atan2(dz, dx));
     }
+
+    /**
+     * The least and greatest {@link IslandVolume#getShapeMod} can be for an archetype: its constant less and plus the
+     * sum of its terms' amplitudes (the absolute sine term of archetype 2 is never under 0).
+     */
+    static double[] shapeBounds(int archetype) {
+        return switch (archetype) {
+            case 0 -> new double[] {1.0 - 0.30 - 0.18 - 0.10, 1.0 + 0.30 + 0.18 + 0.10};
+            case 1 -> new double[] {1.0 - 0.18 - 0.12, 1.0 + 0.18 + 0.12};
+            case 2 -> new double[] {0.92 - 0.20, 0.92 + 0.35 + 0.20};
+            case 3 -> new double[] {1.0 - 0.22 - 0.15, 1.0 + 0.22 + 0.15};
+            case 5 -> new double[] {1.0 - 0.25 - 0.20, 1.0 + 0.25 + 0.20};
+            default -> new double[] {1.02 - 0.12 - 0.08, 1.02 + 0.12 + 0.08};
+        };
+    }
+
+    /** The shape bounds are widened by this share, far past rounding, so a column judged without its angle is sure. */
+    private static final double SURE = 1e-9;
+
+    /** True scans every column of the trace's square with {@link #normAt}, for comparing against (test hook). */
+    static volatile boolean fullScan;
 
     /** The warp moves points at most this many times further apart than their columns, for the look-ahead below. */
     private static final double WARP_STRETCH = 3.0;
@@ -193,9 +219,23 @@ final class OutlineGrid {
             z0 = cz - far;
             side = 2 * far + 1;
             body = new boolean[side * side];
+            // The body lies within far blocks of the centre column, so the square's corners past that disc are left
+            // off; and a column surely inside the least shape factor or outside the greatest needs no angle.
+            double[] bounds = shapeBounds(l.archetype);
+            double least = l.baseRadius * bounds[0] * (1.0 - SURE);
+            double most = l.baseRadius * bounds[1] * (1.0 + SURE);
+            double least2 = least * least;
+            double most2 = most * most;
+            long far2 = (long) far * far;
             for (int i = 0; i < side; i++) {
                 for (int k = 0; k < side; k++) {
-                    body[i * side + k] = normAt(l, x0 + i, z0 + k) < 1.0;
+                    long di = i - far;
+                    long dk = k - far;
+                    if (fullScan) {
+                        body[i * side + k] = normAt(l, x0 + i, z0 + k) < 1.0;
+                    } else if (di * di + dk * dk <= far2) {
+                        body[i * side + k] = onBody(l, x0 + i, z0 + k, least2, most2);
+                    }
                 }
             }
             for (int i = 0; i < side; i++) {
@@ -249,6 +289,23 @@ final class OutlineGrid {
                     }
                 }
             }
+        }
+
+        /**
+         * {@code normAt(l, x, z) < 1}, the same sums, but without the angle and the shape factor where the warped
+         * distance squared is under {@code least2} or over {@code most2}, the least and greatest the outline can stand.
+         */
+        private static boolean onBody(IslandLayout l, int x, int z, double least2, double most2) {
+            double dx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z) - l.centerX;
+            double dz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z) - l.centerZ;
+            double d2 = dx * dx + dz * dz;
+            if (d2 < least2) {
+                return true;
+            }
+            if (d2 > most2) {
+                return false;
+            }
+            return Math.sqrt(d2) / Volcano.effectiveRadius(l, Math.atan2(dz, dx)) < 1.0;
         }
 
         private boolean on(int x, int z) {
@@ -379,6 +436,11 @@ final class OutlineGrid {
                 out[at] = (short) Math.round(sign[at] * Math.min(DIST_BAND, near[at]) * DIST_SCALE);
             }
             return out;
+        }
+
+        /** The outer outline's midpoints, x and z pairs, in the order followed (test hook). */
+        double[] outerPoints() {
+            return java.util.Arrays.copyOf(outer, 2 * outerCount);
         }
 
         /** Block distance from (x, z) to the nearest midpoint of any edge of the body. */

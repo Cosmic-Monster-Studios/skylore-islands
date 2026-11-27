@@ -57,7 +57,7 @@ class ToadstoolIslandTest {
      * The traced distance may differ from one searched column by column by this much: the grid interpolates it between
      * corners 4 apart, which bends it most beside a small piece of the body apart from the rest.
      */
-    private static final double TRACE_SLACK = 2.0;
+    private static final double TRACE_SLACK = 1.6;
     /** The grid test leaves out columns this near the outline, either side. */
     private static final int OUTLINE_SLACK = 4;
     /**
@@ -65,8 +65,16 @@ class ToadstoolIslandTest {
      * spacing, between the cap and a sliver of the body beside it, the corners cannot keep the gap open.
      */
     private static final int PAST_SLACK = 2;
-    /** The cover test leaves out columns this near the edge of the ground it starts from. */
-    private static final int COVER_SLACK = 6;
+    /**
+     * The shell's corners reach 4 blocks past the outline and a block takes its density from corners up to 3 blocks
+     * from it, so the neighbour test compares columns this far out.
+     */
+    private static final int SHELL_NEIGHBOURS = 7;
+    /**
+     * The cover test leaves out the plain ground's outermost lattice column, this many blocks, where the plain rim is
+     * a block or two thick and its edge falls between the lattice's columns.
+     */
+    private static final int COVER_SLACK = 2;
     /** The world seed of the island seen in game. */
     private static final long SEEN_SEED = 20261126L;
 
@@ -1159,6 +1167,69 @@ class ToadstoolIslandTest {
     }
 
     /**
+     * The trace's scan, which leaves out the square's corners past the disc the body lies in and the angle wherever the
+     * shape's bounds settle a column, builds exactly the grid and outer outline that scanning every column of the square
+     * with normAt builds: on every mesa, toadstool and archway in the test area.
+     */
+    @Test
+    void quickScanMatchesTheFullScan() {
+        Misses m = new Misses();
+        int islands = 0;
+        long quick = 0;
+        long full = 0;
+        for (int type : new int[] {IslandType.TOADSTOOL, IslandType.MESA, IslandType.ARCHWAY}) {
+            List<IslandLayout> all = new ArrayList<>();
+            TerrainProbe.findLayout(l -> {
+                if (IslandType.of(l) == type) {
+                    all.add(l);
+                }
+                return false;
+            }, HALF);
+            for (IslandLayout l : all) {
+                islands++;
+                long[] c = centre(l);
+                try {
+                    long t0 = System.nanoTime();
+                    OutlineGrid.fullScan = true;
+                    OutlineGrid.Trace a = new OutlineGrid.Trace(l, (int) c[0], (int) c[1]);
+                    long t1 = System.nanoTime();
+                    OutlineGrid.fullScan = false;
+                    OutlineGrid.Trace b = new OutlineGrid.Trace(l, (int) c[0], (int) c[1]);
+                    long t2 = System.nanoTime();
+                    full += t1 - t0;
+                    quick += t2 - t1;
+                    String at = " on " + IslandType.name(type) + " cell " + l.cellX + "," + l.cellZ;
+                    m.check(a.grid().sameAs(b.grid()), "grids differ" + at);
+                    m.check(java.util.Arrays.equals(a.outerPoints(), b.outerPoints()), "outer outlines differ" + at);
+                    m.check(a.reach == b.reach, "reach " + a.reach + " against " + b.reach + at);
+                } finally {
+                    OutlineGrid.fullScan = false;
+                }
+            }
+        }
+        System.out.printf("quick scan against full: %d islands, traces %.2f ms against %.2f ms mean, %d misses%n", islands,
+                quick / 1e6 / islands, full / 1e6 / islands, m.count());
+        m.assertNone();
+    }
+
+    /** {@link OutlineGrid#shapeBounds} holds the shape factor of every archetype at every angle and phase. */
+    @Test
+    void shapeBoundsHold() {
+        for (int arch = 0; arch <= 6; arch++) {
+            double[] b = OutlineGrid.shapeBounds(arch);
+            for (int p1 = 0; p1 < 256; p1 += 5) {
+                for (int p2 = 0; p2 < 256; p2 += 5) {
+                    for (int a = 0; a < 720; a++) {
+                        double s = IslandVolume.getShapeMod(arch, a * Math.PI / 360.0, p1 * 0.025, p2 * 0.025);
+                        assertTrue(s >= b[0] && s <= b[1], "archetype " + arch + " shape " + s + " outside " + b[0] + ".."
+                                + b[1]);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * The cap covers what the plain island covers: on every toadstool in the test area, every column of its body with
      * ground on the same island built plain (its type and the later ones off) more than COVER_SLACK blocks in from the
      * edge of that ground has cap rock; and no column more than PAST_SLACK blocks past the outline, with nothing else
@@ -1227,29 +1298,39 @@ class ToadstoolIslandTest {
             }
         }
         int checked = 0;
+        // Misses at slack 2, 4 and 6 blocks, for the record; the test holds the cap to COVER_SLACK.
+        int[] at = new int[3];
         for (int n = 0; n < cells.size(); n++) {
             boolean[] cap = maps.get(n)[0];
             boolean[] plain = maps.get(n)[1];
             int side = (int) Math.round(Math.sqrt(cap.length));
-            int r = COVER_SLACK / 2;
-            for (int i = r; i < side - r; i++) {
-                for (int k = r; k < side - r; k++) {
-                    boolean deep = true;
-                    for (int di = -r; di <= r && deep; di++) {
-                        for (int dk = -r; dk <= r && deep; dk++) {
-                            deep = di * di + dk * dk > r * r || plain[(i + di) * side + k + dk];
+            for (int r = 1; r <= 3; r++) {
+                for (int i = r; i < side - r; i++) {
+                    for (int k = r; k < side - r; k++) {
+                        boolean deep = true;
+                        for (int di = -r; di <= r && deep; di++) {
+                            for (int dk = -r; dk <= r && deep; dk++) {
+                                deep = di * di + dk * dk > r * r || plain[(i + di) * side + k + dk];
+                            }
                         }
-                    }
-                    if (deep) {
-                        checked++;
-                        m.check(cap[i * side + k], "no cap over plain ground at lattice " + i + "," + k + " of cell "
-                                + cells.get(n)[0] + "," + cells.get(n)[1]);
+                        if (!deep) {
+                            continue;
+                        }
+                        if (!cap[i * side + k]) {
+                            at[r - 1]++;
+                        }
+                        if (2 * r == COVER_SLACK) {
+                            checked++;
+                            m.check(cap[i * side + k], "no cap over plain ground at lattice " + i + "," + k + " of cell "
+                                    + cells.get(n)[0] + "," + cells.get(n)[1]);
+                        }
                     }
                 }
             }
         }
         System.out.println("cap against the plain island: " + cells.size() + " islands, " + checked + " columns under "
-                + "plain ground, " + past + " rock columns past the outline, " + m.count() + " misses");
+                + "plain ground, misses at slack 2/4/6: " + at[0] + "/" + at[1] + "/" + at[2] + "; " + past
+                + " rock columns past the outline, " + m.count() + " misses");
         m.assertNone();
     }
 
@@ -1289,8 +1370,8 @@ class ToadstoolIslandTest {
 
     /**
      * The rim shell holds no rock and changes nothing that stands on another island's columns, a satellite's, an
-     * islet's or a bridge's: within its reach past every toadstool's outline, the blocks of every column something else
-     * stands on are the same with the shell as without it. Such columns are rare at the usual chance, so here every
+     * islet's or a bridge's: within its reach past every toadstool's outline, the blocks of every column something else stands
+     * on are the same with the shell as without it, but for another toadstool's own columns, which its own shell shapes. Such columns are rare at the usual chance, so here every
      * island the other types leave eligible is a toadstool.
      */
     @Test
@@ -1311,11 +1392,13 @@ class ToadstoolIslandTest {
                 for (int x = (int) c[0] - reach; x <= c[0] + reach; x += 2) {
                     for (int z = (int) c[1] - reach; z <= c[1] + reach; z += 2) {
                         double in = ToadstoolIsland.inDist(l, x, z);
-                        if (in > 0.0 || in <= -4.0 || normDist(l, x, z) < 1.0) {
+                        if (in > 0.0 || in <= -SHELL_NEIGHBOURS || normDist(l, x, z) < 1.0) {
                             continue;
                         }
                         IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
-                        if (at == null) {
+                        // A column of another toadstool is shaped by that island's own shell, which the comparison turns
+                        // off too.
+                        if (at == null || IslandType.of(at) == IslandType.TOADSTOOL) {
                             continue;
                         }
                         columns.add(new int[] {x, z});

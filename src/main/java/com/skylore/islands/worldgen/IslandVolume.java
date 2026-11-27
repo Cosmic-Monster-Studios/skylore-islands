@@ -189,10 +189,13 @@ public final class IslandVolume {
                 // Just past a mesa's or a toadstool's outline, where nothing else stands: density shaped from 0 down to
                 // -1, so its cap (and a mesa's ledge) keep their edge on the outline.
                 int type = IslandType.of(layout);
-                if (type == IslandType.MESA) {
-                    MesaIsland.shellColumn(contrib, layout, x, z, nearby, nearbyCount);
-                } else if (type == IslandType.TOADSTOOL) {
-                    ToadstoolIsland.shellColumn(contrib, layout, x, z, nearby, nearbyCount);
+                // One compare for ordinary islands.
+                if (type != IslandType.NONE) {
+                    if (type == IslandType.MESA) {
+                        MesaIsland.shellColumn(contrib, layout, x, z, nearby, nearbyCount);
+                    } else if (type == IslandType.TOADSTOOL) {
+                        ToadstoolIsland.shellColumn(contrib, layout, x, z, nearby, nearbyCount);
+                    }
                 }
             }
 
