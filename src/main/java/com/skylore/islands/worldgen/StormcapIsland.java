@@ -14,19 +14,26 @@ import java.util.SplittableRandom;
  * Stormcap islands: a steep scorched horn in the middle of the island with a copper spire on its peak, a lightning rod
  * on top.
  *
+ * <p>How far out a column lies is its block share: its block distance from the centre column over the island's reach
+ * along that heading, the block distance to the first column off the body, kept for {@link #HEADINGS} headings (see
+ * {@link Shape#reach}). normDist would not do: the outline's warp stretches it unevenly, so half the radius in normDist
+ * can be a fifth of the way to the edge on one side and nearly all of it on the other. The horn goes by a smoothed
+ * reach ({@link Shape#hornReach}), so a bay or a notch bends its foot in gently rather than cutting a gash in it.
+ *
  * <p>The top is the plain top with plain steps (as a spire's skirt keeps it), drawn up to the {@link #peak} inside
- * {@link #HORN_NORM}: level within {@link #LEVEL_R} blocks of the centre column, falling away as (1 - t)^1.5 to the plain
- * top at HORN_NORM, t measured along the heading from the level top's edge. Out to about {@link #SCORCH_NORM} the ground
- * is scorched (basalt, blackstone, tuff, gravel and coarse dirt, painted over the surface's top layers) and kept free of
- * trees; charred dark oak trunks stand on its lower part. On the level top a tuff brick collar carries the spire: unwaxed
- * copper, oxidised at the foot and cleaner towards the tip, a plus three wide over its lower rows and one wide above,
- * with a lightning rod on top.
+ * block share {@link #HORN_NORM}: level within {@link #LEVEL_R} blocks of the centre column, falling away as (1 - t)^1.5
+ * to the plain top at HORN_NORM, t measured along the heading from the level top's edge. Out to about block share
+ * {@link #SCORCH_NORM} the ground is scorched (basalt, blackstone, tuff, gravel and coarse dirt, painted over the
+ * surface's top layers) and kept free of trees; charred dark oak trunks stand on its lower part. On the level top a tuff
+ * brick collar carries the spire: unwaxed copper, oxidised at the foot and cleaner towards the tip, a plus three wide
+ * over its lower rows and one wide above, with a lightning rod on top.
  *
  * <p>Sizes given in blocks (the level top, the spire, the trunks' distance from it, the rock kept from carvers) are block
- * distances from the centre column; the horn's profile and the scorch's edge go by normDist. Everything derived from the
- * hash or the outline is worked out once per island ({@link Shape}). The terrain reads the top from {@link #top} (through
- * {@link IslandSurface#baseTop}) and the horn's columns from {@link #shapeColumn}; the surface paint reads the scorch from
- * {@link #scorchColumn}; decoration places {@link #spireBlock} and {@link #trunkBlock} over their boxes.
+ * distances from the centre column; the horn's profile, the scorch's edge and the trunks' ring go by block share.
+ * Everything derived from the hash or the outline is worked out once per island ({@link Shape}). The terrain reads the
+ * top from {@link #top} (through {@link IslandSurface#baseTop}) and the horn's columns from {@link #shapeColumn}; the
+ * surface paint reads the scorch from {@link #scorchColumn}; decoration places {@link #spireBlock} and
+ * {@link #trunkBlock} over their boxes.
  *
  * <p>Everything here is a pure function of the layout and the block position.
  */
@@ -45,9 +52,9 @@ public final class StormcapIsland {
     /** The tallest copper spire, in blocks: peak, collar, spire and rod stay within 109 of the altitude. */
     public static final int SPIKE_MAX = 20;
 
-    /** The horn rises inside this normDist; past it the island keeps the plain top. */
+    /** The horn rises inside this block share; past it the island keeps the plain top. */
     public static final double HORN_NORM = 0.5;
-    /** The scorch reaches this normDist, moved up to SCORCH_WOBBLE either way by noise. */
+    /** The scorch reaches this block share, moved up to SCORCH_WOBBLE either way by noise. */
     public static final double SCORCH_NORM = 0.55;
     private static final double SCORCH_WOBBLE = 0.05;
     /** The scorch paints this many layers from the top block down; the horn HORN_LAYERS, so its steep faces stay dark. */
@@ -64,6 +71,17 @@ public final class StormcapIsland {
     private static final double HORN_POW = 1.5;
     /** The level top is a plane this far over its top block. */
     private static final double PLANE = 0.5;
+    /** The horn's flank is never under this many blocks from the level top's edge to its foot. */
+    private static final double MIN_FLANK = 6.0;
+    /** The island's reach is kept for this many headings round the centre column, evenly spaced. */
+    static final int HEADINGS = 128;
+    /**
+     * Between two kept headings the reach is never over this many times the nearer one's: where a notch cuts one
+     * short, the columns beside its line take the notch's reach rather than run the scorch out past it.
+     */
+    private static final double NOTCH_SLACK = 1.05;
+    /** Neighbouring headings' reaches under the horn differ by at most this factor. */
+    private static final double REACH_TURN = 1.05;
     /** Body noise on the level top and just round it is scaled by this, so its top block is the designed one. */
     private static final double SUMMIT_NOISE = 0.25;
 
@@ -81,7 +99,7 @@ public final class StormcapIsland {
     private static final int TRUNK_MIN = 8;
     private static final int TRUNK_SPREAD = 9;
     /**
-     * Trunks stand between these normDists, on the scorch's lower ground, and at least TRUNK_CLEAR blocks from the
+     * Trunks stand between these block shares, on the scorch's lower ground, and at least TRUNK_CLEAR blocks from the
      * spire's axis (12 and a block for a stub).
      */
     private static final double TRUNK_FROM = 0.32;
@@ -92,9 +110,11 @@ public final class StormcapIsland {
     /** A trunk rises TRUNK_H_MIN to TRUNK_H_MIN + TRUNK_H_SPREAD - 1 blocks over the ground ({@link #groundAt}). */
     private static final int TRUNK_H_MIN = 4;
     private static final int TRUNK_H_SPREAD = 3;
+    /** Trunks stand only where the ground's top at the density corners round them spreads this many blocks or less. */
+    private static final double TRUNK_SLOPE = 6.0;
     /** A trunk's logs reach this far under the ground, so it stands on rock where the ground lies a little lower. */
     private static final int TRUNK_SINK = 2;
-    /** Tries at finding the trunk sites. */
+    /** Candidate columns drawn for the trunk sites. */
     private static final int TRUNK_TRIES = 4000;
     /**
      * {@link Shape#sites} packing: x, z, height, base y, top y and two stubs, each direction * STUB_DIR + height over
@@ -161,6 +181,16 @@ public final class StormcapIsland {
         final int[] box;
         /** The trunks, SITE_STRIDE ints each. */
         final int[] sites;
+        /**
+         * The island's reach along HEADINGS headings from the centre column, the first at +x and turning towards +z:
+         * the block distance to the first column off the body (normDist 1 or more).
+         */
+        final float[] reach;
+        /**
+         * {@link #reach}, each brought down to within REACH_TURN of its neighbours' and never raised: the horn's foot
+         * curves in round a bay or a notch, which cuts one heading's reach far short of the next.
+         */
+        final float[] hornReach;
 
         Shape(IslandLayout l) {
             altitude = l.altitude;
@@ -170,6 +200,30 @@ public final class StormcapIsland {
             cz = (int) c[1];
             peak = peak(l);
             footY = altitude + peak;
+            reach = new float[HEADINGS];
+            double most = l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE
+                    + com.skylore.islands.worldgen.IslandLayout.WARP_SLACK;
+            for (int i = 0; i < HEADINGS; i++) {
+                double a = i * (Math.PI * 2.0 / HEADINGS);
+                double ux = Math.cos(a);
+                double uz = Math.sin(a);
+                // Whole blocks out to the first column off the body, then the half block before it.
+                double t = 1.0;
+                while (t < most && onBody(l, ux, uz, t)) {
+                    t += 1.0;
+                }
+                reach[i] = (float) (onBody(l, ux, uz, t - 0.5) ? t : t - 0.5);
+            }
+            // Round the circle twice each way, so every heading feels the shortest reach near it.
+            hornReach = reach.clone();
+            for (int i = 0; i < 2 * HEADINGS; i++) {
+                int at = i % HEADINGS;
+                int up = (at + 1) % HEADINGS;
+                hornReach[up] = (float) Math.min(hornReach[up], hornReach[at] * REACH_TURN);
+                int down = HEADINGS - 1 - at;
+                int before = (down + 1) % HEADINGS;
+                hornReach[down] = (float) Math.min(hornReach[down], hornReach[before] * REACH_TURN);
+            }
             long k = mix(hash ^ 0x6A09E667F3BCC908L);
             spireH = SPIKE_MIN + (int) Math.floorMod(k, (long) (SPIKE_MAX - SPIKE_MIN + 1));
             plusRows = plusRows(spireH);
@@ -179,7 +233,11 @@ public final class StormcapIsland {
             // Trunk sites: random columns of the lower scorch, clear of the spire and of each other.
             SplittableRandom r = new SplittableRandom(hash ^ 0xBB67AE8584CAA73BL);
             int want = TRUNK_MIN + r.nextInt(TRUNK_SPREAD);
-            double far = l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE * TRUNK_TO;
+            double widest = 0.0;
+            for (float f : reach) {
+                widest = Math.max(widest, f);
+            }
+            double far = widest * TRUNK_TO;
             int[] out = new int[want * SITE_STRIDE];
             int n = 0;
             for (int t = 0; t < TRUNK_TRIES && n < want; t++) {
@@ -190,8 +248,20 @@ public final class StormcapIsland {
                 if (Math.hypot(x - cx, z - cz) < TRUNK_CLEAR) {
                     continue;
                 }
-                double nd = OutlineGrid.normAt(l, x, z);
-                if (nd < TRUNK_FROM || nd > TRUNK_TO) {
+                double share = blockShare(this, x, z);
+                if (share < TRUNK_FROM || share > TRUNK_TO || OutlineGrid.normAt(l, x, z) >= 1.0) {
+                    continue;
+                }
+                // Between the kept headings a notch can hide: the site's own line out from the centre must leave the
+                // body no nearer than the kept reach puts it.
+                double from = Math.hypot(x - cx, z - cz);
+                double ux = (x - cx) / from;
+                double uz = (z - cz) / from;
+                double exit = from;
+                while (exit < from / TRUNK_FROM && onBody(l, ux, uz, exit)) {
+                    exit += 0.5;
+                }
+                if (from / exit > TRUNK_TO) {
                     continue;
                 }
                 boolean apart = true;
@@ -201,7 +271,11 @@ public final class StormcapIsland {
                 if (!apart) {
                     continue;
                 }
-                int ground = (int) Math.floor(groundAt(l, this, x, z));
+                double laid = groundAt(l, this, x, z);
+                if (Double.isNaN(laid)) {
+                    continue;
+                }
+                int ground = (int) Math.floor(laid);
                 int height = TRUNK_H_MIN + r.nextInt(TRUNK_H_SPREAD);
                 int o = n * SITE_STRIDE;
                 out[o] = x;
@@ -226,9 +300,15 @@ public final class StormcapIsland {
             sites = java.util.Arrays.copyOf(out, n * SITE_STRIDE);
         }
 
-        /** About how many bytes the shape holds: its fields, the box and the sites. */
+        /** True when the column {@code t} blocks from the centre column along (ux, uz) is on the body. */
+        private boolean onBody(IslandLayout l, double ux, double uz, double t) {
+            return OutlineGrid.normAt(l, (int) Math.floor(cx + 0.5 + ux * t), (int) Math.floor(cz + 0.5 + uz * t)) < 1.0;
+        }
+
+        /** About how many bytes the shape holds: its fields, the box, the sites and the reaches. */
         long retainedBytes() {
-            return 16 + 4L * 7 + 8L + 16 + 4L * box.length + 16 + 4L * sites.length;
+            return 16 + 4L * 7 + 8L + 16 + 4L * box.length + 16 + 4L * sites.length + 32 + 4L * reach.length
+                    + 4L * hornReach.length;
         }
     }
 
@@ -272,29 +352,52 @@ public final class StormcapIsland {
 
     // ---- terrain ---------------------------------------------------------------------------------------------
 
+    /** Reach {@code reach} at column (x, z)'s heading from the centre column, between the two kept headings round it. */
+    private static double reachAt(float[] reach, int dx, int dz) {
+        double f = Math.atan2(dz, dx) * (HEADINGS / (Math.PI * 2.0));
+        if (f < 0.0) {
+            f += HEADINGS;
+        }
+        int i = (int) f;
+        double w = f - i;
+        float lo = reach[i % HEADINGS];
+        float hi = reach[(i + 1) % HEADINGS];
+        return Math.min(lo * (1.0 - w) + hi * w, NOTCH_SLACK * (w < 0.5 ? lo : hi));
+    }
+
+    /** Column (x, z)'s block share: its block distance from the centre column over the island's reach at its heading. */
+    private static double blockShare(Shape s, int x, int z) {
+        int dx = x - s.cx;
+        int dz = z - s.cz;
+        if (dx == 0 && dz == 0) {
+            return 0.0;
+        }
+        return Math.hypot(dx, dz) / reachAt(s.reach, dx, dz);
+    }
+
     /**
-     * The horn's share at column (x, z), normDist {@code n}: 1 on the level top (by block distance, so the spire's foot
-     * stands level wherever the outline pulls in), falling as (1 - t)^HORN_POW to 0 at HORN_NORM. t runs from the
-     * level top's edge along the column's heading, where the normDist is about n * LEVEL_R / r (normDist grows nearly
-     * in proportion to the block distance along a heading), so the horn meets the level top without a ledge whatever
-     * the outline does there.
+     * The horn's share at column (x, z): 1 on the level top (by block distance, so the spire's foot stands level
+     * wherever the outline pulls in), falling as (1 - t)^HORN_POW to 0 at the horn's foot, block share HORN_NORM along
+     * the column's heading and never under MIN_FLANK blocks past the level top. t runs from the level top's edge to the
+     * foot.
      */
-    private static double horn(Shape s, double n, int x, int z) {
-        double r = Math.hypot(x - s.cx, z - s.cz);
+    private static double horn(Shape s, int x, int z) {
+        int dx = x - s.cx;
+        int dz = z - s.cz;
+        double r = Math.hypot(dx, dz);
         if (r <= LEVEL_R) {
             return 1.0;
         }
-        if (n >= HORN_NORM) {
+        double foot = Math.max(HORN_NORM * reachAt(s.hornReach, dx, dz), LEVEL_R + MIN_FLANK);
+        if (r >= foot) {
             return 0.0;
         }
-        double edge = n * LEVEL_R / r;
-        double t = (n - edge) / (HORN_NORM - edge);
-        return Math.pow(1.0 - t, HORN_POW);
+        return Math.pow(1.0 - (r - LEVEL_R) / (foot - LEVEL_R), HORN_POW);
     }
 
-    /** The top at column (x, z), normDist {@code n}, over plain top {@code plain}: drawn up to the level top. */
-    private static double raise(Shape s, double n, int x, int z, double plain) {
-        double f = horn(s, n, x, z);
+    /** The top at column (x, z) over plain top {@code plain}: drawn up to the level top. */
+    private static double raise(Shape s, int x, int z, double plain) {
+        double f = horn(s, x, z);
         if (f <= 0.0) {
             return plain;
         }
@@ -306,10 +409,9 @@ public final class StormcapIsland {
      * Top thickness of a stormcap at block column (x, z): the plain top with plain steps, drawn up inside HORN_NORM to the
      * level top a plane PLANE over the peak, never over it.
      */
-    static double top(IslandLayout l, double normDist, double smoothHoriz, double macroNoise, double topSurfaceNoise,
-            int x, int z) {
+    static double top(IslandLayout l, double smoothHoriz, double macroNoise, double topSurfaceNoise, int x, int z) {
         double plain = SpireIsland.plainTop(l, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
-        return hornsOff ? plain : raise(shape(l), normDist, x, z, plain);
+        return hornsOff ? plain : raise(shape(l), x, z, plain);
     }
 
     /** {@link #top} at block column (x, z), reading the warp and the noise itself. */
@@ -317,13 +419,14 @@ public final class StormcapIsland {
         double n = OutlineGrid.normAt(l, x, z);
         double plain = SpireIsland.plainTop(l, Math.cos(Math.min(1.0, n) * (Math.PI / 2.0)),
                 IslandVolume.surfaceNoise2D(x, z), IslandSurface.topSurfaceNoise(x, z), x, z);
-        return raise(s, n, x, z, plain);
+        return raise(s, x, z, plain);
     }
 
     /**
      * The ground's top thickness at block column (x, z) as the terrain lays it: the top at the four density corners
      * round the column, interpolated across, since the density there is about the distance to the top. On the horn's
-     * flank and at a plain step the designed top of the column itself can stand blocks off it.
+     * flank and at a plain step the designed top of the column itself can stand blocks off it. NaN where the corners'
+     * tops spread more than TRUNK_SLOPE: on ground that steep the interpolated top is not the terrain's either.
      */
     private static double groundAt(IslandLayout l, Shape s, int x, int z) {
         int x0 = Math.floorDiv(x, OutlineGrid.GRID) * OutlineGrid.GRID;
@@ -333,8 +436,15 @@ public final class StormcapIsland {
         int g = OutlineGrid.GRID;
         double t00 = designedTop(l, s, x0, z0);
         double t01 = designedTop(l, s, x0, z0 + g);
-        double near = t00 + tx * (designedTop(l, s, x0 + g, z0) - t00);
-        double far = t01 + tx * (designedTop(l, s, x0 + g, z0 + g) - t01);
+        double t10 = designedTop(l, s, x0 + g, z0);
+        double t11 = designedTop(l, s, x0 + g, z0 + g);
+        double spread = Math.max(Math.max(t00, t01), Math.max(t10, t11))
+                - Math.min(Math.min(t00, t01), Math.min(t10, t11));
+        if (spread > TRUNK_SLOPE) {
+            return Double.NaN;
+        }
+        double near = t00 + tx * (t10 - t00);
+        double far = t01 + tx * (t11 - t01);
         return near + tz * (far - near);
     }
 
@@ -352,7 +462,7 @@ public final class StormcapIsland {
         int dx = x - s.cx;
         int dz = z - s.cz;
         boolean summit = dx * dx + dz * dz < calm * calm;
-        if (c.normDist >= HORN_NORM && !summit) {
+        if (!summit && horn(s, x, z) <= 0.0) {
             return;
         }
         c.deepRamp = 1.0;
@@ -382,11 +492,6 @@ public final class StormcapIsland {
     public static int[] spireFoot(IslandLayout l) {
         Shape s = shape(l);
         return new int[] {s.cx, s.footY, s.cz};
-    }
-
-    /** Copper blocks in the spire, from the foot to under the rod. */
-    static int spireHeight(IslandLayout l) {
-        return shape(l).spireH;
     }
 
     /**
@@ -502,13 +607,13 @@ public final class StormcapIsland {
 
     // ---- paint -----------------------------------------------------------------------------------------------
 
-    /** True on the scorched columns of stormcap {@code l}: normDist under SCORCH_NORM, moved by noise. */
+    /** True on the scorched columns of stormcap {@code l}: block share under SCORCH_NORM, moved by noise. */
     public static boolean scorchedAt(IslandLayout l, int x, int z) {
-        return scorched(OutlineGrid.normAt(l, x, z), x, z);
+        return scorched(blockShare(shape(l), x, z), x, z);
     }
 
-    private static boolean scorched(double n, int x, int z) {
-        return n < SCORCH_NORM + SCORCH_WOBBLE * FastNoise.noise2D(x * 0.03, z * 0.03, 1601);
+    private static boolean scorched(double share, int x, int z) {
+        return share < SCORCH_NORM + SCORCH_WOBBLE * FastNoise.noise2D(x * 0.03, z * 0.03, 1601);
     }
 
     /** One scorched column of a stormcap: on the horn or on the lower ground round it. */
@@ -558,11 +663,11 @@ public final class StormcapIsland {
 
     /** The scorched column (x, z) of {@code l}, or null where it is not scorched. */
     public static Column scorchColumn(IslandLayout l, int x, int z) {
-        double n = OutlineGrid.normAt(l, x, z);
-        if (!scorched(n, x, z)) {
+        double share = blockShare(shape(l), x, z);
+        if (!scorched(share, x, z)) {
             return null;
         }
-        return new Column(l.cellHash, n < HORN_NORM);
+        return new Column(l.cellHash, share < HORN_NORM);
     }
 
     /** The scorch's block at (x, y, z), {@code depth} under the top block, or null to leave it. */

@@ -125,7 +125,7 @@ public final class IslandSurface {
             }
             if (type == IslandType.STORMCAP) {
                 // The plain top with plain steps, drawn up into the horn in the middle; no ridge, twin peak or terrace.
-                return StormcapIsland.top(layout, normDist, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+                return StormcapIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
             }
             if (type == IslandType.ARCHWAY) {
                 // The plain top with plain steps, never over the lobes' table; no ridge, twin peak or terrace.

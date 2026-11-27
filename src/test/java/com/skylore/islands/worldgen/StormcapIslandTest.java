@@ -26,15 +26,19 @@ class StormcapIslandTest {
     private static final int HALF = 100;
     /** Stormcaps the block-level tests walk, spread over the radius range. */
     private static final int SAMPLE = 10;
+    /**
+     * And these, whose scorch normDist put furthest off centre: along some heading it reached 0.21 to 0.25 of the way to
+     * the edge, or 0.76 to 0.99.
+     */
+    private static final int[][] UNEVEN = {{-34, -18}, {-45, -68}, {65, 72}, {-81, -23}, {16, 36}};
     /** Headings from the centre the scorch's edge test walks out along. */
     private static final int RAYS = 32;
     /** The summit stands within this many blocks of altitude + peak, and at least HORN_OVER over the plain top. */
     private static final int PEAK_SLACK = 4;
     private static final int HORN_OVER = 25;
     /**
-     * Past normDist OUTER the top is within OUTER_SLACK of the plain top with plain steps. Where the outline pulls in,
-     * normDist 0.5 to 0.6 is only a few blocks, and the density corners at the horn's foot still lift a column just past
-     * 0.6 by 3 (2 columns of about 23 thousand on the sample).
+     * Past block share OUTER the top is within OUTER_SLACK of the plain top with plain steps. The density corners at the
+     * horn's foot can still lift a column just past it by 3 where the reach is short.
      */
     private static final double OUTER = 0.6;
     private static final int OUTER_SLACK = 3;
@@ -42,6 +46,27 @@ class StormcapIslandTest {
     private static final int FOOT_SLACK = 2;
     /** Trees are allowed again this many blocks past the scorch's edge. */
     private static final int TREES_BACK = 8;
+    /** Headings from the centre column the scorch's reach is measured along. */
+    private static final int HEADINGS = 16;
+    /** The scorch covers this share of the body's columns, and reaches this share of the way to the edge on a heading. */
+    private static final int LEAST_SHARE = 15;
+    private static final int MOST_SHARE = 45;
+    private static final double LEAST_REACH = 0.4;
+    private static final double MOST_REACH = 0.7;
+    /**
+     * The scorch covers block share under SCORCHED_INSIDE and nothing past BARE_OUTSIDE (0.55 moved 0.05 either way). The
+     * kept reaches are joined straight between headings, a chord a little inside a bulging outline, so the edge can come
+     * in a hair under 0.5 (one column of about 1.2 million at 0.497 on the sample).
+     */
+    private static final double SCORCHED_INSIDE = 0.49;
+    private static final double BARE_OUTSIDE = 0.6;
+    /** A notch: lines out NOTCH_TURN either side of a column leave the body more than NOTCH_GAP apart. */
+    private static final double NOTCH_TURN = Math.toRadians(1.5);
+    private static final double NOTCH_GAP = 0.25;
+    /** The game world seed of a stormcap seen in game, its peak at SEEN_X, SEEN_Z. */
+    private static final long SEEN_SEED = 20261126L;
+    private static final int SEEN_X = 2767;
+    private static final int SEEN_Z = -5418;
 
     private static final Set<Block> SCORCH = Set.of(Blocks.BASALT, Blocks.BLACKSTONE, Blocks.TUFF, Blocks.GRAVEL,
             Blocks.COARSE_DIRT);
@@ -97,6 +122,11 @@ class StormcapIslandTest {
         for (int i = 0; i < SAMPLE; i++) {
             out.add(all.get(i * (all.size() - 1) / (SAMPLE - 1)));
         }
+        for (int[] cell : UNEVEN) {
+            IslandLayout l = TerrainProbe.layoutOfCell(cell[0], cell[1]);
+            assertTrue(l != null && IslandType.isStormcap(l), "no stormcap in cell " + cell[0] + "," + cell[1]);
+            out.add(l);
+        }
         sampleCache = out;
         return out;
     }
@@ -111,6 +141,73 @@ class StormcapIslandTest {
         double dx = wx - l.centerX;
         double dz = wz - l.centerZ;
         return Math.hypot(dx, dz) / Volcano.effectiveRadius(l, Math.atan2(dz, dx));
+    }
+
+    /** True on the island's body: inside its outline. */
+    private static boolean body(IslandLayout l, int x, int z) {
+        return normDist(l, x, z) < 1.0;
+    }
+
+    /**
+     * The block distance from the centre column along the heading {@code a} to the first column off the body, and the
+     * last scorched block distance before it, as {edge, scorch}.
+     */
+    private static double[] alongHeading(IslandLayout l, double a) {
+        long[] c = centre(l);
+        double scorch = 0.0;
+        for (double t = 0.5; ; t += 0.5) {
+            int x = (int) Math.floor(c[0] + 0.5 + Math.cos(a) * t);
+            int z = (int) Math.floor(c[1] + 0.5 + Math.sin(a) * t);
+            if (!body(l, x, z)) {
+                return new double[] {t, scorch};
+            }
+            if (StormcapIsland.scorchedAt(l, x, z)) {
+                scorch = t;
+            }
+        }
+    }
+
+    /**
+     * Column (x, z)'s block share, walked out along its own heading: its block distance from the centre column over the
+     * block distance to the first column off the body along the same line.
+     */
+    private static double blockShare(IslandLayout l, int x, int z) {
+        long[] c = centre(l);
+        double r = Math.hypot(x - c[0], z - c[1]);
+        if (r == 0.0) {
+            return 0.0;
+        }
+        return r / alongHeading(l, Math.atan2(z - c[1], x - c[0]))[0];
+    }
+
+    /**
+     * True when column (x, z) lies by a notch in the outline: the lines out from the centre column NOTCH_TURN either
+     * side of the column's leave the body more than NOTCH_GAP apart (as a share of the nearer), so its block share
+     * depends on which line it is read along.
+     */
+    private static boolean byNotch(IslandLayout l, int x, int z) {
+        long[] c = centre(l);
+        double a = Math.atan2(z - c[1], x - c[0]);
+        double lo = Double.POSITIVE_INFINITY;
+        double hi = 0.0;
+        for (int side = -1; side <= 1; side++) {
+            double edge = alongHeading(l, a + side * NOTCH_TURN)[0];
+            lo = Math.min(lo, edge);
+            hi = Math.max(hi, edge);
+        }
+        return hi > lo * (1.0 + NOTCH_GAP);
+    }
+
+    /** The scorched share of the body's own columns, in percent, every other column. */
+    private static int scorchedShare(IslandLayout l) {
+        int[] n = new int[2];
+        forBody(l, 2, (x, z) -> {
+            if (own(l, x, z)) {
+                n[1]++;
+                n[0] += StormcapIsland.scorchedAt(l, x, z) ? 1 : 0;
+            }
+        });
+        return 100 * n[0] / Math.max(1, n[1]);
     }
 
     private static long[] centre(IslandLayout l) {
@@ -320,7 +417,7 @@ class StormcapIslandTest {
     }
 
     /**
-     * Past normDist OUTER the island keeps the plain top with plain steps: the surface is within OUTER_SLACK of the
+     * Past block share OUTER the island keeps the plain top with plain steps: the surface is within OUTER_SLACK of the
      * surface the same island has with the horn left off, both at block level.
      */
     @Test
@@ -343,7 +440,7 @@ class StormcapIslandTest {
             }
             int[] seen = new int[1];
             forBody(l, 3, (x, z) -> {
-                if (normDist(l, x, z) <= OUTER || !own(l, x, z)) {
+                if (!own(l, x, z) || blockShare(l, x, z) <= OUTER) {
                     return;
                 }
                 int top = g.rockTop(x, z, plain.topY());
@@ -478,28 +575,32 @@ class StormcapIslandTest {
 
     /**
      * The scorch's paint: where {@code scorchedAt}, the top layers are basalt, blackstone, tuff, gravel or coarse dirt,
-     * gravel only over a painted block that is not gravel; nothing painted off the scorch. The scorch covers normDist
-     * under 0.5 and nothing past 0.6.
+     * gravel only over a painted block that is not gravel; nothing painted off the scorch. The scorch covers block share
+     * under SCORCHED_INSIDE and nothing past BARE_OUTSIDE, but by a notch (see {@link #byNotch}), where a column's line
+     * out and its neighbours' leave the body far apart.
      */
     @Test
     void scorchPaint() {
         Misses m = new Misses();
         List<Integer> shares = new ArrayList<>();
+        long[] skipped = new long[2];
         for (IslandLayout l : sample()) {
             Grid g = grid(l);
-            int[] n = new int[2];
+            int[] n = new int[3];
             forBody(l, 2, (x, z) -> {
                 if (!own(l, x, z)) {
                     return;
                 }
                 n[1]++;
-                double nd = normDist(l, x, z);
+                double nd = blockShare(l, x, z);
                 boolean scorched = StormcapIsland.scorchedAt(l, x, z);
                 String at = " at " + x + "," + z + " on " + who(l);
-                if (nd < 0.5) {
-                    m.check(scorched, "unscorched at normDist " + nd + at);
-                } else if (nd > 0.6) {
-                    m.refute(scorched, "scorched at normDist " + nd + at);
+                if (byNotch(l, x, z)) {
+                    n[2]++;
+                } else if (nd < SCORCHED_INSIDE) {
+                    m.check(scorched, "unscorched at block share " + nd + at);
+                } else if (nd > BARE_OUTSIDE) {
+                    m.refute(scorched, "scorched at block share " + nd + at);
                 }
                 int top = g.surfaceY(x, z);
                 if (!scorched) {
@@ -520,8 +621,11 @@ class StormcapIslandTest {
                 }
             });
             shares.add(100 * n[0] / Math.max(1, n[1]));
+            skipped[0] += n[2];
+            skipped[1] += n[1];
         }
-        System.out.println("stormcap scorched share of the island, percent " + summary(shares));
+        System.out.println("stormcap scorched share of the island, percent " + summary(shares) + "; columns by a notch "
+                + skipped[0] + " of " + skipped[1]);
         m.assertNone();
     }
 
@@ -566,7 +670,7 @@ class StormcapIslandTest {
     }
 
     /**
-     * 8 to 16 trunks, each on a scorched column of the island at normDist 0.3 to 0.55, at least 12 blocks from the
+     * 8 to 16 trunks, each on a scorched column of the island at block share 0.3 to 0.55, at least 12 blocks from the
      * spire's axis (on every stormcap in the test area); on the sample, 3 to 7 logs over the ground at block level and
      * standing on solid there, dark oak logs only, with 0 to 2 stubs.
      */
@@ -586,10 +690,10 @@ class StormcapIslandTest {
                 int x = sites[3 * i];
                 int z = sites[3 * i + 1];
                 String at = " at " + x + "," + z + " on " + who(l);
-                double nd = normDist(l, x, z);
+                double nd = blockShare(l, x, z);
                 m.check(own(l, x, z), "trunk off the island" + at);
                 m.check(StormcapIsland.scorchedAt(l, x, z), "trunk off the scorch" + at);
-                m.check(nd >= 0.3 && nd <= 0.55, "trunk at normDist " + nd + at);
+                m.check(nd >= 0.3 && nd <= 0.55, "trunk at block share " + nd + at);
                 m.check(Math.hypot(x - foot[0], z - foot[2]) >= 12.0, "trunk near the spire" + at);
             }
         }
@@ -634,6 +738,69 @@ class StormcapIslandTest {
         }
         System.out.println("stormcap trunks per island " + summary(trunks) + "; logs over the ground " + summary(heights));
         m.assertNone();
+    }
+
+    /** The scorch covers LEAST_SHARE to MOST_SHARE percent of the body's columns on every stormcap. */
+    @Test
+    void scorchCoversAboutAThird() {
+        Misses m = new Misses();
+        List<Integer> shares = new ArrayList<>();
+        for (IslandLayout l : stormcaps()) {
+            int share = scorchedShare(l);
+            shares.add(share);
+            m.check(share >= LEAST_SHARE && share <= MOST_SHARE, "scorched " + share + "% on " + who(l));
+        }
+        System.out.println("stormcap scorched share, percent, every stormcap " + summary(shares));
+        m.assertNone();
+    }
+
+    /**
+     * Along each of HEADINGS headings from the centre column, the scorch's edge lies LEAST_REACH to MOST_REACH of the way
+     * to the body's edge, on every stormcap: the peak stands in the middle of the scorch.
+     */
+    @Test
+    void scorchEvenRoundThePeak() {
+        Misses m = new Misses();
+        List<Integer> hundredths = new ArrayList<>();
+        for (IslandLayout l : stormcaps()) {
+            for (int a = 0; a < HEADINGS; a++) {
+                double[] e = alongHeading(l, a * 2.0 * Math.PI / HEADINGS);
+                double share = e[1] / e[0];
+                hundredths.add((int) Math.round(100 * share));
+                m.check(share >= LEAST_REACH && share <= MOST_REACH, "scorch reaches " + e[1] + " of " + e[0]
+                        + " at heading " + a + " on " + who(l));
+            }
+        }
+        System.out.println("stormcap scorch's reach over the body's, hundredths " + summary(hundredths));
+        m.assertNone();
+    }
+
+    /**
+     * The stormcap seen in game (seed SEEN_SEED, peak at SEEN_X, SEEN_Z) had its scorch reach 105 blocks north of the
+     * peak and 31 south, normDist putting the peak near one end: now the north and south reaches are each LEAST_REACH
+     * to MOST_REACH of the way to the edge, and the scorch covers LEAST_SHARE to MOST_SHARE of the body.
+     */
+    @Test
+    void seenStormcapScorchedEvenly() {
+        try {
+            TerrainProbe.useSeed(SEEN_SEED);
+            IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(SEEN_X, SEEN_Z);
+            assertTrue(l != null && IslandType.isStormcap(l), "no stormcap at the seen peak");
+            int[] foot = StormcapIsland.spireFoot(l);
+            assertEquals(SEEN_X, foot[0]);
+            assertEquals(SEEN_Z, foot[2]);
+            double[] north = alongHeading(l, -Math.PI / 2.0);
+            double[] south = alongHeading(l, Math.PI / 2.0);
+            int share = scorchedShare(l);
+            System.out.printf("seen stormcap: scorched %d%%, north %.1f of %.1f, south %.1f of %.1f%n", share, north[1],
+                    north[0], south[1], south[0]);
+            assertTrue(share >= LEAST_SHARE && share <= MOST_SHARE, "scorched " + share + "%");
+            for (double[] e : new double[][] {north, south}) {
+                assertTrue(e[1] / e[0] >= LEAST_REACH && e[1] / e[0] <= MOST_REACH, "reach " + e[1] + " of " + e[0]);
+            }
+        } finally {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+        }
     }
 
     /** Carvers stay out of the rock under the spire, the 9 by 9 columns from 16 under the foot up, and may cut deeper. */
