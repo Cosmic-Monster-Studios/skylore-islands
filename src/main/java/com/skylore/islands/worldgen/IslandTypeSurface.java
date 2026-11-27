@@ -12,7 +12,8 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * Paints the blocks of the typed islands (see {@link IslandType}) over a freshly surfaced chunk: the top layers from
  * the top block down, a geode's chamber lining, a shattered island's crack walls, a capsized island's cliff, a honeycomb
  * island's tunnel lining and mouth patches, a fossil island's skull lining and bones, the moss and rooted dirt round a
- * rooted island's tree, a cascade island's cave, a mesa's banded walls, and the lowest blocks of each column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's
+ * rooted island's tree, a cascade island's cave, a mesa's banded walls, a toadstool's mushroom blocks, and the lowest
+ * blocks of each column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's
  * {@code blockAt}), dispatched in {@link #blockFor}; this class only finds the columns and the blocks to replace.
  */
 public final class IslandTypeSurface {
@@ -99,6 +100,8 @@ public final class IslandTypeSurface {
                     paintCave(chunk, pos, l, x, z, minY);
                 } else if (type == IslandType.MESA) {
                     paintMesaWall(chunk, pos, l, x, z, top, minY);
+                } else if (type == IslandType.TOADSTOOL) {
+                    paintToadstool(chunk, pos, l, x, z, top, minY);
                 }
                 paintUnderside(chunk, pos, type, l, x, z, top, minY);
             }
@@ -284,6 +287,43 @@ public final class IslandTypeSurface {
             if (isGround(chunk.getBlockState(pos))) {
                 chunk.setBlockState(pos, column.blockAt(x, y, z), false);
             }
+        }
+    }
+
+    /**
+     * A toadstool column's mushroom blocks, a walk of its own since the cap has open air under it: the lowest two blocks
+     * of the run under the top (the cap's underside, or the stalk's foot), the whole cap on the lip's outer columns up to
+     * under the top layers, and the stalk and the bulb on the skin columns. Each ground block gets the column's block
+     * for its position.
+     */
+    private static void paintToadstool(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
+            int top, int minY) {
+        ToadstoolIsland.Column column = ToadstoolIsland.capColumn(l, x, z);
+        if (column == null) {
+            return;
+        }
+        int highest = top - ToadstoolIsland.KEPT_TOP_LAYERS;
+        int y = top;
+        while (y >= minY && isGround(chunk.getBlockState(pos.set(x, y, z)))) {
+            y--;
+        }
+        int bottom = y + 1;
+        int upTo = column.lipFace() ? highest : Math.min(highest, bottom + 1);
+        for (y = Math.max(minY, bottom); y <= upTo; y++) {
+            paintGround(chunk, pos, column, x, y, z);
+        }
+        if (column.skin()) {
+            for (y = Math.max(minY, column.skinBottomY()); y <= Math.min(highest, column.skinTopY()); y++) {
+                paintGround(chunk, pos, column, x, y, z);
+            }
+        }
+    }
+
+    private static void paintGround(ChunkAccess chunk, BlockPos.MutableBlockPos pos, ToadstoolIsland.Column column, int x,
+            int y, int z) {
+        pos.set(x, y, z);
+        if (isGround(chunk.getBlockState(pos))) {
+            chunk.setBlockState(pos, column.blockAt(x, y, z), false);
         }
     }
 

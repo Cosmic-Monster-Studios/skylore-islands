@@ -119,6 +119,10 @@ public final class IslandSurface {
                 // A level table out to the outline, the canyon and bay sunk into it; no ridge, twin peak, terrace or steps.
                 return MesaIsland.top(layout, normDist, angle, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
             }
+            if (type == IslandType.TOADSTOOL) {
+                // A low dome over the thin cap, the plain steps on it; no ridge, twin peak or terrace.
+                return ToadstoolIsland.top(layout, normDist, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+            }
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;

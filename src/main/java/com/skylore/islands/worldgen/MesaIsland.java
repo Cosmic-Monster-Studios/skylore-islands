@@ -13,10 +13,10 @@ import net.minecraft.world.level.block.state.BlockState;
  * ledge to the top, open to the sky, with a round bay halfway up holding the cache.
  *
  * <p>Distances in from the outline are block distances, not warped ones (the warp stretches those by up to about three
- * times): the outline is traced once per island in block space ({@link Outline}) and its distance kept on a grid of the
- * terrain's corner columns ({@link Shape}), which a column reads at its own place. The terrain reads the top from
- * {@link #top} (through {@link IslandSurface#baseTop}) and the cap, wall, ledge, canyon and bay from {@link #shapeColumn}
- * and {@link #shellColumn}; the surface paint reads the bands from {@link #wallColumn}.
+ * times): the outline is traced once per island in block space and its distance kept on a grid of the terrain's corner
+ * columns ({@link OutlineGrid}, held by the {@link Shape}), which a column reads at its own place. The terrain reads the
+ * top from {@link #top} (through {@link IslandSurface#baseTop}) and the cap, wall, ledge, canyon and bay from
+ * {@link #shapeColumn} and {@link #shellColumn}; the surface paint reads the bands from {@link #wallColumn}.
  *
  * <p>Everything here is a pure function of the layout and the block position.
  */
@@ -114,14 +114,6 @@ public final class MesaIsland {
             Blocks.YELLOW_TERRACOTTA.defaultBlockState(), Blocks.WHITE_TERRACOTTA.defaultBlockState(),
             Blocks.BROWN_TERRACOTTA.defaultBlockState(), Blocks.LIGHT_GRAY_TERRACOTTA.defaultBlockState()};
 
-    /**
-     * Distances to the outline are kept on a grid of the terrain's corner columns, GRID blocks apart, in 1/DIST_SCALE
-     * blocks and held within DIST_BAND blocks either side: nothing reads them further from the outline.
-     */
-    private static final int GRID = 4;
-    private static final double DIST_SCALE = 64.0;
-    private static final double DIST_BAND = 40.0;
-
     private MesaIsland() {
     }
 
@@ -160,15 +152,8 @@ public final class MesaIsland {
         /** The block column under the centre. */
         final int cx;
         final int cz;
-        /**
-         * Signed block distance to the outline (positive on the body) at the corner columns from (gx, gz), GRID apart,
-         * gnx by gnz of them, in 1/DIST_SCALE blocks.
-         */
-        final int gx;
-        final int gz;
-        final int gnx;
-        final int gnz;
-        final short[] dist;
+        /** Block distance in from the outline. */
+        final OutlineGrid outline;
         /** The canyon's mouth on the outline, its inward axis (ux, uz), its left (vx, vz) and its length along the axis. */
         final double mx;
         final double mz;
@@ -195,13 +180,8 @@ public final class MesaIsland {
             long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
             cx = (int) c[0];
             cz = (int) c[1];
-            Outline o = new Outline(l, cx, cz);
-            int span = (int) Math.ceil(o.reach + DIST_BAND) + GRID;
-            gx = Math.floorDiv(cx - span, GRID) * GRID;
-            gz = Math.floorDiv(cz - span, GRID) * GRID;
-            gnx = (cx + span - gx) / GRID + 2;
-            gnz = (cz + span - gz) / GRID + 2;
-            dist = o.distances(gx, gz, gnx, gnz);
+            OutlineGrid.Trace o = new OutlineGrid.Trace(l, cx, cz);
+            outline = o.grid();
 
             // The mouth: the outline's point nearest the heading's outline point.
             double h = heading(l);
@@ -373,208 +353,9 @@ public final class MesaIsland {
 
         /** About how many bytes the shape holds: its fields, the distance grid and the bands. */
         long retainedBytes() {
-            return 16 + 4L * 12 + 8L * 12 + 4L * 5 + 16 + 2L * dist.length + 16 + 4L * bandTop.length + 16
+            return 16 + 4L * 8 + 8L * 12 + 4L * 5 + outline.retainedBytes() + 16 + 4L * bandTop.length + 16
                     + bandColour.length;
         }
-    }
-
-    /**
-     * The island's outline in block space, worked out while its shape is built and dropped after: the boundary of its
-     * body's columns, followed round from the outside (so a peninsula curving away from the centre is followed too, and
-     * a pocket inside is not), as the midpoints between each boundary column and its neighbours off the body.
-     */
-    private static final class Outline {
-        /** The eight neighbours, each a step round from the last. */
-        private static final int[][] RING = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
-        /** Midpoints reach corner columns this far round them; further out the distance is held at DIST_BAND. */
-        private static final double REACH = 28.0;
-        private static final int MAX_STEPS = 1 << 16;
-
-        private final IslandLayout l;
-        private final java.util.HashMap<Long, Boolean> on = new java.util.HashMap<>();
-        private double[] points = new double[0];
-        private int count;
-        /** The farthest midpoint from the centre column. */
-        double reach;
-
-        Outline(IslandLayout l, int cx, int cz) {
-            this.l = l;
-            int far = (int) Math.ceil(l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE
-                    + com.skylore.islands.worldgen.IslandLayout.WARP_SLACK);
-            // From the four sides, the longest boundary is the body's own, not a scrap the warp left off it.
-            long[] best = new long[0];
-            java.util.HashSet<Long> traced = new java.util.HashSet<>();
-            for (int d = 0; d < 8; d += 2) {
-                int sx = cx + RING[d][0] * far;
-                int sz = cz + RING[d][1] * far;
-                while ((sx != cx || sz != cz) && !on(sx, sz)) {
-                    sx -= RING[d][0];
-                    sz -= RING[d][1];
-                }
-                if (traced.contains((long) sx << 32 | (sz & 0xFFFFFFFFL))) {
-                    continue;
-                }
-                long[] found = follow(sx, sz, d);
-                for (long p : found) {
-                    traced.add(p);
-                }
-                if (found.length > best.length) {
-                    best = found;
-                }
-            }
-            java.util.HashSet<Long> seen = new java.util.HashSet<>();
-            for (long p : best) {
-                int x = (int) (p >> 32);
-                int z = (int) p;
-                for (int d = 0; d < 8; d += 2) {
-                    int ox = RING[d][0];
-                    int oz = RING[d][1];
-                    long key = com.skylore.islands.worldgen.IslandLayout.packedXZ(2 * x + ox, 2 * z + oz);
-                    if (!on(x + ox, z + oz) && seen.add(key)) {
-                        add(x + 0.5 * ox, z + 0.5 * oz);
-                        reach = Math.max(reach, Math.hypot(x + 0.5 * ox - cx, z + 0.5 * oz - cz));
-                    }
-                }
-            }
-        }
-
-        private boolean on(int x, int z) {
-            return on.computeIfAbsent(com.skylore.islands.worldgen.IslandLayout.packedXZ(x, z), k -> normAt(l, x, z) < 1.0);
-        }
-
-        /**
-         * The boundary columns met going round from body column (sx, sz), whose neighbour {@code back} is off the body:
-         * each next one the first body column met turning round the last from the neighbour off the body it was entered
-         * past, until the start comes round again the same way.
-         */
-        private long[] follow(int sx, int sz, int back) {
-            long[] out = new long[64];
-            int n = 0;
-            int x = sx;
-            int z = sz;
-            int b = back;
-            for (int step = 0; step < MAX_STEPS; step++) {
-                if (n == out.length) {
-                    out = java.util.Arrays.copyOf(out, n * 2);
-                }
-                out[n++] = (long) x << 32 | (z & 0xFFFFFFFFL);
-                int found = -1;
-                for (int i = 1; i <= 8 && found < 0; i++) {
-                    int d = (b + i) & 7;
-                    if (on(x + RING[d][0], z + RING[d][1])) {
-                        found = d;
-                    }
-                }
-                if (found < 0) {
-                    break;
-                }
-                int prev = (found + 7) & 7;
-                int bx = RING[prev][0] - RING[found][0];
-                int bz = RING[prev][1] - RING[found][1];
-                x += RING[found][0];
-                z += RING[found][1];
-                b = 0;
-                while (RING[b][0] != bx || RING[b][1] != bz) {
-                    b++;
-                }
-                if (x == sx && z == sz && b == back) {
-                    break;
-                }
-            }
-            return java.util.Arrays.copyOf(out, n);
-        }
-
-        private void add(double x, double z) {
-            if (2 * count + 2 > points.length) {
-                points = java.util.Arrays.copyOf(points, Math.max(64, points.length * 2));
-            }
-            points[2 * count] = x;
-            points[2 * count + 1] = z;
-            count++;
-        }
-
-        /**
-         * The signed distances on the grid of corner columns from (gx, gz), GRID apart, gnx by gnz, in 1/DIST_SCALE
-         * blocks: each midpoint lowers the distance of the corners within REACH of it, the corners so reached take their
-         * side from the body, and the rest, all further from the outline, take the side of the reached ones they adjoin.
-         */
-        short[] distances(int gx, int gz, int gnx, int gnz) {
-            float[] near = new float[gnx * gnz];
-            java.util.Arrays.fill(near, Float.POSITIVE_INFINITY);
-            for (int p = 0; p < count; p++) {
-                double px = points[2 * p];
-                double pz = points[2 * p + 1];
-                int i0 = Math.max(0, (int) Math.ceil((px - REACH - gx) / GRID));
-                int i1 = Math.min(gnx - 1, (int) Math.floor((px + REACH - gx) / GRID));
-                int k0 = Math.max(0, (int) Math.ceil((pz - REACH - gz) / GRID));
-                int k1 = Math.min(gnz - 1, (int) Math.floor((pz + REACH - gz) / GRID));
-                for (int i = i0; i <= i1; i++) {
-                    double dx = gx + GRID * i - px;
-                    for (int k = k0; k <= k1; k++) {
-                        double dz = gz + GRID * k - pz;
-                        float d = (float) Math.sqrt(dx * dx + dz * dz);
-                        if (d < near[i * gnz + k]) {
-                            near[i * gnz + k] = d;
-                        }
-                    }
-                }
-            }
-            // 1 on the body, -1 off it, 0 not known yet.
-            byte[] side = new byte[near.length];
-            java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
-            for (int i = 0; i < gnx; i++) {
-                for (int k = 0; k < gnz; k++) {
-                    int at = i * gnz + k;
-                    if (near[at] <= REACH) {
-                        side[at] = (byte) (normAt(l, gx + GRID * i, gz + GRID * k) < 1.0 ? 1 : -1);
-                        queue.add(at);
-                    }
-                }
-            }
-            if (queue.isEmpty()) {
-                side[0] = -1;
-                queue.add(0);
-            }
-            while (!queue.isEmpty()) {
-                int at = queue.poll();
-                int i = at / gnz;
-                int k = at % gnz;
-                int[] next = {i > 0 ? at - gnz : -1, i < gnx - 1 ? at + gnz : -1, k > 0 ? at - 1 : -1,
-                        k < gnz - 1 ? at + 1 : -1};
-                for (int n : next) {
-                    if (n >= 0 && side[n] == 0) {
-                        side[n] = side[at];
-                        queue.add(n);
-                    }
-                }
-            }
-            short[] out = new short[near.length];
-            for (int at = 0; at < near.length; at++) {
-                out[at] = (short) Math.round(side[at] * Math.min(DIST_BAND, near[at]) * DIST_SCALE);
-            }
-            return out;
-        }
-
-        /** The outline's point nearest (x, z), searched over every midpoint. */
-        double[] nearest(double x, double z) {
-            double[] best = {x, z};
-            double most = Double.POSITIVE_INFINITY;
-            for (int i = 0; i < count; i++) {
-                double d = Math.hypot(points[2 * i] - x, points[2 * i + 1] - z);
-                if (d < most) {
-                    most = d;
-                    best = new double[] {points[2 * i], points[2 * i + 1]};
-                }
-            }
-            return best;
-        }
-    }
-
-    /** normDist of block column (x, z) of {@code l}, as the terrain works it out. */
-    private static double normAt(IslandLayout l, int x, int z) {
-        double dx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z) - l.centerX;
-        double dz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z) - l.centerZ;
-        return Math.sqrt(dx * dx + dz * dz) / Volcano.effectiveRadius(l, Math.atan2(dz, dx));
     }
 
     private static long mix(long h) {
@@ -610,23 +391,9 @@ public final class MesaIsland {
         return shape(l).retainedBytes();
     }
 
-    /**
-     * Block distance in from the outline to column (x, z), negative past it: the grid's value on a corner column,
-     * linear between them elsewhere, -DIST_BAND off the grid.
-     */
+    /** Block distance in from the outline to column (x, z), negative past it (see {@link OutlineGrid#inDist}). */
     private static double inDist(Shape s, int x, int z) {
-        int i = Math.floorDiv(x - s.gx, GRID);
-        int k = Math.floorDiv(z - s.gz, GRID);
-        if (i < 0 || k < 0 || i >= s.gnx - 1 || k >= s.gnz - 1) {
-            return -DIST_BAND;
-        }
-        double tx = (x - s.gx - GRID * i) / (double) GRID;
-        double tz = (z - s.gz - GRID * k) / (double) GRID;
-        short[] d = s.dist;
-        int at = i * s.gnz + k;
-        double near = d[at] + (d[at + s.gnz] - d[at]) * tx;
-        double far = d[at + 1] + (d[at + s.gnz + 1] - d[at + 1]) * tx;
-        return (near + (far - near) * tz) / DIST_SCALE;
+        return s.outline.inDist(x, z);
     }
 
     /** Block distance in from the outline to column (x, z) of {@code l}. */
@@ -1089,7 +856,7 @@ public final class MesaIsland {
      */
     public static Column wallColumn(IslandLayout l, int x, int z) {
         Shape s = shape(l);
-        if (normAt(l, x, z) >= 1.0) {
+        if (OutlineGrid.normAt(l, x, z) >= 1.0) {
             return null;
         }
         Place p = new Place(s, x, z);

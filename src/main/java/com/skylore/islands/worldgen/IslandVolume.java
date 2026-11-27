@@ -171,6 +171,8 @@ public final class IslandVolume {
                         CascadeIsland.shapeColumn(contrib, layout, x, z);
                     } else if (type == IslandType.MESA) {
                         MesaIsland.shapeColumn(contrib, layout, x, z, nearby, nearbyCount);
+                    } else if (type == IslandType.TOADSTOOL) {
+                        ToadstoolIsland.shapeColumn(contrib, layout, x, z);
                     }
                 }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
@@ -343,7 +345,7 @@ public final class IslandVolume {
                 ColumnBridge bridge = new ColumnBridge();
                 bridge.horiz = 1.0 - dist / IslandLayout.LAND_BRIDGE_HALF_WIDTH;
                 bridge.topY = bridgeTopY(a, b);
-                bridge.botY = bridge.topY - 28;
+                bridge.botY = bridge.topY - bridgeDepth(a, b);
                 if (column.bridgeCount < column.bridges.length) {
                     column.bridges[column.bridgeCount++] = bridge;
                 }
@@ -351,8 +353,10 @@ public final class IslandVolume {
         }
     }
 
-    /** Top of a land bridge's deck over its lower island's altitude, unless that island is a mesa. */
+    /** Top of a land bridge's deck over its lower island's altitude, unless that island is a mesa or a toadstool. */
     private static final int BRIDGE_RISE = 6;
+    /** A land bridge's rock reaches this far under its top, unless its lower island is a toadstool. */
+    private static final int BRIDGE_DEPTH = 28;
     /**
      * A bridge to a mesa's ledge stands this much under the open space over the ledge: the deck's top block comes out a
      * couple of blocks over the bridge's top between the density corners, level with the ledge's ground or a block up.
@@ -360,14 +364,38 @@ public final class IslandVolume {
     private static final int MESA_BRIDGE_DROP = 2;
 
     /**
-     * The y of land bridge a-b's top: BRIDGE_RISE over the lower island's altitude, or where the lower island is a mesa,
-     * at its ledge, so the bridge ends on the ledge under the cap rather than against the wall or high over the ledge.
+     * A bridge to a toadstool's rim stands this much under the rim's top block, so the deck's top block comes out level
+     * with the rim's ground or a block off.
+     */
+    private static final int TOADSTOOL_BRIDGE_DROP = 1;
+    /** A bridge to a toadstool's rim reaches this far under its top, about as deep as the lip, so it hangs no lower. */
+    private static final int TOADSTOOL_BRIDGE_DEPTH = 10;
+
+    /**
+     * The y of land bridge a-b's top: BRIDGE_RISE over the lower island's altitude; where the lower island is a mesa, at
+     * its ledge, so the bridge ends on the ledge under the cap rather than against the wall or high over the ledge;
+     * where it is a toadstool, at its rim, which stands under the altitude.
      */
     static int bridgeTopY(CellularIslandDensityFunction.IslandLayout a, CellularIslandDensityFunction.IslandLayout b) {
         int low = Math.min(a.altitude, b.altitude);
-        boolean mesa = a.altitude == low && IslandType.of(a) == IslandType.MESA
-                || b.altitude == low && IslandType.of(b) == IslandType.MESA;
-        return low + (mesa ? MesaIsland.LEDGE_DY - MESA_BRIDGE_DROP : BRIDGE_RISE);
+        if (lowEndIs(a, b, IslandType.MESA)) {
+            return low + MesaIsland.LEDGE_DY - MESA_BRIDGE_DROP;
+        }
+        return low + (lowEndIs(a, b, IslandType.TOADSTOOL) ? ToadstoolIsland.RIM_TOP - TOADSTOOL_BRIDGE_DROP
+                : BRIDGE_RISE);
+    }
+
+    /** How far under its top land bridge a-b's rock reaches: BRIDGE_DEPTH, or less to a toadstool's thin rim. */
+    static int bridgeDepth(CellularIslandDensityFunction.IslandLayout a, CellularIslandDensityFunction.IslandLayout b) {
+        return !lowEndIs(a, b, IslandType.MESA) && lowEndIs(a, b, IslandType.TOADSTOOL) ? TOADSTOOL_BRIDGE_DEPTH
+                : BRIDGE_DEPTH;
+    }
+
+    /** True when an island of {@code type} is at the lower end of bridge a-b (either, at one altitude). */
+    private static boolean lowEndIs(CellularIslandDensityFunction.IslandLayout a,
+            CellularIslandDensityFunction.IslandLayout b, int type) {
+        int low = Math.min(a.altitude, b.altitude);
+        return a.altitude == low && IslandType.of(a) == type || b.altitude == low && IslandType.of(b) == type;
     }
 
     public static boolean isArchColumn(CellularIslandDensityFunction.IslandLayout layout, double dx, double dz, double effectiveRadius) {
