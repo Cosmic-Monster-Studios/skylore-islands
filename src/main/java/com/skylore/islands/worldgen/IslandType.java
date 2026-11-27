@@ -7,7 +7,7 @@ import com.skylore.islands.worldgen.density.OceanBowlContinentalnessDensityFunct
 
 /**
  * Which special type, if any, an island has besides volcano and mushroom: shattered, spire, geode, frozen, capsized,
- * honeycomb, fossil, rooted or cascade. Rolls from the island's own hash decide, so the answer never depends on query
+ * honeycomb, fossil, rooted, cascade, mesa, toadstool, stormcap or archway. Rolls from the island's own hash decide, so the answer never depends on query
  * order and an island has at most one type. Ordinary islands pay one cached int compare.
  */
 public final class IslandType {
@@ -21,11 +21,15 @@ public final class IslandType {
     public static final int FOSSIL = 7;
     public static final int ROOTED = 8;
     public static final int CASCADE = 9;
+    public static final int MESA = 10;
+    public static final int TOADSTOOL = 11;
+    public static final int STORMCAP = 12;
+    public static final int ARCHWAY = 13;
     /** The highest type constant. */
-    public static final int LAST = CASCADE;
+    public static final int LAST = ARCHWAY;
 
     private static final String[] NAMES = {"none", "shattered", "spire", "geode", "frozen", "capsized", "honeycomb",
-            "fossil", "rooted", "cascade"};
+            "fossil", "rooted", "cascade", "mesa", "toadstool", "stormcap", "archway"};
 
     private static final int MIN_RADIUS_SHATTERED = 70;
     private static final int MIN_RADIUS_SPIRE = 45;
@@ -39,6 +43,17 @@ public final class IslandType {
     private static final int MIN_RADIUS_ROOTED = 50;
     private static final int MAX_RADIUS_ROOTED = 130;
     private static final int MIN_RADIUS_CASCADE = 70;
+    private static final int MIN_RADIUS_MESA = 55;
+    private static final int MAX_RADIUS_MESA = 120;
+    private static final int MIN_RADIUS_TOADSTOOL = 50;
+    private static final int MAX_RADIUS_TOADSTOOL = 110;
+    private static final int MIN_RADIUS_STORMCAP = 60;
+    private static final int MAX_RADIUS_STORMCAP = 130;
+    private static final int MIN_RADIUS_ARCHWAY = 70;
+    private static final int MAX_RADIUS_ARCHWAY = 140;
+
+    /** Angles sampled round the outline for {@link #minReach}. */
+    private static final int REACH_SAMPLES = 64;
 
     /** The state keeps the type plus one in these low bits; the config generation sits above them. */
     private static final int STATE_BITS = 4;
@@ -94,6 +109,22 @@ public final class IslandType {
         return of(l) == CASCADE;
     }
 
+    public static boolean isMesa(IslandLayout l) {
+        return of(l) == MESA;
+    }
+
+    public static boolean isToadstool(IslandLayout l) {
+        return of(l) == TOADSTOOL;
+    }
+
+    public static boolean isStormcap(IslandLayout l) {
+        return of(l) == STORMCAP;
+    }
+
+    public static boolean isArchway(IslandLayout l) {
+        return of(l) == ARCHWAY;
+    }
+
     /** True for the types that change the island's body, not only its blocks: every type but frozen. */
     public static boolean reshapesBody(IslandLayout l) {
         return reshapesBody(of(l));
@@ -116,9 +147,9 @@ public final class IslandType {
     }
 
     /**
-     * Placed features kept off shattered, geode, capsized, honeycomb, fossil and cascade bodies: springs and lava lakes
-     * would pour into cracks, chambers and tunnels or run down a capsized slope off its cliff, and a vanilla geode would
-     * hollow the shell. Besides these, any placed feature whose path names a spring or a geode (other mods' springs and
+     * Placed features kept off shattered, geode, capsized, honeycomb, fossil, cascade, mesa, toadstool, stormcap and
+     * archway bodies: springs and lava lakes would pour into cracks, chambers, tunnels, canyons and gaps or run off a
+     * slope, cliff or thin cap, and a vanilla geode would hollow the shell. Besides these, any placed feature whose path names a spring or a geode (other mods' springs and
      * geodes included, such as Spectrum's topaz geode) is kept off too.
      */
     private static final java.util.Set<String> OFF_BROKEN_BODY = java.util.Set.of(
@@ -219,15 +250,15 @@ public final class IslandType {
 
     /** Bit {@code 1 << type} for each type {@link #keepsListedFeaturesOff}. */
     public static final int LISTED_OFF_TYPES = 1 << SHATTERED | 1 << GEODE | 1 << CAPSIZED | 1 << HONEYCOMB | 1 << FOSSIL
-            | 1 << CASCADE;
+            | 1 << CASCADE | 1 << MESA | 1 << TOADSTOOL | 1 << STORMCAP | 1 << ARCHWAY;
 
     /**
      * True for the types whose bodies keep every {@link #listedOffBody} feature off: shattered, geode, capsized,
-     * honeycomb, fossil and cascade. A rooted island keeps them like an ordinary one.
+     * honeycomb, fossil, cascade, mesa, toadstool, stormcap and archway. A rooted island keeps them like an ordinary one.
      */
     public static boolean keepsListedFeaturesOff(int type) {
         return type == SHATTERED || type == GEODE || type == CAPSIZED || type == HONEYCOMB || type == FOSSIL
-                || type == CASCADE;
+                || type == CASCADE || type >= MESA && type <= ARCHWAY;
     }
 
     /**
@@ -345,7 +376,7 @@ public final class IslandType {
         return reshapesBody(of(l));
     }
 
-    /** The type's lower-case name ("shattered", "spire", ... "cascade"), "none" for {@link #NONE}. */
+    /** The type's lower-case name ("shattered", "spire", ... "archway"), "none" for {@link #NONE}. */
     public static String name(int type) {
         return NAMES[type];
     }
@@ -366,7 +397,9 @@ public final class IslandType {
      * The type the island's rolls pick before the covered-centre check drops a body-reshaping one. The first type in
      * the order shattered, spire, geode, frozen that is eligible and whose own slice of the roll passes wins. An island
      * those four leave ordinary rolls again from a second and third hash, independent of the first, for capsized,
-     * honeycomb, fossil, rooted and cascade in that order, so the first four keep exactly the islands they had.
+     * honeycomb, fossil, rooted and cascade in that order, so the first four keep exactly the islands they had. An
+     * island those nine leave ordinary rolls for mesa, toadstool, stormcap and archway in that order, from the third
+     * hash's spare slices and a fourth hash, so the nine keep exactly their islands too.
      */
     static int candidate(IslandLayout l) {
         if (l.mega || CellularIslandDensityFunction.usingNetherLayout()
@@ -415,7 +448,36 @@ public final class IslandType {
         if (radius >= MIN_RADIUS_CASCADE && passes(h3, 0, SkyloreConfig.cascadeChance()) && CascadeIsland.fits(l)) {
             return CASCADE;
         }
+        if (radius >= MIN_RADIUS_MESA && radius <= MAX_RADIUS_MESA && passes(h3, 16, SkyloreConfig.mesaChance())
+                && MesaIsland.fits(l)) {
+            return MESA;
+        }
+        if (radius >= MIN_RADIUS_TOADSTOOL && radius <= MAX_RADIUS_TOADSTOOL && passes(h3, 32, SkyloreConfig.toadstoolChance())
+                && ToadstoolIsland.fits(l)) {
+            return TOADSTOOL;
+        }
+        if (radius >= MIN_RADIUS_STORMCAP && radius <= MAX_RADIUS_STORMCAP && passes(h3, 48, SkyloreConfig.stormcapChance())
+                && StormcapIsland.fits(l)) {
+            return STORMCAP;
+        }
+        long h4 = mix(l.cellHash ^ 0xA0761D6478BD642FL);
+        if (radius >= MIN_RADIUS_ARCHWAY && radius <= MAX_RADIUS_ARCHWAY && passes(h4, 0, SkyloreConfig.archwayChance())
+                && ArchwayIsland.fits(l)) {
+            return ARCHWAY;
+        }
         return NONE;
+    }
+
+    /**
+     * The least distance, in warped blocks from the centre, the island's outline reaches over {@link #REACH_SAMPLES}
+     * angles: an outline comes in as near as about 0.45 of the base radius at some headings.
+     */
+    public static double minReach(IslandLayout l) {
+        double reach = Double.MAX_VALUE;
+        for (int i = 0; i < REACH_SAMPLES; i++) {
+            reach = Math.min(reach, Volcano.effectiveRadius(l, i * 2.0 * Math.PI / REACH_SAMPLES));
+        }
+        return reach;
     }
 
     /**

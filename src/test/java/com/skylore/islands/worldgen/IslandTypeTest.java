@@ -21,8 +21,10 @@ class IslandTypeTest {
     private static final int[] FIRST_FOUR = {IslandType.SHATTERED, IslandType.SPIRE, IslandType.GEODE, IslandType.FROZEN};
     private static final int[] NEW_FIVE = {IslandType.CAPSIZED, IslandType.HONEYCOMB, IslandType.FOSSIL, IslandType.ROOTED,
             IslandType.CASCADE};
+    private static final int[] BODY_FOUR = {IslandType.MESA, IslandType.TOADSTOOL, IslandType.STORMCAP, IslandType.ARCHWAY};
     private static final int[] TYPES = {IslandType.SHATTERED, IslandType.SPIRE, IslandType.GEODE, IslandType.FROZEN,
-            IslandType.CAPSIZED, IslandType.HONEYCOMB, IslandType.FOSSIL, IslandType.ROOTED, IslandType.CASCADE};
+            IslandType.CAPSIZED, IslandType.HONEYCOMB, IslandType.FOSSIL, IslandType.ROOTED, IslandType.CASCADE,
+            IslandType.MESA, IslandType.TOADSTOOL, IslandType.STORMCAP, IslandType.ARCHWAY};
 
     /**
      * Islands the tests that make the fossil certain look at, at most: each works out a fossil's whole shape (tens of
@@ -99,6 +101,185 @@ class IslandTypeTest {
         }
     }
 
+    @Test
+    void fourBodyTypesTogetherAboutOneInTwenty() {
+        int[] count = new int[IslandType.LAST + 1];
+        List<IslandLayout> all = regularLayouts();
+        for (IslandLayout l : all) {
+            count[IslandType.of(l)]++;
+        }
+        String counts = shares(count, all.size());
+        System.out.println("test config: " + counts);
+        int typed = 0;
+        for (int type : BODY_FOUR) {
+            typed += count[type];
+        }
+        double share = typed / (double) all.size();
+        assertTrue(Math.abs(share - 1.0 / 20) <= 0.006, "share " + share + counts);
+        for (int type : BODY_FOUR) {
+            double own = count[type] / (double) all.size();
+            assertTrue(own >= 1.0 / 160 && own <= 1.0 / 45, IslandType.name(type) + " share " + own + counts);
+            assertTrue(count[type] >= 20, IslandType.name(type) + " islands " + count[type]);
+        }
+    }
+
+    /**
+     * The same shares under the shipped config, whose islands are smaller and closer together than the test config's:
+     * printed, not held to the band, since the chances are tuned under the test config.
+     */
+    @Test
+    void fourBodyTypesUnderShippedConfig() {
+        SkyloreConfig.clearTestOverride();
+        int[] count = new int[IslandType.LAST + 1];
+        int[] room = new int[IslandType.LAST + 1];
+        List<IslandLayout> all = regularLayouts();
+        for (IslandLayout l : all) {
+            count[IslandType.of(l)]++;
+            for (int type : BODY_FOUR) {
+                room[type] += eligible(type, l) ? 1 : 0;
+            }
+        }
+        System.out.println("shipped config: " + shares(count, all.size()) + " room" + roomShares(room, all.size()));
+        assertTrue(all.size() > 1000, "regular islands " + all.size());
+    }
+
+    /** Each type's share, the four together and the nine together, for the printed rates. */
+    private static String shares(int[] count, int all) {
+        StringBuilder out = new StringBuilder(" of " + all + ":");
+        int four = 0;
+        int nine = 0;
+        for (int type = IslandType.SHATTERED; type <= IslandType.LAST; type++) {
+            out.append(String.format(" %s %d (%.4f)", IslandType.name(type), count[type], count[type] / (double) all));
+            if (type >= IslandType.MESA) {
+                four += count[type];
+            } else {
+                nine += count[type];
+            }
+        }
+        return out.append(String.format(" four %.4f nine %.4f", four / (double) all, nine / (double) all)).toString();
+    }
+
+    private static String roomShares(int[] room, int all) {
+        StringBuilder out = new StringBuilder();
+        for (int type : BODY_FOUR) {
+            out.append(String.format(" %s %.4f", IslandType.name(type), room[type] / (double) all));
+        }
+        return out.toString();
+    }
+
+    /** Each of the four passes its radius and fit rules on enough islands to be rolled at a sane chance. */
+    @Test
+    void eachTypeHasRoom() {
+        List<IslandLayout> all = regularLayouts();
+        int[] room = new int[IslandType.LAST + 1];
+        for (IslandLayout l : all) {
+            for (int type : BODY_FOUR) {
+                room[type] += eligible(type, l) ? 1 : 0;
+            }
+        }
+        System.out.println("room on " + all.size() + " islands:" + roomShares(room, all.size()));
+        for (int type : BODY_FOUR) {
+            double share = room[type] / (double) all.size();
+            assertTrue(share >= 0.03, IslandType.name(type) + " eligible on " + share);
+        }
+    }
+
+    /** The four only take islands the nine leave ordinary: the nine keep their exact islands. */
+    @Test
+    void firstNineUnchanged() {
+        List<IslandLayout> all = regularLayouts();
+        int[] withDefaults = new int[all.size()];
+        for (int i = 0; i < withDefaults.length; i++) {
+            withDefaults[i] = IslandType.of(all.get(i));
+        }
+        for (int type : BODY_FOUR) {
+            SkyloreConfig.setIslandTypeChanceOverride(type, 0);
+        }
+        int nine = 0;
+        int four = 0;
+        for (int i = 0; i < withDefaults.length; i++) {
+            int without = IslandType.of(all.get(i));
+            if (without != IslandType.NONE && without <= IslandType.CASCADE
+                    || withDefaults[i] != IslandType.NONE && withDefaults[i] <= IslandType.CASCADE) {
+                nine++;
+                assertEquals(without, withDefaults[i], "cell " + all.get(i).cellX + "," + all.get(i).cellZ);
+            }
+            four += withDefaults[i] >= IslandType.MESA ? 1 : 0;
+        }
+        assertTrue(nine > 500, "islands of the nine " + nine);
+        assertTrue(four > 100, "islands of the four " + four);
+    }
+
+    /** The four roll after the rooted island's altitude is settled, so no island's altitude moves with their chances. */
+    @Test
+    void rootedAltitudesUnchanged() {
+        java.util.Map<Long, IslandLayout> before = new java.util.HashMap<>();
+        for (int cx = -HALF; cx < HALF; cx++) {
+            for (int cz = -HALF; cz < HALF; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l != null) {
+                    before.put((long) cx << 32 | (cz & 0xFFFFFFFFL), l);
+                }
+            }
+        }
+        for (int type : BODY_FOUR) {
+            SkyloreConfig.setIslandTypeChanceOverride(type, 0);
+        }
+        int checked = 0;
+        int remade = 0;
+        for (int cx = -HALF; cx < HALF; cx++) {
+            for (int cz = -HALF; cz < HALF; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                IslandLayout old = before.get((long) cx << 32 | (cz & 0xFFFFFFFFL));
+                if (old == null) {
+                    continue;
+                }
+                assertNotNull(l, "cell " + cx + "," + cz);
+                assertEquals(old.altitude, l.altitude, "cell " + cx + "," + cz);
+                checked++;
+                remade += l != old ? 1 : 0;
+            }
+        }
+        assertEquals(before.size(), checked);
+        // The layouts are made again under the changed chances, not handed back from before.
+        assertTrue(remade > 0, "every layout handed back unchanged");
+    }
+
+    /**
+     * Relocated structures still find about as many homes: over the candidate grid {@link #relocationAvoidsBodyTypes}
+     * sweeps, the answers off blocked islands with the four rolled are at least 97% of those with the four off.
+     */
+    @Test
+    void structuresStillFindHomes() {
+        StructureRelocation.bindOverworldForTests(true);
+        try {
+            int withFour = homes();
+            for (int type : BODY_FOUR) {
+                SkyloreConfig.setIslandTypeChanceOverride(type, 0);
+            }
+            int withoutFour = homes();
+            System.out.println("structure homes " + withFour + " of " + withoutFour + " ratio " + withFour / (double) withoutFour);
+            assertTrue(withFour < withoutFour, "the four block no home: " + withFour);
+            assertTrue(withFour >= 0.97 * withoutFour, "homes " + withFour + " of " + withoutFour);
+        } finally {
+            StructureRelocation.bindOverworldForTests(false);
+        }
+    }
+
+    /** Relocation answers over the candidate grid, spacings 16 and 32, that are not on a structure-blocking island. */
+    private static int homes() {
+        int homes = 0;
+        for (int spacing : new int[] {16, 32}) {
+            for (int cx = -300; cx < 300; cx += 7) {
+                for (int cz = -300; cz < 300; cz += 7) {
+                    ChunkPos result = StructureRelocation.relocate(new ChunkPos(cx, cz), spacing, 1234, false);
+                    homes += IslandType.structureBlockedAt(result.getMiddleBlockX(), result.getMiddleBlockZ()) ? 0 : 1;
+                }
+            }
+        }
+        return homes;
+    }
+
     /** The five new types only take islands the first four leave ordinary: the first four keep their exact islands. */
     @Test
     void firstFourUnchanged() {
@@ -134,6 +315,10 @@ class IslandTypeTest {
             case IslandType.FOSSIL -> r >= 70 && FossilIsland.fits(l);
             case IslandType.ROOTED -> r >= 50 && r <= 130 && RootedIsland.fits(l);
             case IslandType.CASCADE -> r >= 70 && CascadeIsland.fits(l);
+            case IslandType.MESA -> r >= 55 && r <= 120 && MesaIsland.fits(l);
+            case IslandType.TOADSTOOL -> r >= 50 && r <= 110 && ToadstoolIsland.fits(l);
+            case IslandType.STORMCAP -> r >= 60 && r <= 130 && StormcapIsland.fits(l);
+            case IslandType.ARCHWAY -> r >= 70 && r <= 140 && ArchwayIsland.fits(l);
             default -> throw new IllegalArgumentException("type " + type);
         };
     }
@@ -142,7 +327,8 @@ class IslandTypeTest {
     @Test
     void stateHoldsEveryType() {
         List<IslandLayout> all = regularLayouts();
-        for (int only : NEW_FIVE) {
+        int[] later = java.util.stream.IntStream.concat(java.util.Arrays.stream(NEW_FIVE), java.util.Arrays.stream(BODY_FOUR)).toArray();
+        for (int only : later) {
             for (int type : TYPES) {
                 SkyloreConfig.setIslandTypeChanceOverride(type, type == only ? 1 : 0);
             }
@@ -210,6 +396,22 @@ class IslandTypeTest {
                             assertTrue(l.baseRadius >= 70, "radius " + l.baseRadius + at);
                             assertTrue(CascadeIsland.fits(l), "pool too low" + at);
                         }
+                        case IslandType.MESA -> {
+                            assertTrue(l.baseRadius >= 55 && l.baseRadius <= 120, "radius " + l.baseRadius + at);
+                            assertTrue(MesaIsland.fits(l), "no room for the table" + at);
+                        }
+                        case IslandType.TOADSTOOL -> {
+                            assertTrue(l.baseRadius >= 50 && l.baseRadius <= 110, "radius " + l.baseRadius + at);
+                            assertTrue(ToadstoolIsland.fits(l), "cap too short over the stalk" + at);
+                        }
+                        case IslandType.STORMCAP -> {
+                            assertTrue(l.baseRadius >= 60 && l.baseRadius <= 130, "radius " + l.baseRadius + at);
+                            assertTrue(StormcapIsland.fits(l), "spire too high" + at);
+                        }
+                        case IslandType.ARCHWAY -> {
+                            assertTrue(l.baseRadius >= 70 && l.baseRadius <= 140, "radius " + l.baseRadius + at);
+                            assertTrue(ArchwayIsland.fits(l), "no room for the arch" + at);
+                        }
                         default -> {
                         }
                     }
@@ -227,7 +429,9 @@ class IslandTypeTest {
                     + (IslandType.isGeode(l) ? 1 : 0) + (IslandType.isFrozen(l) ? 1 : 0)
                     + (IslandType.isCapsized(l) ? 1 : 0) + (IslandType.isHoneycomb(l) ? 1 : 0)
                     + (IslandType.isFossil(l) ? 1 : 0) + (IslandType.isRooted(l) ? 1 : 0)
-                    + (IslandType.isCascade(l) ? 1 : 0);
+                    + (IslandType.isCascade(l) ? 1 : 0) + (IslandType.isMesa(l) ? 1 : 0)
+                    + (IslandType.isToadstool(l) ? 1 : 0) + (IslandType.isStormcap(l) ? 1 : 0)
+                    + (IslandType.isArchway(l) ? 1 : 0);
             assertEquals(type == IslandType.NONE ? 0 : 1, flags, "cell " + l.cellX + "," + l.cellZ);
             if (type != IslandType.NONE) {
                 typed++;
@@ -240,6 +444,7 @@ class IslandTypeTest {
     @Test
     void deterministic() {
         int checked = 0;
+        int four = 0;
         for (int cx = -40; cx < 40; cx++) {
             for (int cz = -40; cz < 40; cz++) {
                 IslandLayout a = TerrainProbe.layoutOfCell(cx, cz);
@@ -253,9 +458,11 @@ class IslandTypeTest {
                 assertEquals(first, IslandType.of(b));
                 assertEquals(first, IslandType.of(a));
                 checked++;
+                four += first >= IslandType.MESA ? 1 : 0;
             }
         }
         assertTrue(checked > 100);
+        assertTrue(four > 0, "none of the four among " + checked);
     }
 
     @Test
@@ -306,7 +513,8 @@ class IslandTypeTest {
         // A chance under which a different set of islands is typed changes cached answers. The new types' chance is a
         // large prime, so their islands are not kept by a default that happens to be its multiple.
         for (int type : new int[] {IslandType.FROZEN, IslandType.CAPSIZED, IslandType.HONEYCOMB, IslandType.FOSSIL,
-                IslandType.ROOTED, IslandType.CASCADE}) {
+                IslandType.ROOTED, IslandType.CASCADE, IslandType.MESA, IslandType.TOADSTOOL, IslandType.STORMCAP,
+                IslandType.ARCHWAY}) {
             int chance = type == IslandType.FROZEN ? 7 : 9973;
             SkyloreConfig.setIslandTypeChanceOverride(type, chance);
             int changed = 0;
@@ -379,12 +587,17 @@ class IslandTypeTest {
         assertEquals("fossil", IslandType.name(IslandType.FOSSIL));
         assertEquals("rooted", IslandType.name(IslandType.ROOTED));
         assertEquals("cascade", IslandType.name(IslandType.CASCADE));
-        assertEquals(IslandType.CASCADE, IslandType.LAST);
+        assertEquals("mesa", IslandType.name(IslandType.MESA));
+        assertEquals("toadstool", IslandType.name(IslandType.TOADSTOOL));
+        assertEquals("stormcap", IslandType.name(IslandType.STORMCAP));
+        assertEquals("archway", IslandType.name(IslandType.ARCHWAY));
+        assertEquals(IslandType.ARCHWAY, IslandType.LAST);
     }
 
     @Test
     void listedFeaturesOffNewBodies() {
-        for (int type : new int[] {IslandType.CAPSIZED, IslandType.HONEYCOMB, IslandType.FOSSIL, IslandType.CASCADE}) {
+        for (int type : new int[] {IslandType.CAPSIZED, IslandType.HONEYCOMB, IslandType.FOSSIL, IslandType.CASCADE,
+                IslandType.MESA, IslandType.TOADSTOOL, IslandType.STORMCAP, IslandType.ARCHWAY}) {
             assertTrue(IslandType.keepsListedFeaturesOff(type), IslandType.name(type));
         }
         assertFalse(IslandType.keepsListedFeaturesOff(IslandType.ROOTED));
@@ -467,8 +680,8 @@ class IslandTypeTest {
             }
         }
         assertTrue(checked > 50, "body islands " + checked);
-        for (int type : NEW_FIVE) {
-            assertTrue(perType[type] > 0, IslandType.name(type) + " never checked");
+        for (int type : TYPES) {
+            assertTrue(type == IslandType.FROZEN || perType[type] > 0, IslandType.name(type) + " never checked");
         }
     }
 
@@ -567,8 +780,8 @@ class IslandTypeTest {
                 }
             }
             assertTrue(onBody > 20, "body islands with their centre " + onBody);
-            for (int type : NEW_FIVE) {
-                assertTrue(perType[type] > 0, IslandType.name(type) + " never checked");
+            for (int type : TYPES) {
+                assertTrue(type == IslandType.FROZEN || perType[type] > 0, IslandType.name(type) + " never checked");
             }
             assertTrue(moved > 0, "no candidate on a body island was moved off it (" + asked + " asked)");
         } finally {
@@ -609,8 +822,8 @@ class IslandTypeTest {
             }
         }
         assertTrue(body > 20, "body islands " + body);
-        for (int type : NEW_FIVE) {
-            assertTrue(perType[type] > 0, IslandType.name(type) + " never checked");
+        for (int type : TYPES) {
+            assertTrue(type == IslandType.FROZEN || perType[type] > 0, IslandType.name(type) + " never checked");
         }
         assertTrue(frozen > 20, "frozen islands " + frozen);
     }

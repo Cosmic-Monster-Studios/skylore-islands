@@ -39,6 +39,10 @@ public class SkyloreConfig {
         public final ModConfigSpec.IntValue fossilChance;
         public final ModConfigSpec.IntValue rootedChance;
         public final ModConfigSpec.IntValue cascadeChance;
+        public final ModConfigSpec.IntValue mesaChance;
+        public final ModConfigSpec.IntValue toadstoolChance;
+        public final ModConfigSpec.IntValue stormcapChance;
+        public final ModConfigSpec.IntValue archwayChance;
 
         public final ModConfigSpec.BooleanValue voidFallProtection;
         public final ModConfigSpec.IntValue voidFallRescueY;
@@ -154,6 +158,18 @@ public class SkyloreConfig {
             cascadeChance = builder
                     .comment("One in this many large regular Overworld islands with room for one is a cascade: a lake spilling down a cliff into a pool, with a cave behind the fall. 0 disables cascade islands. Applies to newly generated chunks.")
                     .defineInRange("cascadeChance", DEFAULT_CASCADE_CHANCE, 0, 100000);
+            mesaChance = builder
+                    .comment("One in this many regular Overworld islands with room for one is a mesa: a flat-topped table of banded terracotta with a slot canyon climbing to the top and a cache halfway up. 0 disables mesa islands. Applies to newly generated chunks.")
+                    .defineInRange("mesaChance", DEFAULT_MESA_CHANCE, 0, 100000);
+            toadstoolChance = builder
+                    .comment("One in this many regular Overworld islands with room for one is a toadstool: a wide mushroom cap on a narrow stalk, its underside lit with shroomlight. 0 disables toadstool islands. Applies to newly generated chunks.")
+                    .defineInRange("toadstoolChance", DEFAULT_TOADSTOOL_CHANCE, 0, 100000);
+            stormcapChance = builder
+                    .comment("One in this many regular Overworld islands with room for one is a stormcap: a scorched horn crowned with a copper spire and a lightning rod. 0 disables stormcap islands. Applies to newly generated chunks.")
+                    .defineInRange("stormcapChance", DEFAULT_STORMCAP_CHANCE, 0, 100000);
+            archwayChance = builder
+                    .comment("One in this many large regular Overworld islands with room for one is an archway: split in two by a gap, with a stone arch spanning it and a cache on the crown. 0 disables archway islands. Applies to newly generated chunks.")
+                    .defineInRange("archwayChance", DEFAULT_ARCHWAY_CHANCE, 0, 100000);
             builder.pop();
 
             builder.push("gameplay");
@@ -193,6 +209,10 @@ public class SkyloreConfig {
     public static final int DEFAULT_FOSSIL_CHANCE = 22;
     public static final int DEFAULT_ROOTED_CHANCE = 22;
     public static final int DEFAULT_CASCADE_CHANCE = 28;
+    public static final int DEFAULT_MESA_CHANCE = 43;
+    public static final int DEFAULT_TOADSTOOL_CHANCE = 22;
+    public static final int DEFAULT_STORMCAP_CHANCE = 29;
+    public static final int DEFAULT_ARCHWAY_CHANCE = 38;
 
     /** TEST ONLY: replaces {@link #volcanoChance()} when non-null. */
     private static Integer volcanoChanceOverride;
@@ -203,10 +223,10 @@ public class SkyloreConfig {
         configChanged();
     }
 
-    /** TEST ONLY: replaces the island type chances (index = IslandType constant, 1 to 9) where non-null. */
-    private static final Integer[] islandTypeChanceOverride = new Integer[10];
+    /** TEST ONLY: replaces the island type chances (index = IslandType constant, 1 to 17) where non-null. */
+    private static final Integer[] islandTypeChanceOverride = new Integer[18];
 
-    /** TEST ONLY: null clears. {@code type} is an {@code IslandType} constant from SHATTERED to CASCADE. */
+    /** TEST ONLY: null clears. {@code type} is an {@code IslandType} constant from SHATTERED on. */
     public static void setIslandTypeChanceOverride(int type, Integer chanceOrNull) {
         islandTypeChanceOverride[type] = chanceOrNull;
         configChanged();
@@ -438,6 +458,38 @@ public class SkyloreConfig {
             return o;
         }
         return loaded() ? SERVER.cascadeChance.get() : DEFAULT_CASCADE_CHANCE;
+    }
+
+    public static int mesaChance() {
+        Integer o = islandTypeChanceOverride[10];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.mesaChance.get() : DEFAULT_MESA_CHANCE;
+    }
+
+    public static int toadstoolChance() {
+        Integer o = islandTypeChanceOverride[11];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.toadstoolChance.get() : DEFAULT_TOADSTOOL_CHANCE;
+    }
+
+    public static int stormcapChance() {
+        Integer o = islandTypeChanceOverride[12];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.stormcapChance.get() : DEFAULT_STORMCAP_CHANCE;
+    }
+
+    public static int archwayChance() {
+        Integer o = islandTypeChanceOverride[13];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.archwayChance.get() : DEFAULT_ARCHWAY_CHANCE;
     }
 
     public static boolean voidFallProtection() {
