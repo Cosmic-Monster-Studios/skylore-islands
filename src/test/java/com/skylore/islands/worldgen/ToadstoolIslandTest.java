@@ -53,6 +53,22 @@ class ToadstoolIslandTest {
     private static final int LIP_REACH = 17;
     /** A bridge deck stands within this many blocks of the rim's ground where it meets the island. */
     private static final int DECK_SLACK = 2;
+    /**
+     * The traced distance may differ from one searched column by column by this much: the grid interpolates it between
+     * corners 4 apart, which bends it most beside a small piece of the body apart from the rest.
+     */
+    private static final double TRACE_SLACK = 2.0;
+    /** The grid test leaves out columns this near the outline, either side. */
+    private static final int OUTLINE_SLACK = 4;
+    /**
+     * Cap rock may stand this many blocks past the outline: in a gap of open air narrower than the density corners'
+     * spacing, between the cap and a sliver of the body beside it, the corners cannot keep the gap open.
+     */
+    private static final int PAST_SLACK = 2;
+    /** The cover test leaves out columns this near the edge of the ground it starts from. */
+    private static final int COVER_SLACK = 6;
+    /** The world seed of the island seen in game. */
+    private static final long SEEN_SEED = 20261126L;
 
     private static final BlockState STEM = Blocks.MUSHROOM_STEM.defaultBlockState();
     private static final BlockState CAP_FACE = Blocks.BROWN_MUSHROOM_BLOCK.defaultBlockState();
@@ -635,7 +651,7 @@ class ToadstoolIslandTest {
                         if ((dx + dz) % 6 == 0 && normDist(l, x, z) < 1.0) {
                             // The traced distance agrees with one searched out column by column.
                             double in = ToadstoolIsland.inDist(l, x, z);
-                            m.check(Math.abs(in - (toEdge(l, x, z, 14) - 0.5)) <= 1.5, "traced " + in + " against "
+                            m.check(Math.abs(in - (toEdge(l, x, z, 14) - 0.5)) <= TRACE_SLACK, "traced " + in + " against "
                                     + toEdge(l, x, z, 14) + " at " + x + "," + z + " on " + who(l));
                         }
                         for (int y = lo; y <= hi; y++) {
@@ -1077,6 +1093,270 @@ class ToadstoolIslandTest {
             }
         }
         return out;
+    }
+
+    /**
+     * The traced distance grid agrees with the plain outline on every toadstool and every mesa in the test area: no
+     * column inside the outline by more than OUTLINE_SLACK blocks reads as outside, and none outside it by more than
+     * that reads as inside.
+     */
+    @Test
+    void outlineGridMatchesTheOutline() {
+        Misses m = new Misses();
+        int islands = 0;
+        long columns = 0;
+        Map<String, Integer> kinds = new HashMap<>();
+        for (int type : new int[] {IslandType.TOADSTOOL, IslandType.MESA}) {
+            List<IslandLayout> all = new ArrayList<>();
+            TerrainProbe.findLayout(l -> {
+                if (IslandType.of(l) == type) {
+                    all.add(l);
+                }
+                return false;
+            }, HALF);
+            for (IslandLayout l : all) {
+                islands++;
+                long[] c = centre(l);
+                int reach = (int) (l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 24;
+                int side = 2 * reach + 1;
+                int x0 = (int) c[0] - reach;
+                int z0 = (int) c[1] - reach;
+                boolean[] body = new boolean[side * side];
+                for (int i = 0; i < side; i++) {
+                    for (int k = 0; k < side; k++) {
+                        body[i * side + k] = normDist(l, x0 + i, z0 + k) < 1.0;
+                    }
+                }
+                int r = OUTLINE_SLACK;
+                for (int i = r; i < side - r; i += 2) {
+                    for (int k = r; k < side - r; k += 2) {
+                        boolean in = body[i * side + k];
+                        boolean deep = true;
+                        for (int di = -r; di <= r && deep; di++) {
+                            for (int dk = -r; dk <= r && deep; dk++) {
+                                deep = di * di + dk * dk > r * r || body[(i + di) * side + k + dk] == in;
+                            }
+                        }
+                        if (!deep) {
+                            continue;
+                        }
+                        columns++;
+                        int x = x0 + i;
+                        int z = z0 + k;
+                        double traced = type == IslandType.TOADSTOOL ? ToadstoolIsland.inDist(l, x, z)
+                                : MesaIsland.inDist(l, x, z);
+                        if (traced > 0.0 != in) {
+                            kinds.merge(IslandType.name(type) + " " + l.cellX + "," + l.cellZ + (in ? " in" : " out"), 1, Integer::sum);
+                        }
+                        m.check(traced > 0.0 == in, (in ? "inside" : "outside") + " reads " + traced + " at " + x + ","
+                                + z + " on " + IslandType.name(type) + " cell " + l.cellX + "," + l.cellZ);
+                    }
+                }
+            }
+        }
+        System.out.println("outline grid: " + islands + " islands, " + columns + " columns, " + m.count() + " misses " + kinds);
+        m.assertNone();
+    }
+
+    /**
+     * The cap covers what the plain island covers: on every toadstool in the test area, every column of its body with
+     * ground on the same island built plain (its type and the later ones off) more than COVER_SLACK blocks in from the
+     * edge of that ground has cap rock; and no column more than PAST_SLACK blocks past the outline, with nothing else
+     * standing within 3 blocks of it, has cap rock. (The plain island's own rim thins to nothing up to 15 blocks in from the outline, so cap
+     * rock where it has none is the cap reaching its outline, not a fault.)
+     */
+    @Test
+    void capCoversThePlainIsland() {
+        Misses m = new Misses();
+        List<int[]> cells = new ArrayList<>();
+        for (IslandLayout l : toadstools()) {
+            cells.add(new int[] {l.cellX, l.cellZ});
+        }
+        // Column lattice of each island, 2 blocks apart: ground at the cap's heights, toadstool first, plain second.
+        List<boolean[][]> maps = new ArrayList<>();
+        int past = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int type = IslandType.TOADSTOOL; type <= IslandType.LAST; type++) {
+                SkyloreConfig.setIslandTypeChanceOverride(type, pass == 0 ? null : 0);
+            }
+            for (int n = 0; n < cells.size(); n++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cells.get(n)[0], cells.get(n)[1]);
+                assertEquals(pass == 0 ? IslandType.TOADSTOOL : IslandType.NONE, IslandType.of(l), who(l));
+                long[] c = centre(l);
+                int reach = (int) (l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 8;
+                Grid g = new Grid((int) c[0] - reach, (int) c[1] - reach, (int) c[0] + reach, (int) c[1] + reach,
+                        l.altitude - 24, l.altitude + 16);
+                int side = reach + 1;
+                boolean[] ground = new boolean[side * side];
+                for (int i = 0; i < side; i++) {
+                    for (int k = 0; k < side; k++) {
+                        int x = (int) c[0] - reach + 2 * i;
+                        int z = (int) c[1] - reach + 2 * k;
+                        boolean body = normDist(l, x, z) < 1.0;
+                        boolean any = false;
+                        for (int dy = -16; dy <= 6 && !any; dy += 2) {
+                            any = g.solid(x, l.altitude + dy, z);
+                        }
+                        ground[i * side + k] = any && body;
+                        if (pass == 0 && any && !body
+                                && com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z) == null) {
+                            boolean near = false;
+                            boolean other = false;
+                            for (int dx = -3; dx <= 3; dx++) {
+                                for (int dz = -3; dz <= 3; dz++) {
+                                    boolean ours = normDist(l, x + dx, z + dz) < 1.0;
+                                    near |= ours && Math.abs(dx) <= PAST_SLACK && Math.abs(dz) <= PAST_SLACK;
+                                    // Another island's or a satellite's edge rounds out onto open columns by a block
+                                    // or two as well.
+                                    other |= !ours && com.skylore.islands.worldgen.IslandLayout.layoutContaining(x + dx,
+                                            z + dz) != null;
+                                }
+                            }
+                            if (!other) {
+                                past++;
+                                m.check(near, "cap rock past the outline at " + x + "," + z + " on " + who(l));
+                            }
+                        }
+                    }
+                }
+                if (pass == 0) {
+                    maps.add(new boolean[][] {ground, null});
+                } else {
+                    maps.get(n)[1] = ground;
+                }
+            }
+        }
+        int checked = 0;
+        for (int n = 0; n < cells.size(); n++) {
+            boolean[] cap = maps.get(n)[0];
+            boolean[] plain = maps.get(n)[1];
+            int side = (int) Math.round(Math.sqrt(cap.length));
+            int r = COVER_SLACK / 2;
+            for (int i = r; i < side - r; i++) {
+                for (int k = r; k < side - r; k++) {
+                    boolean deep = true;
+                    for (int di = -r; di <= r && deep; di++) {
+                        for (int dk = -r; dk <= r && deep; dk++) {
+                            deep = di * di + dk * dk > r * r || plain[(i + di) * side + k + dk];
+                        }
+                    }
+                    if (deep) {
+                        checked++;
+                        m.check(cap[i * side + k], "no cap over plain ground at lattice " + i + "," + k + " of cell "
+                                + cells.get(n)[0] + "," + cells.get(n)[1]);
+                    }
+                }
+            }
+        }
+        System.out.println("cap against the plain island: " + cells.size() + " islands, " + checked + " columns under "
+                + "plain ground, " + past + " rock columns past the outline, " + m.count() + " misses");
+        m.assertNone();
+    }
+
+    /**
+     * The island seen in game (seed 20261126, the pack's own config, which is the test config): along the south bay's
+     * straight stretch the cap's face stands on the outline, its first rock at the underside's height within a block of
+     * the first body column, not on the density corners' row at z 1360.
+     */
+    @Test
+    void bayInGameFollowsTheOutline() {
+        Misses m = new Misses();
+        try {
+            TerrainProbe.useSeed(SEEN_SEED);
+            IslandLayout l = TerrainProbe.layoutOfCell(-38, 2);
+            assertNotNull(l);
+            assertEquals(IslandType.TOADSTOOL, IslandType.of(l), who(l));
+            List<Integer> offs = new ArrayList<>();
+            for (int x = -19252; x <= -19228; x++) {
+                int edge = 1350;
+                while (normDist(l, x, edge) >= 1.0) {
+                    edge++;
+                }
+                int face = edge - 2;
+                while (face < edge + 8 && !TerrainProbe.solid(x, l.altitude + ToadstoolIsland.GILL_DY, face)) {
+                    face++;
+                }
+                offs.add(face - edge);
+                m.check(face >= edge && face <= edge + 1, "face at z " + face + " against the outline's first column "
+                        + edge + " at x " + x);
+            }
+            System.out.println("seen bay: face past the outline's first column " + summary(offs));
+        } finally {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+        }
+        m.assertNone();
+    }
+
+    /**
+     * The rim shell holds no rock and changes nothing that stands on another island's columns, a satellite's, an
+     * islet's or a bridge's: within its reach past every toadstool's outline, the blocks of every column something else
+     * stands on are the same with the shell as without it. Such columns are rare at the usual chance, so here every
+     * island the other types leave eligible is a toadstool.
+     */
+    @Test
+    void shellLeavesNeighboursAlone() {
+        Misses m = new Misses();
+        SkyloreConfig.setIslandTypeChanceOverride(IslandType.TOADSTOOL, 1);
+        List<int[]> columns = new ArrayList<>();
+        List<IslandLayout> owners = new ArrayList<>();
+        java.util.Set<String> places = new java.util.HashSet<>();
+        for (int cx = -HALF / 2; cx < HALF / 2; cx++) {
+            for (int cz = -HALF / 2; cz < HALF / 2; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l == null || l.archetype < 0 || !IslandType.isToadstool(l)) {
+                    continue;
+                }
+                long[] c = centre(l);
+                int reach = (int) (l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 40;
+                for (int x = (int) c[0] - reach; x <= c[0] + reach; x += 2) {
+                    for (int z = (int) c[1] - reach; z <= c[1] + reach; z += 2) {
+                        double in = ToadstoolIsland.inDist(l, x, z);
+                        if (in > 0.0 || in <= -4.0 || normDist(l, x, z) < 1.0) {
+                            continue;
+                        }
+                        IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                        if (at == null) {
+                            continue;
+                        }
+                        columns.add(new int[] {x, z});
+                        owners.add(l);
+                        places.add(l.cellX + "," + l.cellZ + ">" + at.cellX + "," + at.cellZ);
+                    }
+                }
+            }
+        }
+        m.check(places.size() >= 5, "places " + places);
+        boolean[][] with = new boolean[columns.size()][];
+        for (int pass = 0; pass < 2; pass++) {
+            ToadstoolIsland.shellsOff = pass == 1;
+            // A config change drops the cached columns, so the terrain is worked out again with or without the shell.
+            SkyloreConfig.setIslandTypeChanceOverride(IslandType.TOADSTOOL, 1);
+            try {
+                for (int i = 0; i < columns.size(); i++) {
+                    IslandLayout l = owners.get(i);
+                    int lo = l.altitude - 40;
+                    int hi = l.altitude + 30;
+                    int x = columns.get(i)[0];
+                    int z = columns.get(i)[1];
+                    if (pass == 0) {
+                        with[i] = new boolean[hi - lo + 1];
+                    }
+                    for (int y = lo; y <= hi; y++) {
+                        boolean solid = TerrainProbe.solid(x, y, z);
+                        if (pass == 0) {
+                            with[i][y - lo] = solid;
+                        } else {
+                            m.check(with[i][y - lo] == solid, (solid ? "rock taken" : "rock added") + " by the shell at "
+                                    + x + "," + y + "," + z + " past " + who(l));
+                        }
+                    }
+                }
+            } finally {
+                ToadstoolIsland.shellsOff = false;
+            }
+        }
+        System.out.println("toadstool shell neighbours: " + columns.size() + " columns, " + places.size() + " places");
+        m.assertNone();
     }
 
     /** The kept shape stays small: it holds no per-block arrays. */

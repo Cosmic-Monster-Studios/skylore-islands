@@ -56,9 +56,9 @@ public final class ToadstoolIsland {
     static final double LIP_IN = 11.0;
     /**
      * Columns this far in from the outline paint the cap's brown face: between the density corners the lip's outer
-     * edge rounds back by up to about four and a half blocks where the outline runs across the corner grid.
+     * edge stands up to about two blocks in from the outline.
      */
-    static final double LIP_FACE = 5.0;
+    static final double LIP_FACE = 3.0;
     /**
      * The stalk's wall and the outline's edge are linear in the distance over SOFT blocks, one corner spacing, so the
      * corners either side of them put the interpolated face on its line.
@@ -69,6 +69,17 @@ public final class ToadstoolIsland {
     private static final int BULB_HEIGHT = 14;
     /** The stalk's centre may move up to this share of its radius from the island's to stand clear of the outline. */
     private static final double SHIFT_SHARE = 0.5;
+    /**
+     * The edge the outline's factor puts the cap's face on stands this far in from the outline, the middle of the last
+     * body column: rounding between the density corners moves the face by up to about half a block either way, and so
+     * it stays on the island's own columns, which the paint reaches.
+     */
+    private static final double INSET = 0.5;
+    /**
+     * The shell stays off a column with anything but the toadstool's own body this far round it: a block takes its
+     * density from the corners up to a corner's width away, less a block for the nearest column on either side.
+     */
+    private static final int SHELL_CLEAR = 3;
     /** Satellites over a cap column are cut away from the cap's underside down to this many blocks under it. */
     private static final double SAT_CUT = 40.0;
 
@@ -461,7 +472,8 @@ public final class ToadstoolIsland {
      * stalk's its foot. The bulb is one more body on the column, and the stalk's wall, the cap's corner on it and the
      * outline's edge are cut by {@link Cap}.
      */
-    static void shapeColumn(IslandVolume.ColumnContrib c, IslandLayout l, int x, int z) {
+    static void shapeColumn(IslandVolume.ColumnContrib c, IslandLayout l, int x, int z, IslandLayout[] nearby,
+            int nearbyCount) {
         Shape s = shape(l);
         double in = s.outline.inDist(x, z);
         double r = Math.hypot(x - s.cx, z - s.cz);
@@ -483,16 +495,53 @@ public final class ToadstoolIsland {
             c.sats[c.satCount++] = bulb;
         }
         double side = stalk && r > s.stalkR - SOFT ? (s.stalkR - r) / SOFT : Double.NaN;
-        double rim = in < SOFT ? Math.max(in, 0.05) / SOFT : Double.NaN;
-        c.chamber = new Cap(belly, side, rim);
+        // The outline's factor only pairs with the shell past it: where something else stands too near for one, the
+        // column keeps the plain edge against what is there.
+        boolean shaped = in < SOFT
+                && OutlineGrid.clearOfOthers(l, x, z, nearby, nearbyCount, SHELL_CLEAR + (int) SOFT, 2);
+        c.chamber = new Cap(belly, side, shaped ? Math.max(0.0, in - INSET) / SOFT : Double.NaN);
     }
+
+    /**
+     * The rim's shell: a column off the body within SOFT blocks of toadstool {@code l}'s outline holds no rock, but
+     * carries the rim's shape (its top, its lip's underside) times its distance out over SOFT, never over 0, where it
+     * would otherwise be a flat -1. The body's columns near the outline carry the same shape times their distance in,
+     * so between the density corners the cap's edge stands on the outline itself, not on whichever row of corners is
+     * the last on the body. Returns false, leaving the contribution as it was, further out, and where anything else
+     * stands near enough for the shell to reach its blocks (see {@link OutlineGrid#clearOfOthers}).
+     */
+    static boolean shellColumn(IslandVolume.ColumnContrib c, IslandLayout l, int x, int z, IslandLayout[] nearby,
+            int nearbyCount) {
+        if (shellsOff) {
+            return false;
+        }
+        Shape s = shape(l);
+        double in = s.outline.inDist(x, z);
+        if (in <= -SOFT || !OutlineGrid.clearOfOthers(l, x, z, nearby, nearbyCount, SHELL_CLEAR, 1)) {
+            return false;
+        }
+        double belly = belly(in);
+        c.onBody = true;
+        c.normDist = 1.0;
+        c.smoothHoriz = 0.0;
+        c.topThickness = CAP_MIN - 1 + 2.0 * PLANE - belly;
+        c.bottomBase = belly;
+        c.maxBottom = belly;
+        c.deepRamp = 1.0;
+        c.setNoiseScale(0.0);
+        c.chamber = new Cap(belly, Double.NaN, Math.max(-SOFT, Math.min(0.0, in - INSET)) / SOFT);
+        return true;
+    }
+
+    /** True leaves every toadstool without its rim shell, for comparing the terrain without it (test hook). */
+    static volatile boolean shellsOff;
 
     /**
      * One column's cut. Near the stalk's wall the body under the cap is the wall's side (linear in the distance to it,
      * one per SOFT blocks), the cap over it the underside's (one per FADE_BLOCKS), the higher of the two, so the wall
-     * stands on its radius and meets the underside in a sharp corner. Within SOFT blocks of the outline the whole column
-     * is multiplied by its distance in over SOFT: the corner past the outline is -1, so the interpolated edge comes out
-     * on the column's own side of the outline, within two blocks of it, rather than up to two past it.
+     * stands on its radius and meets the underside in a sharp corner. Within SOFT blocks of the outline, inside and out,
+     * the whole column is multiplied by its distance in over SOFT (the shell's, past the outline, is negative), and where
+     * both are negative the product is turned: the cap's edge stands on the outline, and no rock reaches past it.
      *
      * <p>Satellites and islets over the column are cut away under the cap's underside, so none hangs under the lip.
      */
@@ -524,7 +573,10 @@ public final class ToadstoolIsland {
             if (!Double.isNaN(side)) {
                 v = Math.max(Math.min(body, (dy + belly) / IslandVolume.FADE_BLOCKS), Math.min(body, side));
             }
-            return Double.isNaN(rim) ? v : v * rim;
+            if (Double.isNaN(rim)) {
+                return v;
+            }
+            return v < 0.0 && rim < 0.0 ? -v * rim : v * rim;
         }
     }
 

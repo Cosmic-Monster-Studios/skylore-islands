@@ -68,10 +68,97 @@ final class OutlineGrid {
         return Math.sqrt(dx * dx + dz * dz) / Volcano.effectiveRadius(l, Math.atan2(dz, dx));
     }
 
+    /** The warp moves points at most this many times further apart than their columns, for the look-ahead below. */
+    private static final double WARP_STRETCH = 3.0;
+
     /**
-     * The island's outline in block space, worked out while its shape is built and dropped after: the boundary of its
-     * body's columns, followed round from the outside (so a peninsula curving away from the centre is followed too, and
-     * a pocket inside is not), as the midpoints between each boundary column and its neighbours off the body.
+     * True when nothing but island {@code l}'s own body stands on or near column (x, z): no other island's body, no
+     * satellite, islet or rim ledge (its own included) and no land bridge, on the columns up to {@code reach} blocks
+     * round it, every {@code stride} blocks. The terrain interpolates every block from the density corners up to a
+     * corner's width round it, so a shell past the outline on a corner next to another's rock would lift that rock's
+     * edge, raised from -1 towards 0.
+     */
+    static boolean clearOfOthers(IslandLayout l, int x, int z, IslandLayout[] nearby, int nearbyCount,
+            int reach, int stride) {
+        // Only the islands and bridges that could reach so far round the column are looked at, point by point.
+        double cwx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
+        double cwz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
+        double slack = reach * WARP_STRETCH + 1.0;
+        IslandLayout[] near = new IslandLayout[nearbyCount];
+        int n = 0;
+        int[] bridges = new int[0];
+        for (int i = 0; i < nearbyCount; i++) {
+            IslandLayout o = nearby[i];
+            double far = com.skylore.islands.worldgen.IslandLayout.layoutSkipRadius(o) + slack;
+            if (Math.hypot(cwx - o.centerX, cwz - o.centerZ) < far) {
+                near[n++] = o;
+            }
+            for (int j = i + 1; j < nearbyCount; j++) {
+                if (com.skylore.islands.worldgen.IslandLayout.isLandBridge(o, nearby[j])
+                        && com.skylore.islands.worldgen.IslandLayout.distanceToSegment(cwx, cwz, o.centerX, o.centerZ,
+                        nearby[j].centerX, nearby[j].centerZ)
+                        < com.skylore.islands.worldgen.IslandLayout.LAND_BRIDGE_HALF_WIDTH + slack) {
+                    bridges = java.util.Arrays.copyOf(bridges, bridges.length + 2);
+                    bridges[bridges.length - 2] = i;
+                    bridges[bridges.length - 1] = j;
+                }
+            }
+        }
+        for (int dx = -reach; dx <= reach; dx += stride) {
+            for (int dz = -reach; dz <= reach; dz += stride) {
+                int px = x + dx;
+                int pz = z + dz;
+                double wx = px + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(px, pz);
+                double wz = pz + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(px, pz);
+                for (int i = 0; i < n; i++) {
+                    IslandLayout o = near[i];
+                    boolean own = o.cellX == l.cellX && o.cellZ == l.cellZ;
+                    if (own ? onOwnExtra(l, px, pz, wx, wz)
+                            : com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(o, px, pz, wx, wz)) {
+                        return false;
+                    }
+                }
+                for (int b = 0; b < bridges.length; b += 2) {
+                    if (com.skylore.islands.worldgen.IslandLayout.onLandBridge(wx, wz, nearby[bridges[b]],
+                            nearby[bridges[b + 1]])) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    /** True on island {@code l}'s own satellites, islets or rim ledges at column (x, z), warped (wx, wz). */
+    private static boolean onOwnExtra(IslandLayout l, int x, int z, double wx, double wz) {
+        if (com.skylore.islands.worldgen.IslandLayout.onIslet(l, wx, wz)) {
+            return true;
+        }
+        double dx = wx - l.centerX;
+        double dz = wz - l.centerZ;
+        if (IslandFeatures.onWaterfallLedge(l, x, z, dx * dx + dz * dz)) {
+            return true;
+        }
+        if (!com.skylore.islands.worldgen.IslandLayout.hasSatellites(l)) {
+            return false;
+        }
+        double[] sats = l.satellites;
+        for (int o = 0; o < sats.length; o += com.skylore.islands.worldgen.IslandLayout.SATELLITE_STRIDE) {
+            double sx = wx - sats[o];
+            double sz = wz - sats[o + 1];
+            if (sx * sx + sz * sz < sats[o + 2] * sats[o + 2]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The island's outline in block space, worked out while its shape is built and dropped after: the midpoints between
+     * every body column and each of its neighbours off the body. Every edge of the body counts, not only the longest
+     * one: the warp can leave a piece of the body apart from the rest, or a pocket of open air inside it, and a corner
+     * near such an edge, never reached by the outer outline's midpoints, would otherwise take the side of a corner
+     * across it. The outer outline, followed round from the outside, is kept apart for {@link #nearest}.
      */
     static final class Trace {
         /** The eight neighbours, each a step round from the last. */
@@ -80,22 +167,54 @@ final class OutlineGrid {
         private static final double REACH = 28.0;
         private static final int MAX_STEPS = 1 << 16;
 
-        private final IslandLayout l;
         private final int cx;
         private final int cz;
-        private final java.util.HashMap<Long, Boolean> on = new java.util.HashMap<>();
+        /** Body columns in the square of side {@code side} from (x0, z0); none outside it. */
+        private final int x0;
+        private final int z0;
+        private final int side;
+        private final boolean[] body;
+        /** Every edge's midpoints, x and z pairs. */
         private double[] points = new double[0];
         private int count;
+        /** The outer outline's midpoints. */
+        private double[] outer = new double[0];
+        private int outerCount;
         /** The farthest midpoint from the centre column. */
         double reach;
 
         /** Traces the outline of {@code l} round the block column (cx, cz) under its centre. */
         Trace(IslandLayout l, int cx, int cz) {
-            this.l = l;
             this.cx = cx;
             this.cz = cz;
             int far = (int) Math.ceil(l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE
                     + com.skylore.islands.worldgen.IslandLayout.WARP_SLACK);
+            x0 = cx - far;
+            z0 = cz - far;
+            side = 2 * far + 1;
+            body = new boolean[side * side];
+            for (int i = 0; i < side; i++) {
+                for (int k = 0; k < side; k++) {
+                    body[i * side + k] = normAt(l, x0 + i, z0 + k) < 1.0;
+                }
+            }
+            for (int i = 0; i < side; i++) {
+                for (int k = 0; k < side; k++) {
+                    if (!body[i * side + k]) {
+                        continue;
+                    }
+                    for (int d = 0; d < 8; d += 2) {
+                        int ox = RING[d][0];
+                        int oz = RING[d][1];
+                        if (!on(x0 + i + ox, z0 + k + oz)) {
+                            double px = x0 + i + 0.5 * ox;
+                            double pz = z0 + k + 0.5 * oz;
+                            points = add(points, count++, px, pz);
+                            reach = Math.max(reach, Math.hypot(px - cx, pz - cz));
+                        }
+                    }
+                }
+            }
             // From the four sides, the longest boundary is the body's own, not a scrap the warp left off it.
             long[] best = new long[0];
             java.util.HashSet<Long> traced = new java.util.HashSet<>();
@@ -126,15 +245,16 @@ final class OutlineGrid {
                     int oz = RING[d][1];
                     long key = com.skylore.islands.worldgen.IslandLayout.packedXZ(2 * x + ox, 2 * z + oz);
                     if (!on(x + ox, z + oz) && seen.add(key)) {
-                        add(x + 0.5 * ox, z + 0.5 * oz);
-                        reach = Math.max(reach, Math.hypot(x + 0.5 * ox - cx, z + 0.5 * oz - cz));
+                        outer = add(outer, outerCount++, x + 0.5 * ox, z + 0.5 * oz);
                     }
                 }
             }
         }
 
         private boolean on(int x, int z) {
-            return on.computeIfAbsent(com.skylore.islands.worldgen.IslandLayout.packedXZ(x, z), k -> normAt(l, x, z) < 1.0);
+            int i = x - x0;
+            int k = z - z0;
+            return i >= 0 && k >= 0 && i < side && k < side && body[i * side + k];
         }
 
         /**
@@ -179,13 +299,14 @@ final class OutlineGrid {
             return java.util.Arrays.copyOf(out, n);
         }
 
-        private void add(double x, double z) {
-            if (2 * count + 2 > points.length) {
-                points = java.util.Arrays.copyOf(points, Math.max(64, points.length * 2));
+        /** {@code to} with point {@code at} set to (x, z), grown if need be. */
+        private static double[] add(double[] to, int at, double x, double z) {
+            if (2 * at + 2 > to.length) {
+                to = java.util.Arrays.copyOf(to, Math.max(64, to.length * 2));
             }
-            points[2 * count] = x;
-            points[2 * count + 1] = z;
-            count++;
+            to[2 * at] = x;
+            to[2 * at + 1] = z;
+            return to;
         }
 
         /** The distance grid over the whole outline and DIST_BAND past it. */
@@ -225,19 +346,19 @@ final class OutlineGrid {
                 }
             }
             // 1 on the body, -1 off it, 0 not known yet.
-            byte[] side = new byte[near.length];
+            byte[] sign = new byte[near.length];
             java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
             for (int i = 0; i < gnx; i++) {
                 for (int k = 0; k < gnz; k++) {
                     int at = i * gnz + k;
                     if (near[at] <= REACH) {
-                        side[at] = (byte) (normAt(l, gx + GRID * i, gz + GRID * k) < 1.0 ? 1 : -1);
+                        sign[at] = (byte) (on(gx + GRID * i, gz + GRID * k) ? 1 : -1);
                         queue.add(at);
                     }
                 }
             }
             if (queue.isEmpty()) {
-                side[0] = -1;
+                sign[0] = -1;
                 queue.add(0);
             }
             while (!queue.isEmpty()) {
@@ -247,20 +368,20 @@ final class OutlineGrid {
                 int[] next = {i > 0 ? at - gnz : -1, i < gnx - 1 ? at + gnz : -1, k > 0 ? at - 1 : -1,
                         k < gnz - 1 ? at + 1 : -1};
                 for (int n : next) {
-                    if (n >= 0 && side[n] == 0) {
-                        side[n] = side[at];
+                    if (n >= 0 && sign[n] == 0) {
+                        sign[n] = sign[at];
                         queue.add(n);
                     }
                 }
             }
             short[] out = new short[near.length];
             for (int at = 0; at < near.length; at++) {
-                out[at] = (short) Math.round(side[at] * Math.min(DIST_BAND, near[at]) * DIST_SCALE);
+                out[at] = (short) Math.round(sign[at] * Math.min(DIST_BAND, near[at]) * DIST_SCALE);
             }
             return out;
         }
 
-        /** Block distance from (x, z) to the outline's nearest midpoint. */
+        /** Block distance from (x, z) to the nearest midpoint of any edge of the body. */
         double clearance(double x, double z) {
             double most = Double.POSITIVE_INFINITY;
             for (int i = 0; i < count; i++) {
@@ -271,15 +392,15 @@ final class OutlineGrid {
             return Math.sqrt(most);
         }
 
-        /** The outline's point nearest (x, z), searched over every midpoint. */
+        /** The outer outline's point nearest (x, z), searched over its every midpoint. */
         double[] nearest(double x, double z) {
             double[] best = {x, z};
             double most = Double.POSITIVE_INFINITY;
-            for (int i = 0; i < count; i++) {
-                double d = Math.hypot(points[2 * i] - x, points[2 * i + 1] - z);
+            for (int i = 0; i < outerCount; i++) {
+                double d = Math.hypot(outer[2 * i] - x, outer[2 * i + 1] - z);
                 if (d < most) {
                     most = d;
-                    best = new double[] {points[2 * i], points[2 * i + 1]};
+                    best = new double[] {outer[2 * i], outer[2 * i + 1]};
                 }
             }
             return best;

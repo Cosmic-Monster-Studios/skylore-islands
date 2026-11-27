@@ -172,7 +172,7 @@ public final class IslandVolume {
                     } else if (type == IslandType.MESA) {
                         MesaIsland.shapeColumn(contrib, layout, x, z, nearby, nearbyCount);
                     } else if (type == IslandType.TOADSTOOL) {
-                        ToadstoolIsland.shapeColumn(contrib, layout, x, z);
+                        ToadstoolIsland.shapeColumn(contrib, layout, x, z, nearby, nearbyCount);
                     } else if (type == IslandType.STORMCAP) {
                         StormcapIsland.shapeColumn(contrib, layout, x, z);
                     } else if (type == IslandType.ARCHWAY) {
@@ -185,10 +185,15 @@ public final class IslandVolume {
                 contrib.bowlRim4 = layout.archetype == 4 && normDist >= 0.68 && normDist <= 0.90;
                 contrib.bowlDeep4 = layout.archetype == 4 && normDist < 0.72;
                 contrib.bowlRim1 = layout.archetype == 1 && normDist >= 0.42 && normDist <= 0.58;
-            } else if (IslandType.of(layout) == IslandType.MESA) {
-                // Just past a mesa's outline, where nothing else stands: density shaped from 0 down to -1, so its cap
-                // and ledge keep their edge.
-                MesaIsland.shellColumn(contrib, layout, x, z, nearby, nearbyCount);
+            } else {
+                // Just past a mesa's or a toadstool's outline, where nothing else stands: density shaped from 0 down to
+                // -1, so its cap (and a mesa's ledge) keep their edge on the outline.
+                int type = IslandType.of(layout);
+                if (type == IslandType.MESA) {
+                    MesaIsland.shellColumn(contrib, layout, x, z, nearby, nearbyCount);
+                } else if (type == IslandType.TOADSTOOL) {
+                    ToadstoolIsland.shellColumn(contrib, layout, x, z, nearby, nearbyCount);
+                }
             }
 
             if (contrib.onBody || contrib.satCount > 0 || contrib.shelfHoriz) {
