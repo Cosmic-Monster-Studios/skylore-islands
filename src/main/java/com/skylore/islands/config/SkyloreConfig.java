@@ -229,10 +229,10 @@ public class SkyloreConfig {
     public static final int DEFAULT_TOADSTOOL_CHANCE = 22;
     public static final int DEFAULT_STORMCAP_CHANCE = 29;
     public static final int DEFAULT_ARCHWAY_CHANCE = 38;
-    public static final int DEFAULT_CENOTE_CHANCE = 42;
-    public static final int DEFAULT_PADDY_CHANCE = 28;
-    public static final int DEFAULT_ATOLL_CHANCE = 26;
-    public static final int DEFAULT_CHAINED_CHANCE = 15;
+    public static final int DEFAULT_CENOTE_CHANCE = 24;
+    public static final int DEFAULT_PADDY_CHANCE = 18;
+    public static final int DEFAULT_ATOLL_CHANCE = 18;
+    public static final int DEFAULT_CHAINED_CHANCE = 18;
 
     /** TEST ONLY: replaces {@link #volcanoChance()} when non-null. */
     private static Integer volcanoChanceOverride;

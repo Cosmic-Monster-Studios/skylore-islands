@@ -113,18 +113,6 @@ class IslandTypeTest {
         assertQuarterBand(BODY_FOUR, count, 1.0 / 20, 0.006, counts);
     }
 
-    @Test
-    void fourVoidTypesTogetherAboutOneInTwenty() {
-        int[] count = typeCounts();
-        assertQuarterBand(VOID_FOUR, count, 1.0 / 20, 0.006, shares(count, regularLayouts().size()));
-    }
-
-    @Test
-    void eightTogetherAboutOneInTen() {
-        int[] count = typeCounts();
-        assertQuarterBand(EIGHT, count, 1.0 / 10, 0.01, shares(count, regularLayouts().size()));
-    }
-
     private static int[] typeCounts() {
         int[] count = new int[IslandType.LAST + 1];
         for (IslandLayout l : regularLayouts()) {
@@ -135,7 +123,11 @@ class IslandTypeTest {
 
     /** The types together within {@code slack} of {@code target} of regular islands, each between 1/160 and 1/45. */
     private static void assertQuarterBand(int[] types, int[] count, double target, double slack, String counts) {
-        int all = regularLayouts().size();
+        assertQuarterBand(types, count, regularLayouts().size(), target, slack, counts);
+    }
+
+    /** As above, over {@code all} regular islands. */
+    private static void assertQuarterBand(int[] types, int[] count, int all, double target, double slack, String counts) {
         int typed = 0;
         for (int type : types) {
             typed += count[type];
@@ -150,8 +142,10 @@ class IslandTypeTest {
     }
 
     /**
-     * The same shares under the shipped config, whose islands are smaller and closer together than the test config's:
-     * printed, not held to the band, since the chances are tuned under the test config.
+     * Under the shipped config, the islands players get, cenote, paddy, atoll and chained together come to about 1 in
+     * 20 of regular Overworld islands and all eight to about 1 in 10, each between 1/160 and 1/45. Their chances are
+     * tuned here: the test config's islands are larger, so cenote, paddy and atoll find about twice the room there and
+     * come out higher. The first four keep their band under the test config.
      */
     @Test
     void eightTypesUnderShippedConfig() {
@@ -165,8 +159,11 @@ class IslandTypeTest {
                 room[type] += eligible(type, l) ? 1 : 0;
             }
         }
-        System.out.println("shipped config: " + shares(count, all.size()) + " room" + roomShares(room, all.size()));
+        String counts = shares(count, all.size());
+        System.out.println("shipped config: " + counts + " room" + roomShares(room, all.size()));
         assertTrue(all.size() > 1000, "regular islands " + all.size());
+        assertQuarterBand(VOID_FOUR, count, all.size(), 1.0 / 20, 0.006, counts);
+        assertQuarterBand(EIGHT, count, all.size(), 1.0 / 10, 0.01, counts);
     }
 
     /** Each type's share, the two fours, the eight and the nine together, for the printed rates. */
