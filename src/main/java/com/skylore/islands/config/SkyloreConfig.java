@@ -43,6 +43,10 @@ public class SkyloreConfig {
         public final ModConfigSpec.IntValue toadstoolChance;
         public final ModConfigSpec.IntValue stormcapChance;
         public final ModConfigSpec.IntValue archwayChance;
+        public final ModConfigSpec.IntValue cenoteChance;
+        public final ModConfigSpec.IntValue paddyChance;
+        public final ModConfigSpec.IntValue atollChance;
+        public final ModConfigSpec.IntValue chainedChance;
 
         public final ModConfigSpec.BooleanValue voidFallProtection;
         public final ModConfigSpec.IntValue voidFallRescueY;
@@ -170,6 +174,18 @@ public class SkyloreConfig {
             archwayChance = builder
                     .comment("One in this many large regular Overworld islands with room for one is an archway: split in two by a gap, with a stone arch spanning it and a cache on the crown. 0 disables archway islands. Applies to newly generated chunks.")
                     .defineInRange("archwayChance", DEFAULT_ARCHWAY_CHANCE, 0, 100000);
+            cenoteChance = builder
+                    .comment("One in this many large regular Overworld islands with room for one is a cenote: a wide pit open to the sky in the middle, with a pool and a garden of moss, dripleaf and spore blossoms at its foot. 0 disables cenote islands. Applies to newly generated chunks.")
+                    .defineInRange("cenoteChance", DEFAULT_CENOTE_CHANCE, 0, 100000);
+            paddyChance = builder
+                    .comment("One in this many large regular Overworld islands with room for one is a paddy: its top cut into flooded terraces round a summit pond, with clay beds, sugar cane and lily pads. 0 disables paddy islands. Applies to newly generated chunks.")
+                    .defineInRange("paddyChance", DEFAULT_PADDY_CHANCE, 0, 100000);
+            atollChance = builder
+                    .comment("One in this many large regular Overworld islands with room for one is an atoll: a ring round a hole straight through it, a lagoon on its crest spilling into a pool on a ledge in the hole, with sea pickles, coral and a cache. 0 disables atoll islands. Applies to newly generated chunks.")
+                    .defineInRange("atollChance", DEFAULT_ATOLL_CHANCE, 0, 100000);
+            chainedChance = builder
+                    .comment("One in this many mid-sized regular Overworld islands with room for one is chained: a thin island tethered by huge chains to anchor rocks hanging under it, with a cache on the lowest anchor. 0 disables chained islands. Applies to newly generated chunks.")
+                    .defineInRange("chainedChance", DEFAULT_CHAINED_CHANCE, 0, 100000);
             builder.pop();
 
             builder.push("gameplay");
@@ -213,6 +229,10 @@ public class SkyloreConfig {
     public static final int DEFAULT_TOADSTOOL_CHANCE = 22;
     public static final int DEFAULT_STORMCAP_CHANCE = 29;
     public static final int DEFAULT_ARCHWAY_CHANCE = 38;
+    public static final int DEFAULT_CENOTE_CHANCE = 42;
+    public static final int DEFAULT_PADDY_CHANCE = 28;
+    public static final int DEFAULT_ATOLL_CHANCE = 26;
+    public static final int DEFAULT_CHAINED_CHANCE = 15;
 
     /** TEST ONLY: replaces {@link #volcanoChance()} when non-null. */
     private static Integer volcanoChanceOverride;
@@ -490,6 +510,38 @@ public class SkyloreConfig {
             return o;
         }
         return loaded() ? SERVER.archwayChance.get() : DEFAULT_ARCHWAY_CHANCE;
+    }
+
+    public static int cenoteChance() {
+        Integer o = islandTypeChanceOverride[14];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.cenoteChance.get() : DEFAULT_CENOTE_CHANCE;
+    }
+
+    public static int paddyChance() {
+        Integer o = islandTypeChanceOverride[15];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.paddyChance.get() : DEFAULT_PADDY_CHANCE;
+    }
+
+    public static int atollChance() {
+        Integer o = islandTypeChanceOverride[16];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.atollChance.get() : DEFAULT_ATOLL_CHANCE;
+    }
+
+    public static int chainedChance() {
+        Integer o = islandTypeChanceOverride[17];
+        if (o != null) {
+            return o;
+        }
+        return loaded() ? SERVER.chainedChance.get() : DEFAULT_CHAINED_CHANCE;
     }
 
     public static boolean voidFallProtection() {

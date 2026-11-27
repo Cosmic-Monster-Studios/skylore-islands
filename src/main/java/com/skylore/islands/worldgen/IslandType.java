@@ -7,8 +7,9 @@ import com.skylore.islands.worldgen.density.OceanBowlContinentalnessDensityFunct
 
 /**
  * Which special type, if any, an island has besides volcano and mushroom: shattered, spire, geode, frozen, capsized,
- * honeycomb, fossil, rooted, cascade, mesa, toadstool, stormcap or archway. Rolls from the island's own hash decide, so the answer never depends on query
- * order and an island has at most one type. Ordinary islands pay one cached int compare.
+ * honeycomb, fossil, rooted, cascade, mesa, toadstool, stormcap, archway, cenote, paddy, atoll or chained. Rolls from
+ * the island's own hash decide, so the answer never depends on query order and an island has at most one type.
+ * Ordinary islands pay one cached int compare.
  */
 public final class IslandType {
     public static final int NONE = 0;
@@ -25,11 +26,16 @@ public final class IslandType {
     public static final int TOADSTOOL = 11;
     public static final int STORMCAP = 12;
     public static final int ARCHWAY = 13;
+    public static final int CENOTE = 14;
+    public static final int PADDY = 15;
+    public static final int ATOLL = 16;
+    public static final int CHAINED = 17;
     /** The highest type constant. */
-    public static final int LAST = ARCHWAY;
+    public static final int LAST = CHAINED;
 
     private static final String[] NAMES = {"none", "shattered", "spire", "geode", "frozen", "capsized", "honeycomb",
-            "fossil", "rooted", "cascade", "mesa", "toadstool", "stormcap", "archway"};
+            "fossil", "rooted", "cascade", "mesa", "toadstool", "stormcap", "archway", "cenote", "paddy",
+            "atoll", "chained"};
 
     private static final int MIN_RADIUS_SHATTERED = 70;
     private static final int MIN_RADIUS_SPIRE = 45;
@@ -51,12 +57,19 @@ public final class IslandType {
     private static final int MAX_RADIUS_STORMCAP = 130;
     private static final int MIN_RADIUS_ARCHWAY = 70;
     private static final int MAX_RADIUS_ARCHWAY = 140;
+    private static final int MIN_RADIUS_CENOTE = 80;
+    private static final int MIN_RADIUS_PADDY = 80;
+    private static final int MAX_RADIUS_PADDY = 160;
+    private static final int MIN_RADIUS_ATOLL = 80;
+    private static final int MAX_RADIUS_ATOLL = 170;
+    private static final int MIN_RADIUS_CHAINED = 60;
+    private static final int MAX_RADIUS_CHAINED = 89;
 
     /** Angles sampled round the outline for {@link #minReach}. */
     private static final int REACH_SAMPLES = 64;
 
-    /** The state keeps the type plus one in these low bits; the config generation sits above them. */
-    private static final int STATE_BITS = 4;
+    /** The state keeps the type plus one (up to 18) in these low bits; the config generation sits above them. */
+    private static final int STATE_BITS = 5;
 
     private IslandType() {
     }
@@ -125,6 +138,22 @@ public final class IslandType {
         return of(l) == ARCHWAY;
     }
 
+    public static boolean isCenote(IslandLayout l) {
+        return of(l) == CENOTE;
+    }
+
+    public static boolean isPaddy(IslandLayout l) {
+        return of(l) == PADDY;
+    }
+
+    public static boolean isAtoll(IslandLayout l) {
+        return of(l) == ATOLL;
+    }
+
+    public static boolean isChained(IslandLayout l) {
+        return of(l) == CHAINED;
+    }
+
     /** True for the types that change the island's body, not only its blocks: every type but frozen. */
     public static boolean reshapesBody(IslandLayout l) {
         return reshapesBody(of(l));
@@ -147,10 +176,11 @@ public final class IslandType {
     }
 
     /**
-     * Placed features kept off shattered, geode, capsized, honeycomb, fossil, cascade, mesa, toadstool, stormcap and
-     * archway bodies: springs and lava lakes would pour into cracks, chambers, tunnels, canyons and gaps or run off a
-     * slope, cliff or thin cap, and a vanilla geode would hollow the shell. Besides these, any placed feature whose path names a spring or a geode (other mods' springs and
-     * geodes included, such as Spectrum's topaz geode) is kept off too.
+     * Placed features kept off shattered, geode, capsized, honeycomb, fossil, cascade, mesa, toadstool, stormcap,
+     * archway, cenote, paddy, atoll and chained bodies: springs and lava lakes would pour into cracks, chambers, tunnels,
+     * canyons, gaps, pits, terraces and holes or run off a slope, cliff or thin cap, and a vanilla geode would hollow the
+     * shell. Besides these, any placed feature whose path names a spring or a geode (other mods' springs and geodes
+     * included, such as Spectrum's topaz geode) is kept off too.
      */
     private static final java.util.Set<String> OFF_BROKEN_BODY = java.util.Set.of(
             "minecraft:spring_water",
@@ -250,15 +280,17 @@ public final class IslandType {
 
     /** Bit {@code 1 << type} for each type {@link #keepsListedFeaturesOff}. */
     public static final int LISTED_OFF_TYPES = 1 << SHATTERED | 1 << GEODE | 1 << CAPSIZED | 1 << HONEYCOMB | 1 << FOSSIL
-            | 1 << CASCADE | 1 << MESA | 1 << TOADSTOOL | 1 << STORMCAP | 1 << ARCHWAY;
+            | 1 << CASCADE | 1 << MESA | 1 << TOADSTOOL | 1 << STORMCAP | 1 << ARCHWAY | 1 << CENOTE | 1 << PADDY
+            | 1 << ATOLL | 1 << CHAINED;
 
     /**
      * True for the types whose bodies keep every {@link #listedOffBody} feature off: shattered, geode, capsized,
-     * honeycomb, fossil, cascade, mesa, toadstool, stormcap and archway. A rooted island keeps them like an ordinary one.
+     * honeycomb, fossil, cascade, mesa, toadstool, stormcap, archway, cenote, paddy, atoll and chained. A rooted island
+     * keeps them like an ordinary one.
      */
     public static boolean keepsListedFeaturesOff(int type) {
         return type == SHATTERED || type == GEODE || type == CAPSIZED || type == HONEYCOMB || type == FOSSIL
-                || type == CASCADE || type >= MESA && type <= ARCHWAY;
+                || type == CASCADE || type >= MESA && type <= CHAINED;
     }
 
     /**
@@ -401,7 +433,7 @@ public final class IslandType {
         return reshapesBody(of(l));
     }
 
-    /** The type's lower-case name ("shattered", "spire", ... "archway"), "none" for {@link #NONE}. */
+    /** The type's lower-case name ("shattered", "spire", ... "chained"), "none" for {@link #NONE}. */
     public static String name(int type) {
         return NAMES[type];
     }
@@ -424,7 +456,9 @@ public final class IslandType {
      * those four leave ordinary rolls again from a second and third hash, independent of the first, for capsized,
      * honeycomb, fossil, rooted and cascade in that order, so the first four keep exactly the islands they had. An
      * island those nine leave ordinary rolls for mesa, toadstool, stormcap and archway in that order, from the third
-     * hash's spare slices and a fourth hash, so the nine keep exactly their islands too.
+     * hash's spare slices and a fourth hash, so the nine keep exactly their islands too. An island those thirteen leave
+     * ordinary rolls for cenote, paddy, atoll and chained in that order, from the fourth hash's spare slices and a fifth
+     * hash, so the thirteen keep exactly their islands as well.
      */
     static int candidate(IslandLayout l) {
         if (l.mega || CellularIslandDensityFunction.usingNetherLayout()
@@ -489,6 +523,22 @@ public final class IslandType {
         if (radius >= MIN_RADIUS_ARCHWAY && radius <= MAX_RADIUS_ARCHWAY && passes(h4, 0, SkyloreConfig.archwayChance())
                 && ArchwayIsland.fits(l)) {
             return ARCHWAY;
+        }
+        if (radius >= MIN_RADIUS_CENOTE && passes(h4, 16, SkyloreConfig.cenoteChance()) && CenoteIsland.fits(l)) {
+            return CENOTE;
+        }
+        if (radius >= MIN_RADIUS_PADDY && radius <= MAX_RADIUS_PADDY && passes(h4, 32, SkyloreConfig.paddyChance())
+                && PaddyIsland.fits(l)) {
+            return PADDY;
+        }
+        if (radius >= MIN_RADIUS_ATOLL && radius <= MAX_RADIUS_ATOLL && passes(h4, 48, SkyloreConfig.atollChance())
+                && AtollIsland.fits(l)) {
+            return ATOLL;
+        }
+        long h5 = mix(l.cellHash ^ 0xE7037ED1A0B428DBL);
+        if (radius >= MIN_RADIUS_CHAINED && radius <= MAX_RADIUS_CHAINED && passes(h5, 0, SkyloreConfig.chainedChance())
+                && ChainedIsland.fits(l)) {
+            return CHAINED;
         }
         return NONE;
     }
