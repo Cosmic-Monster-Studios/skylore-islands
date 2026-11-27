@@ -131,6 +131,10 @@ public final class IslandSurface {
                 // The plain top with plain steps, never over the lobes' table; no ridge, twin peak or terrace.
                 return ArchwayIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
             }
+            if (type == IslandType.CENOTE) {
+                // The plain top with plain steps, dipped round the pit's mouth; no ridge, twin peak or terrace.
+                return CenoteIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+            }
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;

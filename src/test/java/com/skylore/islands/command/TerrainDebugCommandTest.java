@@ -152,4 +152,23 @@ class TerrainDebugCommandTest {
             SkyloreConfig.clearTestOverride();
         }
     }
+    /** The debug command lands on a cenote's lip at the ledge's head, beside the mouth, on solid ground. */
+    @Test
+    void debugLandsOverTheMouth() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        try {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+            int[] hit = TerrainDebugCommand.findIslandOfType(com.skylore.islands.worldgen.IslandType.CENOTE, 0, 0,
+                    TerrainDebugCommand.TYPE_SEARCH_CELLS);
+            assertNotNull(hit, "a cenote within " + TerrainDebugCommand.TYPE_SEARCH_CELLS + " cells");
+            var l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(hit[0], hit[2]);
+            assertNotNull(l);
+            assertTrue(com.skylore.islands.worldgen.IslandType.isCenote(l), "lands on a cenote");
+            assertArrayEquals(com.skylore.islands.worldgen.CenoteIsland.mouthTop(l), hit, "lands at the mouth");
+            assertTrue(TerrainProbe.solid(hit[0], hit[1], hit[2]), "solid under the landing");
+            assertFalse(TerrainProbe.solid(hit[0], hit[1] + 1, hit[2]), "open over the landing");
+        } finally {
+            SkyloreConfig.clearTestOverride();
+        }
+    }
 }

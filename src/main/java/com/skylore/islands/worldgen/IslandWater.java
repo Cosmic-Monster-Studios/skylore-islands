@@ -16,6 +16,9 @@ public final class IslandWater {
     private static final ThreadLocal<LongKeyedCache<ColumnSnapshot>> COLUMN_SNAPSHOT_CACHE = ThreadLocal.withInitial(() -> new LongKeyedCache<>(4096));
     private static final WaterColumn NO_WATER = new WaterColumn(0, 0, false);
 
+    /** The types that give the game water columns of their own, as a mask of 1 &lt;&lt; type. */
+    public static final int WATER_TYPES = 1 << IslandType.CASCADE | 1 << IslandType.CENOTE;
+
     private IslandWater() {
     }
 
@@ -230,11 +233,17 @@ public final class IslandWater {
         if (pond != null) {
             return pond;
         }
-        // A cascade island's lake, fall and pool with their rims: one compare for every other island.
-        if (IslandType.of(layout) == IslandType.CASCADE) {
-            WaterColumn cascade = CascadeIsland.waterColumn(layout, x, z);
-            if (cascade != null) {
-                return cascade;
+        // A cascade island's lake, fall and pool with their rims, a cenote's pool and its rim: one compare for every
+        // other island.
+        int type = IslandType.of(layout);
+        if ((WATER_TYPES >> type & 1) != 0) {
+            WaterColumn typed = switch (type) {
+                case IslandType.CASCADE -> CascadeIsland.waterColumn(layout, x, z);
+                case IslandType.CENOTE -> CenoteIsland.waterColumn(layout, x, z);
+                default -> null;
+            };
+            if (typed != null) {
+                return typed;
             }
         }
         if (Volcano.isLavaReach(layout, normDist, angle, effectiveRadius)) {

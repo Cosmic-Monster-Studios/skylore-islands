@@ -13,7 +13,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * the top block down, a geode's chamber lining, a shattered island's crack walls, a capsized island's cliff, a honeycomb
  * island's tunnel lining and mouth patches, a fossil island's skull lining and bones, the moss and rooted dirt round a
  * rooted island's tree, a cascade island's cave, a mesa's banded walls, a toadstool's mushroom blocks, a stormcap's
- * scorched ground, and the lowest blocks of each column. Which blocks a type wants is that type's own pure
+ * scorched ground, a cenote's pit, and the lowest blocks of each column. Which blocks a type wants is that type's own pure
  * {@code blockFor} (or its column's {@code blockAt}), dispatched in {@link #blockFor}; this class only finds the columns
  * and the blocks to replace.
  */
@@ -105,6 +105,8 @@ public final class IslandTypeSurface {
                     paintToadstool(chunk, pos, l, x, z, top, minY);
                 } else if (type == IslandType.STORMCAP) {
                     paintScorch(chunk, pos, l, x, z, top, minY);
+                } else if (type == IslandType.CENOTE) {
+                    paintPit(chunk, pos, l, x, z, minY);
                 }
                 paintUnderside(chunk, pos, type, l, x, z, top, minY);
             }
@@ -345,6 +347,32 @@ public final class IslandTypeSurface {
             BlockState paint = column.onGround(x, top - depth, z, depth, groundUnder);
             if (paint != null) {
                 chunk.setBlockState(pos.set(x, top - depth, z), paint, false);
+            }
+        }
+    }
+
+    /**
+     * A cenote column's pit: the floor's moss, the pool's clay bed and the wall's moss in patches, a walk down the heights
+     * the pit reaches (the pool's columns have water on top, the overhang's columns air under rock), each ground block
+     * told how deep it lies under the top of its run of ground. Columns away from the pit return after one check.
+     */
+    private static void paintPit(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z, int minY) {
+        CenoteIsland.Column column = CenoteIsland.pitColumn(l, x, z);
+        if (column == null) {
+            return;
+        }
+        int depth = -1;
+        int lowest = Math.max(minY, column.bottomY());
+        for (int y = Math.min(chunk.getMaxBuildHeight() - 1, column.topY()); y >= lowest; y--) {
+            pos.set(x, y, z);
+            if (!isGround(chunk.getBlockState(pos))) {
+                depth = -1;
+                continue;
+            }
+            depth++;
+            BlockState paint = column.blockAt(x, y, z, depth);
+            if (paint != null) {
+                chunk.setBlockState(pos, paint, false);
             }
         }
     }

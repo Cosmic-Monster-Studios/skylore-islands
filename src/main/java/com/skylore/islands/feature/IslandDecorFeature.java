@@ -3,6 +3,7 @@ package com.skylore.islands.feature;
 import com.mojang.serialization.Codec;
 import com.skylore.islands.worldgen.ArchwayIsland;
 import com.skylore.islands.worldgen.CascadeIsland;
+import com.skylore.islands.worldgen.CenoteIsland;
 import com.skylore.islands.worldgen.DarkSpaceLights;
 import com.skylore.islands.worldgen.FossilIsland;
 import com.skylore.islands.worldgen.GeodeIsland;
@@ -192,7 +193,8 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
 
     /** Bit {@code 1 << type} for each type whose islands this feature decorates here. */
     private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL | 1 << IslandType.ROOTED
-            | 1 << IslandType.CASCADE | 1 << IslandType.MESA | 1 << IslandType.STORMCAP | 1 << IslandType.ARCHWAY;
+            | 1 << IslandType.CASCADE | 1 << IslandType.MESA | 1 << IslandType.STORMCAP | 1 << IslandType.ARCHWAY
+            | 1 << IslandType.CENOTE;
 
     /**
      * The decoration of the typed islands reaching this chunk, each by its own type. Nothing to do, after one compare,
@@ -214,6 +216,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 case IslandType.MESA -> placeMesa(level, l, chunkX, chunkZ);
                 case IslandType.STORMCAP -> placeStormcap(level, l, chunkX, chunkZ);
                 case IslandType.ARCHWAY -> placeArchway(level, l, chunkX, chunkZ);
+                case IslandType.CENOTE -> placeCenote(level, l, chunkX, chunkZ);
                 default -> false;
             };
         }
@@ -519,6 +522,70 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         if (crown[0] >> 4 == chunkX && crown[2] >> 4 == chunkZ) {
             SkyCaches.placeOpen(level, l, crown[0], crown[1], crown[2], SkyCaches.KIND_ARCHWAY,
                     SkyCaches.ARCHWAY_CACHE_LOOT);
+            placed = true;
+        }
+        return placed;
+    }
+
+    /**
+     * A cenote's ledge and garden inside this chunk, in that order. The ledge is a block per position over its box, swept
+     * over the part of the box in this chunk, so each chunk places its own blocks whichever comes first; a block of it
+     * takes only air, a snow layer, a plant or leaves (see {@link RootedIsland#treeReplaces}), never a log, the floor or
+     * the wall, and the open blocks over its walk are cleared of leaves and plants in the same way, so a tree grown there
+     * before the ledge leaves the walk open (a log stays). Then each plant of the garden in this chunk, from the
+     * top of each run down, where the block is free in the same way and the plant's own rule lets it stand there, a small
+     * dripleaf only with room for its upper half.
+     */
+    private static boolean placeCenote(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int chunkX,
+            int chunkZ) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = false;
+        int[] box = CenoteIsland.decorBox(l);
+        int minX = Math.max(box[0], chunkX << 4);
+        int minZ = Math.max(box[2], chunkZ << 4);
+        int maxX = Math.min(box[3], (chunkX << 4) + 15);
+        int maxZ = Math.min(box[5], (chunkZ << 4) + 15);
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int y = box[1]; y <= box[4]; y++) {
+                    BlockState state = CenoteIsland.ledgeBlock(l, x, y, z);
+                    if (state == null && !CenoteIsland.overWalk(l, x, y, z)) {
+                        continue;
+                    }
+                    pos.set(x, y, z);
+                    BlockState there = level.getBlockState(pos);
+                    if (state != null && RootedIsland.treeReplaces(there)) {
+                        replacePlant(level, pos, there, state);
+                        placed = true;
+                    } else if (state == null && !there.isAir() && RootedIsland.treeReplaces(there)) {
+                        replacePlant(level, pos, there, Blocks.AIR.defaultBlockState());
+                        placed = true;
+                    }
+                }
+            }
+        }
+        int[] sites = CenoteIsland.gardenSites(l);
+        for (int i = 0; i < sites.length; i += CenoteIsland.SITE_STRIDE) {
+            if (sites[i] >> 4 != chunkX || sites[i + 2] >> 4 != chunkZ) {
+                continue;
+            }
+            pos.set(sites[i], sites[i + 1], sites[i + 2]);
+            BlockState there = level.getBlockState(pos);
+            BlockState plant = CenoteIsland.plant(l, sites, i);
+            if (!RootedIsland.treeReplaces(there) || !plant.canSurvive(level, pos)) {
+                continue;
+            }
+            if (sites[i + 3] == CenoteIsland.SMALL_DRIPLEAF) {
+                BlockState above = level.getBlockState(pos.above());
+                if (!RootedIsland.treeReplaces(above)) {
+                    continue;
+                }
+                replacePlant(level, pos, there, plant);
+                pos.move(Direction.UP);
+                replacePlant(level, pos, above, plant.setValue(SmallDripleafBlock.HALF, DoubleBlockHalf.UPPER));
+            } else {
+                replacePlant(level, pos, there, plant);
+            }
             placed = true;
         }
         return placed;
