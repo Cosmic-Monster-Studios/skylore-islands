@@ -1,6 +1,7 @@
 package com.skylore.islands.feature;
 
 import com.mojang.serialization.Codec;
+import com.skylore.islands.worldgen.ArchwayIsland;
 import com.skylore.islands.worldgen.CascadeIsland;
 import com.skylore.islands.worldgen.DarkSpaceLights;
 import com.skylore.islands.worldgen.FossilIsland;
@@ -191,7 +192,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
 
     /** Bit {@code 1 << type} for each type whose islands this feature decorates here. */
     private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL | 1 << IslandType.ROOTED
-            | 1 << IslandType.CASCADE | 1 << IslandType.MESA | 1 << IslandType.STORMCAP;
+            | 1 << IslandType.CASCADE | 1 << IslandType.MESA | 1 << IslandType.STORMCAP | 1 << IslandType.ARCHWAY;
 
     /**
      * The decoration of the typed islands reaching this chunk, each by its own type. Nothing to do, after one compare,
@@ -212,6 +213,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 case IslandType.CASCADE -> placeCascade(level, l, chunkX, chunkZ);
                 case IslandType.MESA -> placeMesa(level, l, chunkX, chunkZ);
                 case IslandType.STORMCAP -> placeStormcap(level, l, chunkX, chunkZ);
+                case IslandType.ARCHWAY -> placeArchway(level, l, chunkX, chunkZ);
                 default -> false;
             };
         }
@@ -462,6 +464,62 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                     }
                 }
             }
+        }
+        return placed;
+    }
+
+    /**
+     * An archway's arch, vines and cache inside this chunk, in that order. The arch is a block per position over its box,
+     * swept over the part of the box in this chunk, so each chunk places its own blocks whichever comes first, those
+     * wholly over the gap included. A block of the arch is placed only over air, a snow layer, a plant or the island's
+     * ground (see {@link ArchwayIsland#replaces}), a plant cleared with its other half; a vine only into air, each run
+     * stopping at the first block that is not, so no vine hangs under a gap in its run; the cache on the crown.
+     */
+    private static boolean placeArchway(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int chunkX,
+            int chunkZ) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = false;
+        int[] box = ArchwayIsland.archBox(l);
+        int minX = Math.max(box[0], chunkX << 4);
+        int minZ = Math.max(box[2], chunkZ << 4);
+        int maxX = Math.min(box[3], (chunkX << 4) + 15);
+        int maxZ = Math.min(box[5], (chunkZ << 4) + 15);
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int y = box[1]; y <= box[4]; y++) {
+                    BlockState state = ArchwayIsland.archBlock(l, x, y, z);
+                    if (state == null) {
+                        continue;
+                    }
+                    pos.set(x, y, z);
+                    BlockState there = level.getBlockState(pos);
+                    if (ArchwayIsland.replaces(there)) {
+                        replacePlant(level, pos, there, state);
+                        placed = true;
+                    }
+                }
+            }
+        }
+        int[] vines = ArchwayIsland.vineSites(l);
+        for (int i = 0; i < vines.length; i += ArchwayIsland.VINE_STRIDE) {
+            if (vines[i] >> 4 != chunkX || vines[i + 2] >> 4 != chunkZ) {
+                continue;
+            }
+            BlockState vine = ArchwayIsland.vine(vines[i + 3]);
+            for (int k = 0; k < vines[i + 4]; k++) {
+                pos.set(vines[i], vines[i + 1] - k, vines[i + 2]);
+                if (!level.getBlockState(pos).isAir()) {
+                    break;
+                }
+                level.setBlock(pos, vine, 2);
+                placed = true;
+            }
+        }
+        int[] crown = ArchwayIsland.crownTop(l);
+        if (crown[0] >> 4 == chunkX && crown[2] >> 4 == chunkZ) {
+            SkyCaches.placeOpen(level, l, crown[0], crown[1], crown[2], SkyCaches.KIND_ARCHWAY,
+                    SkyCaches.ARCHWAY_CACHE_LOOT);
+            placed = true;
         }
         return placed;
     }

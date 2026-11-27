@@ -7,6 +7,7 @@ import com.skylore.islands.api.IslandsApi;
 import com.skylore.islands.cutscene.ArrivalCutscene;
 import com.skylore.islands.cutscene.TitleCutscene;
 import com.skylore.islands.config.SkyloreConfig;
+import com.skylore.islands.worldgen.ArchwayIsland;
 import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandLayout;
 import com.skylore.islands.worldgen.IslandScope;
@@ -127,7 +128,8 @@ public final class TerrainDebugCommand {
     /**
      * The centre column of the island of this type nearest (in warped space) to the column, searching
      * {@code cellRadius} cells around it: {x, the highest block there, z}, or null when there is none. On a rooted
-     * island the y is over the tree's canopy, on a stormcap over the spire. The layout salt must already be bound.
+     * island the y is over the tree's canopy, on a stormcap over the spire; on an archway, whose centre column is in its
+     * gap, the answer is the crown's top block. The layout salt must already be bound.
      */
     static int[] findIslandOfType(int islandType, int x, int z, int cellRadius) {
         int cellSize = SkyloreConfig.cellSize();
@@ -156,6 +158,9 @@ public final class TerrainDebugCommand {
         }
         if (best == null) {
             return null;
+        }
+        if (islandType == IslandType.ARCHWAY) {
+            return ArchwayIsland.crownTop(best);
         }
         long[] col = IslandLayout.unwarp(best.centerX, best.centerZ);
         int cx = (int) col[0];

@@ -175,6 +175,8 @@ public final class IslandVolume {
                         ToadstoolIsland.shapeColumn(contrib, layout, x, z);
                     } else if (type == IslandType.STORMCAP) {
                         StormcapIsland.shapeColumn(contrib, layout, x, z);
+                    } else if (type == IslandType.ARCHWAY) {
+                        ArchwayIsland.shapeColumn(contrib, layout, x, z);
                     }
                 }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
@@ -788,8 +790,8 @@ public final class IslandVolume {
         double shelfAlt;
         double shelfSmooth;
         /**
-         * The geode chamber, crack, capsized face, honeycomb tunnels, fossil skull, cascade cliff and cave, or mesa cap,
-         * wall, canyon or rim shell reaching this column, null on every other column.
+         * The geode chamber, crack, capsized face, honeycomb tunnels, fossil skull, cascade cliff and cave, mesa cap,
+         * wall, canyon or rim shell, or archway gap reaching this column, null on every other column.
          */
         GeodeIsland.Chamber chamber;
         /** Scale on the body's 3D noise, 1 for full noise; damped near ponds. Set through {@link #setNoiseScale}. */

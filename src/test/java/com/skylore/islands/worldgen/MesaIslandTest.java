@@ -811,8 +811,9 @@ class MesaIslandTest {
             assertTrue(top[0] > 50, "top columns " + top[0] + " on " + who(l));
         }
         for (int type = IslandType.SHATTERED; type <= IslandType.LAST; type++) {
-            // A stormcap keeps trees off its scorched middle (StormcapIslandTest covers it).
-            if (type != IslandType.MESA && type != IslandType.STORMCAP) {
+            // A stormcap keeps trees off its scorched middle and an archway off its arch (StormcapIslandTest and
+            // ArchwayIslandTest cover them).
+            if (type != IslandType.MESA && type != IslandType.STORMCAP && type != IslandType.ARCHWAY) {
                 for (int k = 0; k < 4; k++) {
                     IslandLayout o = typed(type, k);
                     if (o == null) {

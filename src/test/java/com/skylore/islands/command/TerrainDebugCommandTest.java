@@ -134,4 +134,22 @@ class TerrainDebugCommandTest {
             SkyloreConfig.clearTestOverride();
         }
     }
+
+    /** The debug command lands on an archway's crown, not over the gap under its centre. */
+    @Test
+    void debugLandsOnTheCrown() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        try {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+            int[] hit = TerrainDebugCommand.findIslandOfType(com.skylore.islands.worldgen.IslandType.ARCHWAY, 0, 0,
+                    TerrainDebugCommand.TYPE_SEARCH_CELLS);
+            assertNotNull(hit, "an archway within " + TerrainDebugCommand.TYPE_SEARCH_CELLS + " cells");
+            var l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(hit[0], hit[2]);
+            assertNotNull(l);
+            assertTrue(com.skylore.islands.worldgen.IslandType.isArchway(l), "lands on an archway");
+            assertArrayEquals(com.skylore.islands.worldgen.ArchwayIsland.crownTop(l), hit, "lands on the crown");
+        } finally {
+            SkyloreConfig.clearTestOverride();
+        }
+    }
 }

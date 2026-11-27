@@ -52,6 +52,10 @@ public final class SkyCaches {
     public static final ResourceKey<LootTable> MESA_CACHE_LOOT = ResourceKey.create(Registries.LOOT_TABLE,
             ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "chests/mesa_cache"));
 
+    /** The cache on an archway's crown: one per island, about the spire cache's tier. */
+    public static final ResourceKey<LootTable> ARCHWAY_CACHE_LOOT = ResourceKey.create(Registries.LOOT_TABLE,
+            ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "chests/archway_cache"));
+
     private static final long CACHE_SALT = 0x5C1CAC4EL;
     private static final int KIND_ISLET = 1;
     private static final int KIND_SATELLITE = 2;
@@ -60,6 +64,7 @@ public final class SkyCaches {
     public static final int KIND_ROOTED = 5;
     public static final int KIND_CASCADE = 6;
     public static final int KIND_MESA = 7;
+    public static final int KIND_ARCHWAY = 8;
     /** Cache sits this far under the island surface. */
     private static final int BURY_DEPTH = 3;
     /** Unwarp must land within this many blocks of the warped centre (squared, x1000). */
