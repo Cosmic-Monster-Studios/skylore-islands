@@ -779,7 +779,7 @@ class MesaIslandTest {
 
     /**
      * Trees are kept off the canyon's and the bay's columns, and nowhere else: not off the top 6 blocks from the
-     * canyon, nor off any column of another island.
+     * canyon, nor off any column of another island but a stormcap's scorch.
      */
     @Test
     void noTreesInTheCanyon() {
@@ -811,7 +811,8 @@ class MesaIslandTest {
             assertTrue(top[0] > 50, "top columns " + top[0] + " on " + who(l));
         }
         for (int type = IslandType.SHATTERED; type <= IslandType.LAST; type++) {
-            if (type != IslandType.MESA) {
+            // A stormcap keeps trees off its scorched middle (StormcapIslandTest covers it).
+            if (type != IslandType.MESA && type != IslandType.STORMCAP) {
                 for (int k = 0; k < 4; k++) {
                     IslandLayout o = typed(type, k);
                     if (o == null) {

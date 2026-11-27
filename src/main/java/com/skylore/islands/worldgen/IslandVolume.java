@@ -173,6 +173,8 @@ public final class IslandVolume {
                         MesaIsland.shapeColumn(contrib, layout, x, z, nearby, nearbyCount);
                     } else if (type == IslandType.TOADSTOOL) {
                         ToadstoolIsland.shapeColumn(contrib, layout, x, z);
+                    } else if (type == IslandType.STORMCAP) {
+                        StormcapIsland.shapeColumn(contrib, layout, x, z);
                     }
                 }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);

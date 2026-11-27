@@ -12,9 +12,10 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * Paints the blocks of the typed islands (see {@link IslandType}) over a freshly surfaced chunk: the top layers from
  * the top block down, a geode's chamber lining, a shattered island's crack walls, a capsized island's cliff, a honeycomb
  * island's tunnel lining and mouth patches, a fossil island's skull lining and bones, the moss and rooted dirt round a
- * rooted island's tree, a cascade island's cave, a mesa's banded walls, a toadstool's mushroom blocks, and the lowest
- * blocks of each column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's
- * {@code blockAt}), dispatched in {@link #blockFor}; this class only finds the columns and the blocks to replace.
+ * rooted island's tree, a cascade island's cave, a mesa's banded walls, a toadstool's mushroom blocks, a stormcap's
+ * scorched ground, and the lowest blocks of each column. Which blocks a type wants is that type's own pure
+ * {@code blockFor} (or its column's {@code blockAt}), dispatched in {@link #blockFor}; this class only finds the columns
+ * and the blocks to replace.
  */
 public final class IslandTypeSurface {
     /** Blocks painted up from the lowest block of a column, the most any type asks for. */
@@ -102,6 +103,8 @@ public final class IslandTypeSurface {
                     paintMesaWall(chunk, pos, l, x, z, top, minY);
                 } else if (type == IslandType.TOADSTOOL) {
                     paintToadstool(chunk, pos, l, x, z, top, minY);
+                } else if (type == IslandType.STORMCAP) {
+                    paintScorch(chunk, pos, l, x, z, top, minY);
                 }
                 paintUnderside(chunk, pos, type, l, x, z, top, minY);
             }
@@ -315,6 +318,33 @@ public final class IslandTypeSurface {
         if (column.skin()) {
             for (y = Math.max(minY, column.skinBottomY()); y <= Math.min(highest, column.skinTopY()); y++) {
                 paintGround(chunk, pos, column, x, y, z);
+            }
+        }
+    }
+
+    /**
+     * A stormcap column's scorch, from the top block down its layers (deeper on the horn, so its steep faces stay
+     * dark): every ground block gets the scorch's block for its position, gravel only over ground, which the paint
+     * makes solid too. Fluid on top leaves the column alone. Columns off the scorch return after one check.
+     */
+    private static void paintScorch(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z, int top,
+            int minY) {
+        StormcapIsland.Column column = StormcapIsland.scorchColumn(l, x, z);
+        if (column == null) {
+            return;
+        }
+        int layers = column.layers();
+        for (int depth = 0; depth < layers && top - depth >= minY; depth++) {
+            if (!isGround(chunk.getBlockState(pos.set(x, top - depth, z)))) {
+                if (depth == 0) {
+                    return;
+                }
+                continue;
+            }
+            boolean groundUnder = top - depth - 1 >= minY && isGround(chunk.getBlockState(pos.set(x, top - depth - 1, z)));
+            BlockState paint = column.onGround(x, top - depth, z, depth, groundUnder);
+            if (paint != null) {
+                chunk.setBlockState(pos.set(x, top - depth, z), paint, false);
             }
         }
     }

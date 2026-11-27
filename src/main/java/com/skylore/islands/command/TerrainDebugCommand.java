@@ -14,6 +14,7 @@ import com.skylore.islands.worldgen.IslandType;
 import com.skylore.islands.worldgen.IslandVolume;
 import com.skylore.islands.worldgen.IslandWater;
 import com.skylore.islands.worldgen.RootedIsland;
+import com.skylore.islands.worldgen.StormcapIsland;
 import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.commands.CommandSourceStack;
@@ -126,7 +127,7 @@ public final class TerrainDebugCommand {
     /**
      * The centre column of the island of this type nearest (in warped space) to the column, searching
      * {@code cellRadius} cells around it: {x, the highest block there, z}, or null when there is none. On a rooted
-     * island the y is over the tree's canopy. The layout salt must already be bound.
+     * island the y is over the tree's canopy, on a stormcap over the spire. The layout salt must already be bound.
      */
     static int[] findIslandOfType(int islandType, int x, int z, int cellRadius) {
         int cellSize = SkyloreConfig.cellSize();
@@ -163,6 +164,8 @@ public final class TerrainDebugCommand {
         int y = top == Integer.MIN_VALUE ? best.altitude : top;
         if (islandType == IslandType.ROOTED) {
             y = Math.max(y, RootedIsland.treeBox(best)[4] + 1);
+        } else if (islandType == IslandType.STORMCAP) {
+            y = Math.max(y, StormcapIsland.spireBox(best)[4] + 1);
         }
         return new int[] {cx, y, cz};
     }

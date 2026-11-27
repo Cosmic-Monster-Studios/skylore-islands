@@ -123,6 +123,10 @@ public final class IslandSurface {
                 // A low dome over the thin cap, the plain steps on it; no ridge, twin peak or terrace.
                 return ToadstoolIsland.top(layout, normDist, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
             }
+            if (type == IslandType.STORMCAP) {
+                // The plain top with plain steps, drawn up into the horn in the middle; no ridge, twin peak or terrace.
+                return StormcapIsland.top(layout, normDist, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+            }
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;

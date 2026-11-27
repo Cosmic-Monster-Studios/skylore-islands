@@ -115,4 +115,23 @@ class TerrainDebugCommandTest {
             SkyloreConfig.clearTestOverride();
         }
     }
+
+    /** The debug command lands over a stormcap's spire, its lightning rod included. */
+    @Test
+    void debugLandsOverTheSpire() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        try {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+            int[] hit = TerrainDebugCommand.findIslandOfType(com.skylore.islands.worldgen.IslandType.STORMCAP, 0, 0,
+                    TerrainDebugCommand.TYPE_SEARCH_CELLS);
+            assertNotNull(hit, "a stormcap within " + TerrainDebugCommand.TYPE_SEARCH_CELLS + " cells");
+            var l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(hit[0], hit[2]);
+            assertNotNull(l);
+            assertTrue(com.skylore.islands.worldgen.IslandType.isStormcap(l), "lands on a stormcap");
+            int spireTop = com.skylore.islands.worldgen.StormcapIsland.spireBox(l)[4];
+            assertTrue(hit[1] > spireTop, "lands at " + hit[1] + ", the spire's top at " + spireTop);
+        } finally {
+            SkyloreConfig.clearTestOverride();
+        }
+    }
 }

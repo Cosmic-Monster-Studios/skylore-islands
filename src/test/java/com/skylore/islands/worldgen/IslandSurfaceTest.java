@@ -72,12 +72,13 @@ class IslandSurfaceTest {
                     if (l == null || l.archetype < 0 || l.archetype > 5 || Volcano.isVolcano(l) || IslandType.isGeode(l)
                             || IslandType.isShattered(l) || IslandType.isCapsized(l) || IslandType.isHoneycomb(l)
                             || IslandType.isFossil(l) || IslandType.isRooted(l) || IslandType.isCascade(l)
-                            || IslandType.isToadstool(l)) {
-                        // The frozen old formula has no cone, no dome, no lifted pieces, no tilt, no lake or shelf and no
-                        // plain-step top in place of ridge or twin peak, so volcanoes, geodes, shattered, capsized,
-                        // honeycomb, fossil, rooted, cascade and toadstool islands differ by design (VolcanoTest,
-                        // GeodeIslandTest, ShatteredIslandTest, CapsizedIslandTest, HoneycombIslandTest, FossilIslandTest,
-                        // RootedIslandTest, CascadeIslandTest and ToadstoolIslandTest cover them).
+                            || IslandType.isToadstool(l) || IslandType.isStormcap(l)) {
+                        // The frozen old formula has no cone, no dome, no lifted pieces, no tilt, no lake or shelf, no
+                        // horn and no plain-step top in place of ridge or twin peak, so volcanoes, geodes, shattered,
+                        // capsized, honeycomb, fossil, rooted, cascade, toadstool and stormcap islands differ by design
+                        // (VolcanoTest, GeodeIslandTest, ShatteredIslandTest, CapsizedIslandTest, HoneycombIslandTest,
+                        // FossilIslandTest, RootedIslandTest, CascadeIslandTest, ToadstoolIslandTest and
+                        // StormcapIslandTest cover them).
                         continue;
                     }
                     seen[l.archetype] = true;

@@ -311,14 +311,15 @@ public final class IslandWater {
 
     /** The types with a dark space or waterworks carvers stay out of, as a mask of 1 &lt;&lt; type. */
     private static final int CARVER_GUARDED_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL
-            | 1 << IslandType.ROOTED | 1 << IslandType.CASCADE | 1 << IslandType.MESA | 1 << IslandType.TOADSTOOL;
+            | 1 << IslandType.ROOTED | 1 << IslandType.CASCADE | 1 << IslandType.MESA | 1 << IslandType.TOADSTOOL
+            | 1 << IslandType.STORMCAP;
 
     /**
      * Caves and canyons must not cut ocean bowls or other sky water, nor the shell that holds it: a water column's
      * floor patch, its water, and any fall between its water and its spill (a river's, a rim waterfall's lip, a
      * cascade's fall). Nor may they open a designed dark space (a honeycomb's tunnels, a fossil's skull, a cascade's
-     * cave, a rooted island's hollow) into a cave its lights never saw, nor hole a mesa's cap, wall or ledge or a
-     * toadstool's cap. Every other island pays one type compare here.
+     * cave, a rooted island's hollow) into a cave its lights never saw, nor hole a mesa's cap, wall or ledge, a
+     * toadstool's cap or the rock under a stormcap's spire. Every other island pays one type compare here.
      */
     public static boolean shouldSkipCarver(int x, int y, int z) {
         CellularIslandDensityFunction.IslandLayout layout = IslandLayout.layoutContaining(x, z);
@@ -348,6 +349,7 @@ public final class IslandWater {
             case IslandType.CASCADE -> CascadeIsland.keepsCarversOut(layout, x, y, z);
             case IslandType.MESA -> MesaIsland.keepsCarversOut(layout, x, y, z);
             case IslandType.TOADSTOOL -> ToadstoolIsland.keepsCarversOut(layout, x, y, z);
+            case IslandType.STORMCAP -> StormcapIsland.keepsCarversOut(layout, x, y, z);
             default -> false;
         };
     }

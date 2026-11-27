@@ -13,6 +13,7 @@ import com.skylore.islands.worldgen.IslandType;
 import com.skylore.islands.worldgen.MesaIsland;
 import com.skylore.islands.worldgen.RootedIsland;
 import com.skylore.islands.worldgen.SkyCaches;
+import com.skylore.islands.worldgen.StormcapIsland;
 import com.skylore.islands.worldgen.Volcano;
 import com.skylore.islands.worldgen.VolcanoSurface;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
@@ -190,7 +191,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
 
     /** Bit {@code 1 << type} for each type whose islands this feature decorates here. */
     private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL | 1 << IslandType.ROOTED
-            | 1 << IslandType.CASCADE | 1 << IslandType.MESA;
+            | 1 << IslandType.CASCADE | 1 << IslandType.MESA | 1 << IslandType.STORMCAP;
 
     /**
      * The decoration of the typed islands reaching this chunk, each by its own type. Nothing to do, after one compare,
@@ -210,6 +211,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 case IslandType.ROOTED -> placeRooted(level, l, chunkX, chunkZ);
                 case IslandType.CASCADE -> placeCascade(level, l, chunkX, chunkZ);
                 case IslandType.MESA -> placeMesa(level, l, chunkX, chunkZ);
+                case IslandType.STORMCAP -> placeStormcap(level, l, chunkX, chunkZ);
                 default -> false;
             };
         }
@@ -418,6 +420,50 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         }
         SkyCaches.placeOpen(level, l, cache[0], cache[1], cache[2], SkyCaches.KIND_MESA, SkyCaches.MESA_CACHE_LOOT);
         return true;
+    }
+
+    /**
+     * A stormcap's spire and charred trunks inside this chunk. Each is a block per position over its box, swept over the
+     * part of the box in this chunk, so a trunk's stub in the next chunk is placed there whichever chunk comes first. A
+     * block is placed only over air, a snow layer, a plant or the island's ground (see {@link StormcapIsland#replaces}),
+     * a plant cleared with its other half.
+     */
+    private static boolean placeStormcap(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int chunkX,
+            int chunkZ) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = placeBox(level, l, StormcapIsland.spireBox(l), 0, chunkX, chunkZ, pos, true);
+        int[] trunks = StormcapIsland.trunkBoxes(l);
+        for (int o = 0; o < trunks.length; o += 6) {
+            placed |= placeBox(level, l, trunks, o, chunkX, chunkZ, pos, false);
+        }
+        return placed;
+    }
+
+    /** The spire's blocks ({@code spire}) or the trunks' over box {@code o} of {@code boxes}, inside this chunk. */
+    private static boolean placeBox(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int[] boxes, int o,
+            int chunkX, int chunkZ, BlockPos.MutableBlockPos pos, boolean spire) {
+        int minX = Math.max(boxes[o], chunkX << 4);
+        int minZ = Math.max(boxes[o + 2], chunkZ << 4);
+        int maxX = Math.min(boxes[o + 3], (chunkX << 4) + 15);
+        int maxZ = Math.min(boxes[o + 5], (chunkZ << 4) + 15);
+        boolean placed = false;
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int y = boxes[o + 1]; y <= boxes[o + 4]; y++) {
+                    BlockState state = spire ? StormcapIsland.spireBlock(l, x, y, z) : StormcapIsland.trunkBlock(l, x, y, z);
+                    if (state == null) {
+                        continue;
+                    }
+                    pos.set(x, y, z);
+                    BlockState there = level.getBlockState(pos);
+                    if (StormcapIsland.replaces(there)) {
+                        replacePlant(level, pos, there, state);
+                        placed = true;
+                    }
+                }
+            }
+        }
+        return placed;
     }
 
     /**
