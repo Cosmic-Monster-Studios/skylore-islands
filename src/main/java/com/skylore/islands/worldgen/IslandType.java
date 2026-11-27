@@ -329,6 +329,28 @@ public final class IslandType {
         return false;
     }
 
+    /**
+     * Bit {@code 1 << type} for each type that keeps trees off some of its columns besides a rooted island's canopy:
+     * {@link #treelessAt}. Placed features check those columns only in chunks near such an island.
+     */
+    public static final int TREE_FREE_TYPES = 1 << ROOTED | 1 << MESA;
+
+    /**
+     * True on a column trees are kept off, by the same name match as a rooted island's canopy: a mesa's canyon and bay,
+     * where a tree would block the climb. Decoration runs after trees, so a tree left there would stay. One cached
+     * layout lookup and a type compare for every other column.
+     */
+    public static boolean treelessAt(int x, int z) {
+        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        if (l == null) {
+            return false;
+        }
+        return switch (of(l)) {
+            case MESA -> MesaIsland.inCanyon(l, x, z);
+            default -> false;
+        };
+    }
+
     /** True when block column (x, z) is under a rooted island's canopy or within its reach past it, whoever owns it. */
     public static boolean underCanopyAt(int x, int z) {
         IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);

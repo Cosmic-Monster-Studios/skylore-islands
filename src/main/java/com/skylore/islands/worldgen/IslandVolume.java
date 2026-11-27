@@ -169,12 +169,17 @@ public final class IslandVolume {
                         }
                     } else if (type == IslandType.CASCADE) {
                         CascadeIsland.shapeColumn(contrib, layout, x, z);
+                    } else if (type == IslandType.MESA) {
+                        MesaIsland.shapeColumn(contrib, layout, x, z);
                     }
                 }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
                 contrib.bowlRim4 = layout.archetype == 4 && normDist >= 0.68 && normDist <= 0.90;
                 contrib.bowlDeep4 = layout.archetype == 4 && normDist < 0.72;
                 contrib.bowlRim1 = layout.archetype == 1 && normDist >= 0.42 && normDist <= 0.58;
+            } else if (IslandType.of(layout) == IslandType.MESA) {
+                // Just past a mesa's outline: density shaped from 0 down to -1, so its cap and ledge keep their edge.
+                MesaIsland.shellColumn(contrib, layout, x, z);
             }
 
             if (contrib.onBody || contrib.satCount > 0 || contrib.shelfHoriz) {
@@ -336,13 +341,32 @@ public final class IslandVolume {
                 }
                 ColumnBridge bridge = new ColumnBridge();
                 bridge.horiz = 1.0 - dist / IslandLayout.LAND_BRIDGE_HALF_WIDTH;
-                bridge.topY = Math.min(a.altitude, b.altitude) + 6;
+                bridge.topY = bridgeTopY(a, b);
                 bridge.botY = bridge.topY - 28;
                 if (column.bridgeCount < column.bridges.length) {
                     column.bridges[column.bridgeCount++] = bridge;
                 }
             }
         }
+    }
+
+    /** Top of a land bridge's deck over its lower island's altitude, unless that island is a mesa. */
+    private static final int BRIDGE_RISE = 6;
+    /**
+     * A bridge to a mesa's ledge stands this much under the open space over the ledge: the deck's top block comes out a
+     * couple of blocks over the bridge's top between the density corners, level with the ledge's ground or a block up.
+     */
+    private static final int MESA_BRIDGE_DROP = 2;
+
+    /**
+     * The y of land bridge a-b's top: BRIDGE_RISE over the lower island's altitude, or where the lower island is a mesa,
+     * at its ledge, so the bridge ends on the ledge under the cap rather than against the wall or high over the ledge.
+     */
+    static int bridgeTopY(CellularIslandDensityFunction.IslandLayout a, CellularIslandDensityFunction.IslandLayout b) {
+        int low = Math.min(a.altitude, b.altitude);
+        boolean mesa = a.altitude == low && IslandType.of(a) == IslandType.MESA
+                || b.altitude == low && IslandType.of(b) == IslandType.MESA;
+        return low + (mesa ? MesaIsland.LEDGE_DY - MESA_BRIDGE_DROP : BRIDGE_RISE);
     }
 
     public static boolean isArchColumn(CellularIslandDensityFunction.IslandLayout layout, double dx, double dz, double effectiveRadius) {
@@ -733,8 +757,8 @@ public final class IslandVolume {
         double shelfAlt;
         double shelfSmooth;
         /**
-         * The geode chamber, crack, capsized face, honeycomb tunnels, fossil skull or cascade cliff and cave reaching this
-         * column, null on every other column.
+         * The geode chamber, crack, capsized face, honeycomb tunnels, fossil skull, cascade cliff and cave, or mesa cap,
+         * wall, canyon or rim shell reaching this column, null on every other column.
          */
         GeodeIsland.Chamber chamber;
         /** Scale on the body's 3D noise, 1 for full noise; damped near ponds. Set through {@link #setNoiseScale}. */

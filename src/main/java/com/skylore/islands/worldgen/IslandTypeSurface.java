@@ -12,7 +12,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * Paints the blocks of the typed islands (see {@link IslandType}) over a freshly surfaced chunk: the top layers from
  * the top block down, a geode's chamber lining, a shattered island's crack walls, a capsized island's cliff, a honeycomb
  * island's tunnel lining and mouth patches, a fossil island's skull lining and bones, the moss and rooted dirt round a
- * rooted island's tree, a cascade island's cave, and the lowest blocks of each column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's
+ * rooted island's tree, a cascade island's cave, a mesa's banded walls, and the lowest blocks of each column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's
  * {@code blockAt}), dispatched in {@link #blockFor}; this class only finds the columns and the blocks to replace.
  */
 public final class IslandTypeSurface {
@@ -97,6 +97,8 @@ public final class IslandTypeSurface {
                     paintFossil(chunk, pos, l, x, z, minY);
                 } else if (type == IslandType.CASCADE) {
                     paintCave(chunk, pos, l, x, z, minY);
+                } else if (type == IslandType.MESA) {
+                    paintMesaWall(chunk, pos, l, x, z, top, minY);
                 }
                 paintUnderside(chunk, pos, type, l, x, z, top, minY);
             }
@@ -261,6 +263,26 @@ public final class IslandTypeSurface {
             BlockState paint = column.blockAt(x, y, z);
             if (paint != null) {
                 chunk.setBlockState(pos, paint, false);
+            }
+        }
+    }
+
+    /**
+     * A mesa column's bands, on the cap, the outer rock of its wall and the canyon's and the bay's walls, from over the
+     * ledge or the floor beside it up to under the top layers: every ground block gets the band for its height. Columns
+     * away from the walls return after one check.
+     */
+    private static void paintMesaWall(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
+            int top, int minY) {
+        MesaIsland.Column column = MesaIsland.wallColumn(l, x, z);
+        if (column == null) {
+            return;
+        }
+        int highest = Math.min(top - MesaIsland.KEPT_TOP_LAYERS, column.topY());
+        for (int y = Math.max(minY, column.bottomY()); y <= highest; y++) {
+            pos.set(x, y, z);
+            if (isGround(chunk.getBlockState(pos))) {
+                chunk.setBlockState(pos, column.blockAt(x, y, z), false);
             }
         }
     }

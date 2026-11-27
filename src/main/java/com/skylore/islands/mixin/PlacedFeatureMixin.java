@@ -32,7 +32,7 @@ public abstract class PlacedFeatureMixin {
 
     /**
      * {@link #skylore$offBodies} bits: looked up, kept off volcano cones, kept off shattered and geode bodies, kept off
-     * frozen rims, kept off rooted canopies, kept off rooted trees' whole reach.
+     * frozen rims, kept off rooted canopies and mesa canyons, kept off rooted trees' whole reach.
      */
     @Unique
     private static final byte SKYLORE$LOOKED_UP = 1;
@@ -70,9 +70,9 @@ public abstract class PlacedFeatureMixin {
     /**
      * Surface lava lakes and geodes whose final position lies on a volcano's body are dropped there, and springs, lava
      * lakes and geodes on a shattered or geode island's body, ice spikes on a frozen island's rim, trees and vegetation
-     * near the top under a rooted island's canopy, and springs and lakes anywhere in its reach; every other placed
-     * feature pays one byte read. The wrap sees the
-     * positions after every placement modifier has run. Springs and the rest kept off typed islands look positions up
+     * near the top under a rooted island's canopy and in a mesa's canyon, and springs and lakes anywhere in a rooted
+     * island's reach; every other placed feature pays one byte read. The wrap sees the positions after every placement
+     * modifier has run. Springs and the rest kept off typed islands look positions up
      * only in chunks near such an island.
      */
     @WrapOperation(method = "placeWithContext",
@@ -109,7 +109,7 @@ public abstract class PlacedFeatureMixin {
                     int near = IslandType.typesNearChunk(origin.getX() >> 4, origin.getZ() >> 4);
                     typed &= (near & IslandType.LISTED_OFF_TYPES) != 0;
                     rim &= (near & 1 << IslandType.FROZEN) != 0;
-                    canopy &= (near & 1 << IslandType.ROOTED) != 0;
+                    canopy &= (near & IslandType.TREE_FREE_TYPES) != 0;
                     tree &= (near & 1 << IslandType.ROOTED) != 0;
                 }
                 if (cone || typed || rim || canopy || tree) {
@@ -121,7 +121,8 @@ public abstract class PlacedFeatureMixin {
                     positions = positions.filter(p -> !(offCone && Volcano.onBodyAt(p.getX(), p.getZ()))
                             && !(offTyped && IslandType.keepsListedFeaturesOff(IslandType.bodyTypeAt(p.getX(), p.getZ())))
                             && !(offRim && IslandType.frozenRimAt(p.getX(), p.getZ()))
-                            && !(offCanopy && IslandType.underCanopyAt(p.getX(), p.getY(), p.getZ()))
+                            && !(offCanopy && (IslandType.underCanopyAt(p.getX(), p.getY(), p.getZ())
+                                    || IslandType.treelessAt(p.getX(), p.getZ())))
                             && !(offTree && IslandType.underCanopyAt(p.getX(), p.getZ())));
                 }
             }

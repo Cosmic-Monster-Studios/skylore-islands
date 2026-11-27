@@ -10,6 +10,7 @@ import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.IslandType;
+import com.skylore.islands.worldgen.MesaIsland;
 import com.skylore.islands.worldgen.RootedIsland;
 import com.skylore.islands.worldgen.SkyCaches;
 import com.skylore.islands.worldgen.Volcano;
@@ -189,7 +190,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
 
     /** Bit {@code 1 << type} for each type whose islands this feature decorates here. */
     private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL | 1 << IslandType.ROOTED
-            | 1 << IslandType.CASCADE;
+            | 1 << IslandType.CASCADE | 1 << IslandType.MESA;
 
     /**
      * The decoration of the typed islands reaching this chunk, each by its own type. Nothing to do, after one compare,
@@ -208,6 +209,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 case IslandType.FOSSIL -> placeFossil(level, l, chunkX, chunkZ);
                 case IslandType.ROOTED -> placeRooted(level, l, chunkX, chunkZ);
                 case IslandType.CASCADE -> placeCascade(level, l, chunkX, chunkZ);
+                case IslandType.MESA -> placeMesa(level, l, chunkX, chunkZ);
                 default -> false;
             };
         }
@@ -396,6 +398,26 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             placed = true;
         }
         return placed;
+    }
+
+    /**
+     * A mesa's cache, on the floor of the bay halfway up its canyon, when this chunk holds it. The bay is open to the
+     * sky, so a plant or snow layer may stand on the floor: a plant is cleared first (taking a double plant's other half
+     * with it), a snow layer the cache takes itself, and anything else (fluid, another mod's block) leaves the cache out.
+     */
+    private static boolean placeMesa(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int chunkX,
+            int chunkZ) {
+        int[] cache = MesaIsland.bayFloor(l);
+        if (cache[0] >> 4 != chunkX || cache[2] >> 4 != chunkZ) {
+            return false;
+        }
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(cache[0], cache[1] + 1, cache[2]);
+        BlockState there = level.getBlockState(pos);
+        if (!there.isAir() && !there.is(Blocks.SNOW) && RootedIsland.treeReplaces(there)) {
+            replacePlant(level, pos, there, Blocks.AIR.defaultBlockState());
+        }
+        SkyCaches.placeOpen(level, l, cache[0], cache[1], cache[2], SkyCaches.KIND_MESA, SkyCaches.MESA_CACHE_LOOT);
+        return true;
     }
 
     /**
