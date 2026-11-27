@@ -191,6 +191,8 @@ public final class StormcapIsland {
          * curves in round a bay or a notch, which cuts one heading's reach far short of the next.
          */
         final float[] hornReach;
+        /** No heading's horn foot stands this far from the centre column or further. */
+        final double hornOut;
 
         Shape(IslandLayout l) {
             altitude = l.altitude;
@@ -224,6 +226,11 @@ public final class StormcapIsland {
                 int before = (down + 1) % HEADINGS;
                 hornReach[down] = (float) Math.min(hornReach[down], hornReach[before] * REACH_TURN);
             }
+            double longest = 0.0;
+            for (float f : hornReach) {
+                longest = Math.max(longest, f);
+            }
+            hornOut = Math.max(HORN_NORM * longest, LEVEL_R + MIN_FLANK);
             long k = mix(hash ^ 0x6A09E667F3BCC908L);
             spireH = SPIKE_MIN + (int) Math.floorMod(k, (long) (SPIKE_MAX - SPIKE_MIN + 1));
             plusRows = plusRows(spireH);
@@ -307,7 +314,7 @@ public final class StormcapIsland {
 
         /** About how many bytes the shape holds: its fields, the box, the sites and the reaches. */
         long retainedBytes() {
-            return 16 + 4L * 7 + 8L + 16 + 4L * box.length + 16 + 4L * sites.length + 32 + 4L * reach.length
+            return 16 + 4L * 7 + 8L * 2 + 16 + 4L * box.length + 16 + 4L * sites.length + 32 + 4L * reach.length
                     + 4L * hornReach.length;
         }
     }
@@ -388,11 +395,32 @@ public final class StormcapIsland {
         if (r <= LEVEL_R) {
             return 1.0;
         }
+        // Past every heading's foot, the outer half of the island, without reading the heading.
+        if (r >= s.hornOut) {
+            return 0.0;
+        }
+        return hornAlong(s, dx, dz, r);
+    }
+
+    /** {@link #horn} past the level top, column (dx, dz) from the centre column, r blocks from it, from its heading. */
+    private static double hornAlong(Shape s, int dx, int dz, double r) {
         double foot = Math.max(HORN_NORM * reachAt(s.hornReach, dx, dz), LEVEL_R + MIN_FLANK);
         if (r >= foot) {
             return 0.0;
         }
         return Math.pow(1.0 - (r - LEVEL_R) / (foot - LEVEL_R), HORN_POW);
+    }
+
+    /** The horn's share at column (x, z) of {@code l} (see {@link #horn}). */
+    static double hornShare(IslandLayout l, int x, int z) {
+        return horn(shape(l), x, z);
+    }
+
+    /** {@link #hornShare} read from the heading on every column past the level top, for comparison (test hook). */
+    static double hornShareAlong(IslandLayout l, int x, int z) {
+        Shape s = shape(l);
+        double r = Math.hypot(x - s.cx, z - s.cz);
+        return r <= LEVEL_R ? 1.0 : hornAlong(s, x - s.cx, z - s.cz, r);
     }
 
     /** The top at column (x, z) over plain top {@code plain}: drawn up to the level top. */
@@ -607,9 +635,13 @@ public final class StormcapIsland {
 
     // ---- paint -----------------------------------------------------------------------------------------------
 
-    /** True on the scorched columns of stormcap {@code l}: block share under SCORCH_NORM, moved by noise. */
+    /**
+     * True on the scorched columns of stormcap {@code l}: block share under SCORCH_NORM, moved by noise, and every column
+     * the horn raises (where a short reach holds the horn's foot out at LEVEL_R + MIN_FLANK, past the scorch's edge).
+     */
     public static boolean scorchedAt(IslandLayout l, int x, int z) {
-        return scorched(blockShare(shape(l), x, z), x, z);
+        Shape s = shape(l);
+        return scorched(blockShare(s, x, z), x, z) || horn(s, x, z) > 0.0;
     }
 
     private static boolean scorched(double share, int x, int z) {
@@ -663,11 +695,13 @@ public final class StormcapIsland {
 
     /** The scorched column (x, z) of {@code l}, or null where it is not scorched. */
     public static Column scorchColumn(IslandLayout l, int x, int z) {
-        double share = blockShare(shape(l), x, z);
-        if (!scorched(share, x, z)) {
+        Shape s = shape(l);
+        double share = blockShare(s, x, z);
+        boolean horn = share < HORN_NORM || horn(s, x, z) > 0.0;
+        if (!horn && !scorched(share, x, z)) {
             return null;
         }
-        return new Column(l.cellHash, share < HORN_NORM);
+        return new Column(l.cellHash, horn);
     }
 
     /** The scorch's block at (x, y, z), {@code depth} under the top block, or null to leave it. */

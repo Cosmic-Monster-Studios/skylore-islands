@@ -56,10 +56,12 @@ class StormcapIslandTest {
     /**
      * The scorch covers block share under SCORCHED_INSIDE and nothing past BARE_OUTSIDE (0.55 moved 0.05 either way). The
      * kept reaches are joined straight between headings, a chord a little inside a bulging outline, so the edge can come
-     * in a hair under 0.5 (one column of about 1.2 million at 0.497 on the sample).
+     * in a hair under 0.5 (one column of about 1.2 million at 0.497 on the sample). Where a reach is short the horn's
+     * foot stands at least 13.5 blocks out, and the ground it raises is scorched too: a little past 0.6 on such a
+     * heading (one column at 0.610).
      */
     private static final double SCORCHED_INSIDE = 0.49;
-    private static final double BARE_OUTSIDE = 0.6;
+    private static final double BARE_OUTSIDE = 0.62;
     /** A notch: lines out NOTCH_TURN either side of a column leave the body more than NOTCH_GAP apart. */
     private static final double NOTCH_TURN = Math.toRadians(1.5);
     private static final double NOTCH_GAP = 0.25;
@@ -67,6 +69,12 @@ class StormcapIslandTest {
     private static final long SEEN_SEED = 20261126L;
     private static final int SEEN_X = 2767;
     private static final int SEEN_Z = -5418;
+    /** The seen island's scorch after the fix: every heading this share of the way out, north and south these far. */
+    private static final double SEEN_LEAST = 0.45;
+    private static final double SEEN_MOST = 0.65;
+    private static final double SEEN_NORTH = 83.5;
+    private static final double SEEN_SOUTH = 37.0;
+    private static final double SEEN_SLACK = 3.0;
 
     private static final Set<Block> SCORCH = Set.of(Blocks.BASALT, Blocks.BLACKSTONE, Blocks.TUFF, Blocks.GRAVEL,
             Blocks.COARSE_DIRT);
@@ -777,8 +785,9 @@ class StormcapIslandTest {
 
     /**
      * The stormcap seen in game (seed SEEN_SEED, peak at SEEN_X, SEEN_Z) had its scorch reach 105 blocks north of the
-     * peak and 31 south, normDist putting the peak near one end: now the north and south reaches are each LEAST_REACH
-     * to MOST_REACH of the way to the edge, and the scorch covers LEAST_SHARE to MOST_SHARE of the body.
+     * peak and 31 south, 0.44 to 0.80 of the way to the edge over the headings, normDist putting the peak near one end.
+     * Now every heading's reach is SEEN_LEAST to SEEN_MOST of the way out, north and south within SEEN_SLACK blocks of
+     * SEEN_NORTH and SEEN_SOUTH, and the scorch covers LEAST_SHARE to MOST_SHARE of the body.
      */
     @Test
     void seenStormcapScorchedEvenly() {
@@ -792,15 +801,71 @@ class StormcapIslandTest {
             double[] north = alongHeading(l, -Math.PI / 2.0);
             double[] south = alongHeading(l, Math.PI / 2.0);
             int share = scorchedShare(l);
-            System.out.printf("seen stormcap: scorched %d%%, north %.1f of %.1f, south %.1f of %.1f%n", share, north[1],
-                    north[0], south[1], south[0]);
-            assertTrue(share >= LEAST_SHARE && share <= MOST_SHARE, "scorched " + share + "%");
-            for (double[] e : new double[][] {north, south}) {
-                assertTrue(e[1] / e[0] >= LEAST_REACH && e[1] / e[0] <= MOST_REACH, "reach " + e[1] + " of " + e[0]);
+            double lo = 1.0;
+            double hi = 0.0;
+            for (int a = 0; a < HEADINGS; a++) {
+                double[] e = alongHeading(l, a * 2.0 * Math.PI / HEADINGS);
+                lo = Math.min(lo, e[1] / e[0]);
+                hi = Math.max(hi, e[1] / e[0]);
             }
+            System.out.printf("seen stormcap: scorched %d%%, north %.1f of %.1f, south %.1f of %.1f, headings %.2f to "
+                    + "%.2f%n", share, north[1], north[0], south[1], south[0], lo, hi);
+            assertTrue(share >= LEAST_SHARE && share <= MOST_SHARE, "scorched " + share + "%");
+            assertTrue(lo >= SEEN_LEAST && hi <= SEEN_MOST, "headings " + lo + " to " + hi);
+            assertEquals(SEEN_NORTH, north[1], SEEN_SLACK, "north reach");
+            assertEquals(SEEN_SOUTH, south[1], SEEN_SLACK, "south reach");
         } finally {
             TerrainProbe.useSeed(TerrainProbe.SEED);
         }
+    }
+
+    /**
+     * Every body column whose designed top the horn lifts more than a block over the plain top is scorched, kept free
+     * of trees and painted the horn's depth, on every stormcap.
+     */
+    @Test
+    void raisedGroundIsScorched() {
+        Misses m = new Misses();
+        int[] raised = new int[1];
+        for (IslandLayout l : stormcaps()) {
+            forBody(l, 2, (x, z) -> {
+                double n = normDist(l, x, z);
+                double plain = SpireIsland.plainTopAt(l, x, z);
+                double top = StormcapIsland.top(l, Math.cos(Math.min(1.0, n) * (Math.PI / 2.0)),
+                        IslandVolume.surfaceNoise2D(x, z), IslandSurface.topSurfaceNoise(x, z), x, z);
+                if (top - plain <= 1.0 || !own(l, x, z)) {
+                    return;
+                }
+                raised[0]++;
+                String at = " at " + x + "," + z + " lifted " + Math.round(top - plain) + " on " + who(l);
+                m.check(StormcapIsland.scorchedAt(l, x, z), "raised ground unscorched" + at);
+                m.check(IslandType.treelessAt(x, z), "trees allowed on raised ground" + at);
+                StormcapIsland.Column c = StormcapIsland.scorchColumn(l, x, z);
+                m.check(c != null && c.layers() == StormcapIsland.HORN_LAYERS, "raised ground painted "
+                        + (c == null ? 0 : c.layers()) + " deep" + at);
+            });
+        }
+        System.out.println("stormcap raised columns " + raised[0]);
+        m.assertNone();
+    }
+
+    /**
+     * The horn skips reading the column's heading past the farthest foot on the island, and comes out the same: its
+     * share equals the share read from the heading on every body column of every stormcap.
+     */
+    @Test
+    void hornSameWithoutTheHeadingOutside() {
+        long[] n = new long[2];
+        for (IslandLayout l : stormcaps()) {
+            forBody(l, 1, (x, z) -> {
+                double fast = StormcapIsland.hornShare(l, x, z);
+                double full = StormcapIsland.hornShareAlong(l, x, z);
+                assertEquals(full, fast, 0.0, "horn at " + x + "," + z + " on " + who(l));
+                n[0]++;
+                n[1] += full > 0.0 ? 1 : 0;
+            });
+        }
+        System.out.println("stormcap horn compared on " + n[0] + " columns, " + n[1] + " raised");
     }
 
     /** Carvers stay out of the rock under the spire, the 9 by 9 columns from 16 under the foot up, and may cut deeper. */
