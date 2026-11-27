@@ -48,6 +48,8 @@ class MesaIslandTest {
     private static final int EDGE_ROUNDING = 1;
     /** Blocks the corner between the wall and the cap's underside may fill in at OVERHANG - 3 in. */
     private static final int ROOF_FILLET = 2;
+    /** The rim shell reaches this far past the outline, plus its clearance round what else stands there. */
+    private static final int SHELL_REACH = 8;
     /** Beside the path within this far of the bay's edge the floor ramps between the canyon's and the bay's. */
     private static final double BAY_JUNCTION = 5.0;
     /** Rim points where the outline turns more than this over half a step to the next are left out: tips of lobes. */
@@ -318,6 +320,13 @@ class MesaIslandTest {
             for (int k : new int[] {2, MesaIsland.OVERHANG - 3, MesaIsland.OVERHANG + 2}) {
                 int[] at = r.in(k);
                 ours &= Math.abs(MesaIsland.inDist(l, at[0], at[1]) - (k + 0.5)) <= NORMAL_SLACK;
+            }
+            // Where something else stands just past the outline (a satellite, an islet, a bridge, another island) the
+            // shell stays off and the edge is the plain one against it.
+            for (int k = 1; k <= SHELL_REACH && ours; k++) {
+                int[] at = r.in(-k);
+                ours = normDist(l, at[0], at[1]) < 1.0
+                        || com.skylore.islands.worldgen.IslandLayout.layoutContaining(at[0], at[1]) == null;
             }
             for (int side = -1; side <= 1; side += 2) {
                 Rim n = rim(l, (p + side * 0.5) * 2.0 * Math.PI / RIM_POINTS);
@@ -1033,6 +1042,79 @@ class MesaIslandTest {
         }
         System.out.println("mesa bridges: " + seen);
         m.check(bridges >= 3, "bridged mesas " + bridges);
+        m.assertNone();
+    }
+
+    /**
+     * The rim shell holds no rock and changes nothing that stands on another island's columns, a satellite's, an
+     * islet's or a bridge's: within its reach past every mesa's outline, the blocks of every column something else
+     * stands on are the same with the shell as without it. Such columns are rare at the usual chance, so here every
+     * island the other types leave eligible is a mesa.
+     */
+    @Test
+    void shellLeavesNeighboursAlone() {
+        Misses m = new Misses();
+        SkyloreConfig.setIslandTypeChanceOverride(IslandType.MESA, 1);
+        // Columns past a mesa's outline, in the shell's reach, that something else stands on, with the mesa.
+        List<int[]> columns = new ArrayList<>();
+        List<IslandLayout> owners = new ArrayList<>();
+        Set<String> places = new HashSet<>();
+        for (int cx = -HALF / 2; cx < HALF / 2; cx++) {
+            for (int cz = -HALF / 2; cz < HALF / 2; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l == null || l.archetype < 0 || !IslandType.isMesa(l)) {
+                    continue;
+                }
+                long[] c = centre(l);
+                int reach = (int) (l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 40;
+                for (int x = (int) c[0] - reach; x <= c[0] + reach; x += 2) {
+                    for (int z = (int) c[1] - reach; z <= c[1] + reach; z += 2) {
+                        double in = MesaIsland.inDist(l, x, z);
+                        if (in > 0.0 || in <= -4.0 || normDist(l, x, z) < 1.0) {
+                            continue;
+                        }
+                        IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                        if (at == null) {
+                            continue;
+                        }
+                        columns.add(new int[] {x, z});
+                        owners.add(l);
+                        places.add(l.cellX + "," + l.cellZ + ">" + at.cellX + "," + at.cellZ);
+                    }
+                }
+            }
+        }
+        m.check(places.size() >= 5, "places " + places);
+        boolean[][] with = new boolean[columns.size()][];
+        for (int pass = 0; pass < 2; pass++) {
+            MesaIsland.shellsOff = pass == 1;
+            // A config change drops the cached columns, so the terrain is worked out again with or without the shell.
+            SkyloreConfig.setIslandTypeChanceOverride(IslandType.MESA, 1);
+            try {
+                for (int i = 0; i < columns.size(); i++) {
+                    IslandLayout l = owners.get(i);
+                    int lo = l.altitude - 40;
+                    int hi = l.altitude + MesaIsland.plateau(l) + 20;
+                    int x = columns.get(i)[0];
+                    int z = columns.get(i)[1];
+                    if (pass == 0) {
+                        with[i] = new boolean[hi - lo + 1];
+                    }
+                    for (int y = lo; y <= hi; y++) {
+                        boolean solid = TerrainProbe.solid(x, y, z);
+                        if (pass == 0) {
+                            with[i][y - lo] = solid;
+                        } else {
+                            m.check(with[i][y - lo] == solid, (solid ? "rock taken" : "rock added") + " by the shell at "
+                                    + x + "," + y + "," + z + " past " + who(l));
+                        }
+                    }
+                }
+            } finally {
+                MesaIsland.shellsOff = false;
+            }
+        }
+        System.out.println("mesa shell neighbours: " + columns.size() + " columns, " + places.size() + " places");
         m.assertNone();
     }
 

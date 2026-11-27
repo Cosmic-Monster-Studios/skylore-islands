@@ -170,7 +170,7 @@ public final class IslandVolume {
                     } else if (type == IslandType.CASCADE) {
                         CascadeIsland.shapeColumn(contrib, layout, x, z);
                     } else if (type == IslandType.MESA) {
-                        MesaIsland.shapeColumn(contrib, layout, x, z);
+                        MesaIsland.shapeColumn(contrib, layout, x, z, nearby, nearbyCount);
                     }
                 }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
@@ -178,8 +178,9 @@ public final class IslandVolume {
                 contrib.bowlDeep4 = layout.archetype == 4 && normDist < 0.72;
                 contrib.bowlRim1 = layout.archetype == 1 && normDist >= 0.42 && normDist <= 0.58;
             } else if (IslandType.of(layout) == IslandType.MESA) {
-                // Just past a mesa's outline: density shaped from 0 down to -1, so its cap and ledge keep their edge.
-                MesaIsland.shellColumn(contrib, layout, x, z);
+                // Just past a mesa's outline, where nothing else stands: density shaped from 0 down to -1, so its cap
+                // and ledge keep their edge.
+                MesaIsland.shellColumn(contrib, layout, x, z, nearby, nearbyCount);
             }
 
             if (contrib.onBody || contrib.satCount > 0 || contrib.shelfHoriz) {

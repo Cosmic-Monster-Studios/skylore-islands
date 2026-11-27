@@ -93,6 +93,13 @@ public final class MesaIsland {
      * five columns clear.
      */
     private static final double BESIDE = 0.5;
+    /**
+     * The shell stays off a column with anything but the mesa's own body this far round it: a block takes its density
+     * from the corners up to a corner's width away, less a block for the nearest column on either side.
+     */
+    private static final int SHELL_CLEAR = 3;
+    /** The warp moves points at most this many times further apart than their columns, for the look-ahead above. */
+    private static final double WARP_STRETCH = 3.0;
     /** The interpolated top stands up to a block or so over the designed one. */
     private static final int TOP_MARGIN = 2;
     /** Paint leaves this many layers of the top as the surface laid them. */
@@ -590,6 +597,9 @@ public final class MesaIsland {
         return s;
     }
 
+    /** True leaves every mesa without its rim shell, for comparing the terrain without it (test hook). */
+    static volatile boolean shellsOff;
+
     /** Drops the shared shapes, so the next ask works them out again (test hook). */
     static void forgetShapes() {
         SHARED.forget();
@@ -703,7 +713,8 @@ public final class MesaIsland {
      * reaches at least LEDGE_BELLY down, so the ledge is a slab. Columns near the walls carry no noise, and those the
      * walls' cuts reach carry {@link Notches}, the top taken at the plateau so the cut is asked all the way up.
      */
-    static void shapeColumn(IslandVolume.ColumnContrib c, IslandLayout l, int x, int z) {
+    static void shapeColumn(IslandVolume.ColumnContrib c, IslandLayout l, int x, int z, IslandLayout[] nearby,
+            int nearbyCount) {
         Shape s = shape(l);
         Place p = new Place(s, x, z);
         c.deepRamp = 1.0;
@@ -716,7 +727,10 @@ public final class MesaIsland {
         } else {
             c.maxBottom = Math.max(c.maxBottom, c.bottomBase + IslandVolume.DETAIL_NOISE * c.smoothHoriz);
         }
-        notches(c, s, p, false);
+        // The outline's factor only pairs with a shell: where something else stands too near for one past the outline,
+        // the column keeps the plain edge against what is there.
+        boolean shaped = p.in < SOFT && clearOfOthers(l, x, z, nearby, nearbyCount, SHELL_CLEAR + (int) SOFT, 2);
+        notches(c, s, p, false, shaped);
     }
 
     /**
@@ -724,12 +738,16 @@ public final class MesaIsland {
      * the shape it would have on the body times its distance out (see {@link Notches}), never over 0, where it would
      * otherwise be a flat -1. Interpolated against it, the cap's edge and the ledge's stand at the outline instead of
      * rounding back by up to a corner's width. Returns false, leaving the contribution as it was, for columns further
-     * out.
+     * out, and where anything else stands near enough for the shell to reach its blocks (see {@link #clearOfOthers}).
      */
-    static boolean shellColumn(IslandVolume.ColumnContrib c, IslandLayout l, int x, int z) {
+    static boolean shellColumn(IslandVolume.ColumnContrib c, IslandLayout l, int x, int z, IslandLayout[] nearby,
+            int nearbyCount) {
+        if (shellsOff) {
+            return false;
+        }
         Shape s = shape(l);
         Place p = new Place(s, x, z);
-        if (p.in <= -SOFT) {
+        if (p.in <= -SOFT || !clearOfOthers(l, x, z, nearby, nearbyCount, SHELL_CLEAR, 1)) {
             return false;
         }
         c.onBody = true;
@@ -739,12 +757,97 @@ public final class MesaIsland {
         c.maxBottom = LEDGE_BELLY;
         c.deepRamp = 1.0;
         c.setNoiseScale(0.0);
-        notches(c, s, p, true);
+        notches(c, s, p, true, true);
         return true;
     }
 
-    /** Gives column {@code p} its {@link Notches} when a wall's cut or the outline reaches it; {@code off} past it. */
-    private static void notches(IslandVolume.ColumnContrib c, Shape s, Place p, boolean off) {
+    /**
+     * True when nothing but mesa {@code l}'s own body stands on or near column (x, z): no other island's body, no
+     * satellite, islet or rim ledge (the mesa's own included) and no land bridge, on the columns up to {@code reach}
+     * blocks round it, every {@code stride} blocks. The terrain interpolates every block from the density corners up to
+     * a corner's width round it, so a shell on a corner next to another's rock would lift that rock's edge, raised from
+     * -1 towards 0.
+     */
+    private static boolean clearOfOthers(IslandLayout l, int x, int z, IslandLayout[] nearby, int nearbyCount,
+            int reach, int stride) {
+        // Only the islands and bridges that could reach so far round the column are looked at, point by point.
+        double cwx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
+        double cwz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
+        double slack = reach * WARP_STRETCH + 1.0;
+        IslandLayout[] near = new IslandLayout[nearbyCount];
+        int n = 0;
+        int[] bridges = new int[0];
+        for (int i = 0; i < nearbyCount; i++) {
+            IslandLayout o = nearby[i];
+            double far = com.skylore.islands.worldgen.IslandLayout.layoutSkipRadius(o) + slack;
+            if (Math.hypot(cwx - o.centerX, cwz - o.centerZ) < far) {
+                near[n++] = o;
+            }
+            for (int j = i + 1; j < nearbyCount; j++) {
+                if (com.skylore.islands.worldgen.IslandLayout.isLandBridge(o, nearby[j])
+                        && com.skylore.islands.worldgen.IslandLayout.distanceToSegment(cwx, cwz, o.centerX, o.centerZ,
+                        nearby[j].centerX, nearby[j].centerZ)
+                        < com.skylore.islands.worldgen.IslandLayout.LAND_BRIDGE_HALF_WIDTH + slack) {
+                    bridges = java.util.Arrays.copyOf(bridges, bridges.length + 2);
+                    bridges[bridges.length - 2] = i;
+                    bridges[bridges.length - 1] = j;
+                }
+            }
+        }
+        for (int dx = -reach; dx <= reach; dx += stride) {
+            for (int dz = -reach; dz <= reach; dz += stride) {
+                int px = x + dx;
+                int pz = z + dz;
+                double wx = px + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(px, pz);
+                double wz = pz + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(px, pz);
+                for (int i = 0; i < n; i++) {
+                    IslandLayout o = near[i];
+                    boolean own = o.cellX == l.cellX && o.cellZ == l.cellZ;
+                    if (own ? onOwnExtra(l, px, pz, wx, wz)
+                            : com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(o, px, pz, wx, wz)) {
+                        return false;
+                    }
+                }
+                for (int b = 0; b < bridges.length; b += 2) {
+                    if (com.skylore.islands.worldgen.IslandLayout.onLandBridge(wx, wz, nearby[bridges[b]],
+                            nearby[bridges[b + 1]])) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    /** True on mesa {@code l}'s own satellites, islets or rim ledges at column (x, z), warped (wx, wz). */
+    private static boolean onOwnExtra(IslandLayout l, int x, int z, double wx, double wz) {
+        if (com.skylore.islands.worldgen.IslandLayout.onIslet(l, wx, wz)) {
+            return true;
+        }
+        double dx = wx - l.centerX;
+        double dz = wz - l.centerZ;
+        if (IslandFeatures.onWaterfallLedge(l, x, z, dx * dx + dz * dz)) {
+            return true;
+        }
+        if (!com.skylore.islands.worldgen.IslandLayout.hasSatellites(l)) {
+            return false;
+        }
+        double[] sats = l.satellites;
+        for (int o = 0; o < sats.length; o += com.skylore.islands.worldgen.IslandLayout.SATELLITE_STRIDE) {
+            double sx = wx - sats[o];
+            double sz = wz - sats[o + 1];
+            if (sx * sx + sz * sz < sats[o + 2] * sats[o + 2]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Gives column {@code p} its {@link Notches} when a wall's cut or the outline reaches it; {@code off} past it, and
+     * {@code shaped} where it takes the outline's factor.
+     */
+    private static void notches(IslandVolume.ColumnContrib c, Shape s, Place p, boolean off, boolean shaped) {
         double canyonEdge = p.canyonEdge(s);
         double bayEdge = p.bay - s.bayR;
         boolean ring = p.in < OVERHANG + SOFT;
@@ -764,7 +867,7 @@ public final class MesaIsland {
         double open = canyon || bay ? Math.min(sideC, sideB) : Double.NaN;
         double floor = intoBay ? s.bayFloorDy + PLANE : s.floorPlane(t);
         // Past the outline the shell's factor is never over 0, on the body never under it, whatever the trace says.
-        double rim = p.in >= SOFT ? Double.NaN
+        double rim = p.in >= SOFT || !shaped ? Double.NaN
                 : off ? Math.max(-SOFT, Math.min(0.0, p.in)) / SOFT : Math.max(0.0, p.in) / SOFT;
         c.chamber = new Notches(top, rim,
                 ring ? side(p.in - OVERHANG) : Double.NaN, LEDGE_DY - 1 + PLANE, capUnder(s, p.in), open, floor);
