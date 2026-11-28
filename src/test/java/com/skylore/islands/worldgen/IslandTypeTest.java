@@ -745,7 +745,10 @@ class IslandTypeTest {
                 IslandType.PADDY, IslandType.ATOLL, IslandType.CHAINED}) {
             assertTrue(IslandType.keepsListedFeaturesOff(type), IslandType.name(type));
         }
-        assertFalse(IslandType.keepsListedFeaturesOff(IslandType.ROOTED));
+        // The check reads LISTED_OFF_TYPES itself, so the types left out are spelled out here as well.
+        for (int type : new int[] {IslandType.NONE, IslandType.SPIRE, IslandType.FROZEN, IslandType.ROOTED}) {
+            assertFalse(IslandType.keepsListedFeaturesOff(type), IslandType.name(type));
+        }
         int mask = 0;
         for (int type = IslandType.NONE; type <= IslandType.LAST; type++) {
             mask |= IslandType.keepsListedFeaturesOff(type) ? 1 << type : 0;
@@ -840,6 +843,7 @@ class IslandTypeTest {
         int probesMissed = 0;
         int probesMissedColumns = 0;
         int probesMissedVoid = 0;
+        int bridgeColumns = 0;
         for (int type : new int[] {IslandType.MESA, IslandType.TOADSTOOL, IslandType.CASCADE, IslandType.ROOTED,
                 IslandType.FROZEN}) {
             for (IslandLayout l : spread(type, 10)) {
@@ -855,7 +859,15 @@ class IslandTypeTest {
                         int typedColumns = 0;
                         for (int x = cx * 16; x < cx * 16 + 16; x++) {
                             for (int z = cz * 16; z < cz * 16 + 16; z++) {
-                                typedColumns += typedAt(x, z) ? 1 : 0;
+                                if (typedAt(x, z)) {
+                                    typedColumns++;
+                                    // Off the island's body, satellites and islets: a land bridge's column.
+                                    IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                                    double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
+                                    double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
+                                    bridgeColumns += com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(at,
+                                            x, z, wx, wz) ? 0 : 1;
+                                }
                             }
                         }
                         boolean gate = IslandTypeSurface.mayHoldTypedColumn(cx, cz);
@@ -882,10 +894,59 @@ class IslandTypeTest {
         }
         System.out.println("PAINT GATE chunks " + chunks + " typed " + typedChunks + " passed with no typed column "
                 + passedEmpty + " missed by five probes " + probesMissed + " (" + probesMissedColumns + " columns, "
-                + probesMissedVoid + " of the chunks stamped void)");
+                + probesMissedVoid + " of the chunks stamped void); typed bridge columns " + bridgeColumns);
         assertTrue(typedChunks > 1000, "typed chunks " + typedChunks);
         // The gate stays tight: chunks it lets through with nothing to paint stay well under those with something.
         assertTrue(passedEmpty * 3 < typedChunks, "passed with no typed column " + passedEmpty);
+        // Land bridges are rare, so the bridges' own columns are walked again with every island the other types leave
+        // eligible a toadstool: every chunk along a bridge with a typed bridge column passes.
+        SkyloreConfig.setIslandTypeChanceOverride(IslandType.TOADSTOOL, 1);
+        int bridges = 0;
+        int bridgeChunks = 0;
+        int onBridges = 0;
+        for (IslandLayout a : regularLayouts()) {
+            for (int[] d : new int[][] {{1, 0}, {0, 1}, {1, 1}, {1, -1}}) {
+                IslandLayout b = TerrainProbe.layoutOfCell(a.cellX + d[0], a.cellZ + d[1]);
+                if (b == null || b.archetype < 0 || !com.skylore.islands.worldgen.IslandLayout.isLandBridge(a, b)
+                        || IslandType.of(a) == IslandType.NONE && IslandType.of(b) == IslandType.NONE) {
+                    continue;
+                }
+                bridges++;
+                Set<Long> along = new HashSet<>();
+                double len = Math.hypot(b.centerX - a.centerX, b.centerZ - a.centerZ);
+                for (double t = 0; t <= len; t += 4.0) {
+                    long[] p = com.skylore.islands.worldgen.IslandLayout.unwarp(
+                            a.centerX + (b.centerX - a.centerX) * t / len, a.centerZ + (b.centerZ - a.centerZ) * t / len);
+                    along.add(((long) Math.floorDiv((int) p[0], 16) << 32) ^ (Math.floorDiv((int) p[1], 16) & 0xFFFFFFFFL));
+                }
+                for (long key : along) {
+                    int cx = (int) (key >> 32);
+                    int cz = (int) key;
+                    int onChunk = 0;
+                    for (int x = cx * 16; x < cx * 16 + 16; x++) {
+                        for (int z = cz * 16; z < cz * 16 + 16; z++) {
+                            IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                            if (at == null || IslandType.of(at) == IslandType.NONE) {
+                                continue;
+                            }
+                            double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
+                            double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
+                            onChunk += com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(at, x, z,
+                                    wx, wz) ? 0 : 1;
+                        }
+                    }
+                    if (onChunk > 0) {
+                        bridgeChunks++;
+                        onBridges += onChunk;
+                        assertTrue(IslandTypeSurface.mayHoldTypedColumn(cx, cz), "chunk " + cx + "," + cz + " with "
+                                + onChunk + " typed bridge columns skipped");
+                    }
+                }
+            }
+        }
+        System.out.println("PAINT GATE bridges with a typed end " + bridges + ", chunks with typed bridge columns "
+                + bridgeChunks + " (" + onBridges + " columns)");
+        assertTrue(onBridges > 100, "typed bridge columns " + onBridges);
     }
 
     /**
