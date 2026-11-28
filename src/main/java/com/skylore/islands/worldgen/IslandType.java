@@ -179,8 +179,9 @@ public final class IslandType {
      * Placed features kept off shattered, geode, capsized, honeycomb, fossil, cascade, mesa, toadstool, stormcap,
      * archway, cenote, paddy, atoll and chained bodies: springs and lava lakes would pour into cracks, chambers, tunnels,
      * canyons, gaps, pits, terraces and holes or run off a slope, cliff or thin cap, and a vanilla geode would hollow the
-     * shell. Besides these, any placed feature whose path names a spring or a geode (other mods' springs and geodes
-     * included, such as Spectrum's topaz geode) is kept off too.
+     * shell. Besides these, any placed feature whose path names a spring, a geode or a pool (other mods' included, such
+     * as Spectrum's topaz geode and fisharecool's surface mining pool, whose fluid would sit on a terrace, in a lagoon
+     * or where a type's own decoration then cannot place) is kept off too.
      */
     private static final java.util.Set<String> OFF_BROKEN_BODY = java.util.Set.of(
             "minecraft:spring_water",
@@ -275,7 +276,8 @@ public final class IslandType {
             return false;
         }
         String path = id.getPath();
-        return OFF_BROKEN_BODY.contains(id.toString()) || path.contains("spring") || path.contains("geode");
+        return OFF_BROKEN_BODY.contains(id.toString()) || path.contains("spring") || path.contains("geode")
+                || path.contains("pool");
     }
 
     /** Bit {@code 1 << type} for each type {@link #keepsListedFeaturesOff}. */

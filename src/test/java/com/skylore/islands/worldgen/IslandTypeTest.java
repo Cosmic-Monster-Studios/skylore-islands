@@ -754,6 +754,11 @@ class IslandTypeTest {
             mask |= IslandType.keepsListedFeaturesOff(type) ? 1 << type : 0;
         }
         assertEquals(mask, IslandType.LISTED_OFF_TYPES);
+        // Other mods' fluid pools are listed by their path, beside springs and geodes; an unrelated feature is not.
+        assertTrue(IslandType.listedOffBody(
+                net.minecraft.resources.ResourceLocation.parse("fisharecool:surface_mining_pool")));
+        assertFalse(IslandType.listedOffBody(
+                net.minecraft.resources.ResourceLocation.parse("minecraft:patch_waterlily")));
     }
 
     /**
