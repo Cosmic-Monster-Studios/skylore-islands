@@ -285,14 +285,24 @@ public class SkyloreConfig {
      */
     private static int[] testOverride;
 
-    /** TEST ONLY: see {@link #testOverride}. */
+    /**
+     * TEST ONLY: see {@link #testOverride}. A change counts as a config change, so answers kept under the last values
+     * are worked out again.
+     */
     public static void setTestOverride(int cellSize, int minAltitude, int maxAltitude, int minRadius, int maxRadius) {
-        testOverride = new int[] {cellSize, minAltitude, maxAltitude, minRadius, maxRadius};
+        int[] values = {cellSize, minAltitude, maxAltitude, minRadius, maxRadius};
+        if (!java.util.Arrays.equals(values, testOverride)) {
+            testOverride = values;
+            configChanged();
+        }
     }
 
-    /** TEST ONLY: see {@link #testOverride}. */
+    /** TEST ONLY: see {@link #testOverride}; a change counts as a config change, as in {@link #setTestOverride}. */
     public static void clearTestOverride() {
-        testOverride = null;
+        if (testOverride != null) {
+            testOverride = null;
+            configChanged();
+        }
     }
 
     public static int cellSize() {
