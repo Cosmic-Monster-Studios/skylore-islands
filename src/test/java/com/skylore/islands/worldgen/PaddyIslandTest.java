@@ -1368,7 +1368,7 @@ class PaddyIslandTest {
         }
     }
 
-    /** The kept shape stays small: the distance grid and short lists, no per-block arrays. */
+    /** The kept shape stays small (the distance grid and short lists, no per-block arrays), on the biggest ones too. */
     @Test
     void shapeStaysSmall() {
         long most = 0;
@@ -1391,9 +1391,16 @@ class PaddyIslandTest {
             total += took;
             most = Math.max(most, bytes);
         }
-        System.out.printf("paddy shapes: %d islands, mean build %.2f ms, worst %.2f ms, most kept %d bytes%n",
-                paddies().size(), total / 1e6 / paddies().size(), worst / 1e6, most);
-        assertTrue(most < 64 * 1024, "kept shape " + most + " bytes");
+        long largest = 0;
+        List<IslandLayout> big = AtollIslandTest.largestIslands(155, 160);
+        for (IslandLayout l : big) {
+            largest = Math.max(largest, new PaddyIsland.Shape(l).retainedBytes());
+        }
+        System.out.printf("paddy shapes: %d islands, mean build %.2f ms, worst %.2f ms, most kept %d bytes; %d of"
+                + " radius 155 to 160, most kept %d bytes%n", paddies().size(), total / 1e6 / paddies().size(),
+                worst / 1e6, most, big.size(), largest);
+        assertTrue(most < 64 * 1024 && largest < 64 * 1024, "kept shape " + most + " and " + largest + " bytes");
+        assertTrue(big.size() >= 10, "islands of radius 155 to 160 " + big.size());
         assertFalse(paddies().isEmpty());
     }
 

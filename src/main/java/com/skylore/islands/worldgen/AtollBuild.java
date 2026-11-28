@@ -30,6 +30,8 @@ final class AtollBuild {
     private static final int PICKLE_SPREAD = 7;
     static final int CORAL_MIN = 8;
     private static final int CORAL_SPREAD = 9;
+    /** A block holds at most PICKLE_CLUSTER sea pickles, as vanilla's does. */
+    private static final int PICKLE_CLUSTER = 4;
     /** Tries per life site; sites stay LIFE_APART apart and NOTCH_CLEAR columns off a notch's sides. */
     private static final int LIFE_TRIES = 60;
     private static final int LIFE_APART = 3;
@@ -162,9 +164,9 @@ final class AtollBuild {
         int face = share + Math.floorMod(onCorner - share + 2, DarkSpaceLights.CELL_H) - 2;
         double f = Math.floorMod(k * HEADINGS / 4, HEADINGS);
         int notchFrom = -(int) Math.round(crest[(int) f]);
-        long h = mix(hash + 0x9E3779B97F4A7C15L * (k + 1));
-        int drop = AtollIsland.DROP_MIN + (int) Math.floorMod(h, 11L);
-        int poolR = 5 + (int) ((h >>> 8) & 1);
+        long h = AtollIsland.mix(hash + 0x9E3779B97F4A7C15L * (k + 1));
+        int drop = AtollIsland.DROP_MIN + (int) Math.floorMod(h, (long) AtollIsland.DROP_SPREAD);
+        int poolR = AtollIsland.POOL_R_MIN + (int) ((h >>> 8) & 1);
         int poolY = s.lagoonY - drop;
         return new FallWorks(s.hx, s.hz, ax, az, face, notchFrom, face + 1 + poolR, poolR, s.lagoonY, poolY,
                 s.lagoonY - s.depth - WaterColumn.FLOOR_PATCH_DEPTH);
@@ -204,34 +206,47 @@ final class AtollBuild {
     }
 
     /**
-     * The life sites, SITE_STRIDE ints each: PICKLE_MIN or more sea pickles, then CORAL_MIN or more corals, each a
-     * block or a fan, on lagoon columns whose four sides are lagoon too, NOTCH_CLEAR off each notch and LIFE_APART
-     * apart, the block over the bed.
+     * The life sites, SITE_STRIDE ints each: PICKLE_MIN or more sea pickles shared out in clusters of 1 to 4 a block,
+     * then CORAL_MIN or more corals, each a block or a fan, on lagoon columns whose four sides are lagoon too,
+     * NOTCH_CLEAR off each notch and LIFE_APART apart, the block over the bed.
      */
     int[] life(AtollIsland.Shape s) {
-        SplittableRandom r = new SplittableRandom(mix(hash ^ 0x2545F4914F6CDD1DL));
+        SplittableRandom r = new SplittableRandom(AtollIsland.mix(hash ^ 0x2545F4914F6CDD1DL));
         int pickles = PICKLE_MIN + r.nextInt(PICKLE_SPREAD);
         int corals = CORAL_MIN + r.nextInt(CORAL_SPREAD);
         int[] out = new int[(pickles + corals) * AtollIsland.SITE_STRIDE];
         int n = 0;
         int y = s.lagoonY - s.depth + 1;
-        for (int i = 0; i < pickles + corals; i++) {
-            int kind = i < pickles ? AtollIsland.SEA_PICKLE
-                    : r.nextBoolean() ? AtollIsland.CORAL_BLOCK : AtollIsland.CORAL_FAN;
-            for (int t = 0; t < LIFE_TRIES; t++) {
-                double a = r.nextDouble() * 2.0 * Math.PI;
-                double f = a * (HEADINGS / (2.0 * Math.PI));
-                double off = (r.nextDouble() * 2.0 - 1.0) * (s.halfAt(f) - 2.0);
-                double rr = s.crestAt(f) + off;
-                int x = s.hx + (int) Math.round(rr * Math.cos(a));
-                int z = s.hz + (int) Math.round(rr * Math.sin(a));
-                if (lifeFits(s, x, z, out, n)) {
-                    out[n++] = x;
-                    out[n++] = y;
-                    out[n++] = z;
-                    out[n++] = kind;
-                    break;
-                }
+        int left = pickles;
+        int coralsLeft = corals;
+        for (int tries = 0; (left > 0 || coralsLeft > 0) && tries < LIFE_TRIES * (pickles + corals); tries++) {
+            int kind;
+            int count;
+            if (left > 0) {
+                kind = AtollIsland.SEA_PICKLE;
+                count = Math.min(left, 1 + r.nextInt(PICKLE_CLUSTER));
+            } else {
+                kind = r.nextBoolean() ? AtollIsland.CORAL_BLOCK : AtollIsland.CORAL_FAN;
+                count = 1;
+            }
+            double a = r.nextDouble() * 2.0 * Math.PI;
+            double f = a * (HEADINGS / (2.0 * Math.PI));
+            double off = (r.nextDouble() * 2.0 - 1.0) * (s.halfAt(f) - 2.0);
+            double rr = s.crestAt(f) + off;
+            int x = s.hx + (int) Math.round(rr * Math.cos(a));
+            int z = s.hz + (int) Math.round(rr * Math.sin(a));
+            if (!lifeFits(s, x, z, out, n)) {
+                continue;
+            }
+            out[n++] = x;
+            out[n++] = y;
+            out[n++] = z;
+            out[n++] = kind;
+            out[n++] = count;
+            if (kind == AtollIsland.SEA_PICKLE) {
+                left -= count;
+            } else {
+                coralsLeft--;
             }
         }
         return Arrays.copyOf(out, n);
@@ -302,12 +317,5 @@ final class AtollBuild {
             }
         }
         return first;
-    }
-
-    private static long mix(long h) {
-        h *= 0xC2B2AE3D27D4EB4FL;
-        h ^= h >>> 33;
-        h *= 0xFF51AFD7ED558CCDL;
-        return h ^ h >>> 33;
     }
 }

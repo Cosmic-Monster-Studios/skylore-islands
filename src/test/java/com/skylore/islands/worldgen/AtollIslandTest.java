@@ -12,6 +12,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SeaPickleBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -47,11 +48,11 @@ class AtollIslandTest {
     private static final int[][] SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     private static final int[][] FACES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     /**
-     * The hole is 44 to 92 across at block level; a smaller atoll's (radius 18 to 23) 35 to 46, a block under twice
+     * The hole is 48 to 88 across at block level; a smaller atoll's (radius 18 to 23) 35 to 46, a block under twice
      * its smallest radius where the rim rounds off.
      */
-    private static final int ACROSS_MIN = 44;
-    private static final int ACROSS_MAX = 92;
+    private static final int ACROSS_MIN = 48;
+    private static final int ACROSS_MAX = 88;
     private static final int SMALL_ACROSS_MIN = 35;
     private static final int SMALL_ACROSS_MAX = 46;
     /**
@@ -419,7 +420,8 @@ class AtollIslandTest {
      * Over every atoll in the test area the hole was fitted as the island allows: a full hole of radius 24 to 44 at
      * most 0.4 of the depth in at its centre (never under 24 for that alone) and leaving the ring 36 wide, a smaller
      * one of 18 to 23 leaving it 28, or none; its centre within 24 blocks of the island's, the column deepest in there;
-     * every heading's lagoon at least 8 across. Prints and pins how many got each.
+     * the lagoon at least 10 across at every heading, as the per-column paths read it. Prints and pins how many got
+     * each.
      */
     @Test
     void holeFitsEveryAtoll() {
@@ -428,6 +430,7 @@ class AtollIslandTest {
         Map<Integer, Integer> radii = new TreeMap<>();
         int narrowed = 0;
         int narrowedIslands = 0;
+        double leastAcross = Double.MAX_VALUE;
         for (IslandLayout l : atolls()) {
             AtollIsland.Shape s = AtollIsland.shape(l);
             String on = " on " + who(l);
@@ -455,17 +458,18 @@ class AtollIslandTest {
                 m.check(s.deepest < 60.0 && s.radius >= 18 && s.radius <= 23 && s.radius <= s.deepest - 28, "smaller"
                         + on);
             }
-            int least = Integer.MAX_VALUE;
-            for (byte h : s.half) {
-                least = Math.min(least, h);
+            double least = Double.MAX_VALUE;
+            for (int k = 0; k < 4 * AtollBuild.HEADINGS; k++) {
+                least = Math.min(least, s.halfAt(k * 0.25));
             }
-            m.check(least >= AtollIsland.HALF2_LEAST, "lagoon under 8 across" + on);
+            leastAcross = Math.min(leastAcross, 2.0 * least);
+            m.check(2.0 * least >= 10.0, "lagoon " + 2.0 * least + " across" + on);
             narrowed += s.narrowed;
             narrowedIslands += s.narrowed > 0 ? 1 : 0;
         }
         System.out.printf("atoll holes over %d islands: full %d, smaller %d, none %d; radii %s; lagoon narrowed on %d"
-                + " headings of %d islands%n", atolls().size(), counts[0], counts[1], counts[2], radii, narrowed,
-                narrowedIslands);
+                + " headings of %d islands, at least %.1f across%n", atolls().size(), counts[0], counts[1], counts[2],
+                radii, narrowed, narrowedIslands, leastAcross);
         m.assertNone();
         // The fit's choices on this seed, pinned so a change to it cannot quietly drop holes.
         assertEquals(List.of(78, 9, 0), java.util.Arrays.stream(counts).boxed().toList(), "full, smaller, none");
@@ -512,6 +516,38 @@ class AtollIslandTest {
         m.assertNone();
     }
 
+    /**
+     * Over every atoll the water is sealed at the shape's own level: every lagoon, notch, fall and pool column has a
+     * water column (water or a dry rim) on all four sides, so no water source stands beside open ground.
+     */
+    @Test
+    void waterSealedOnEveryAtoll() {
+        Misses m = new Misses();
+        int wet = 0;
+        for (IslandLayout l : atolls()) {
+            AtollIsland.Shape s = AtollIsland.shape(l);
+            if (s.fit == AtollIsland.FIT_NONE) {
+                continue;
+            }
+            int reach = (int) Math.ceil(maxCrest(s)) + 12;
+            for (int x = s.hx - reach; x <= s.hx + reach; x++) {
+                for (int z = s.hz - reach; z <= s.hz + reach; z++) {
+                    int p = AtollIsland.part(l, x, z);
+                    if (p != AtollIsland.LAGOON && p != FallWorks.NOTCH && p != FallWorks.FALL && p != FallWorks.POOL) {
+                        continue;
+                    }
+                    wet++;
+                    for (int[] d : SIDES) {
+                        m.check(AtollIsland.waterColumn(l, x + d[0], z + d[1]) != null, "water beside open ground at "
+                                + (x + d[0]) + "," + (z + d[1]) + " on " + who(l));
+                    }
+                }
+            }
+        }
+        System.out.printf("atoll water sealed: %d wet columns over %d atolls%n", wet, atolls().size());
+        m.assertNone();
+    }
+
     /** The fall whose ledge column (x, z) is within 3 blocks of (the ledges jut into the hole), or null. */
     private static FallWorks nearLedge(AtollIsland.Shape s, int x, int z) {
         for (FallWorks f : s.falls) {
@@ -528,7 +564,7 @@ class AtollIslandTest {
 
     /**
      * Every column within 4 blocks inside the hole's wall, away from the ledges (within 15 blocks of a pool's water,
-     * as the game lays it), is open through the whole band; the hole is 44 to 92 across (a smaller atoll's 35 to 46)
+     * as the game lays it), is open through the whole band; the hole is 48 to 88 across (a smaller atoll's 35 to 46)
      * at block level along diameters at 8 headings, twice the distance from its centre to the first column with rock
      * along each half (the halves near a ledge left out).
      */
@@ -616,32 +652,44 @@ class AtollIslandTest {
     }
 
     /**
-     * Round the hole the island's rock is one piece (a 6-way flood over a box round the hole and 30 blocks past its
-     * wall, from under the deepest belly to over the crest): every piece in the box reaches the box's side, none stands
-     * free in the hole or on the ring's inner side.
+     * Round the hole the island's rock is one piece: a 6-way flood over the island's own body columns (its satellites
+     * past the outline float apart by design, and a bit of one reaching in over the outline is left with it) in a box
+     * round the hole and 46 blocks past its wall, from under the deepest belly to over the crest, finds one piece only
+     * among those
+     * reaching within 30 blocks of the wall, and that piece reaches the box's side. Nothing stands free in the hole or
+     * on the ring and nothing is cut off from the rest (a crumb at the box's side, joined outside it, lies in the outer
+     * 16 blocks the flood has to spare).
      */
     @Test
     void ringHoldsTogether() {
         Misses m = new Misses();
-        int free = 0;
+        int apart = 0;
+        int pieces = 0;
         for (IslandLayout l : sample()) {
             Island w = island(l);
-            int r = w.s.radius + 30;
+            int inner = w.s.radius + 30;
+            int r = inner + 16;
             int x0 = w.s.hx - r;
             int z0 = w.s.hz - r;
             int n = 2 * r + 1;
             int ny = w.yHigh - w.yLow + 1;
             BitSet solid = new BitSet(n * n * ny);
+            BitSet extra = new BitSet(n * n * ny);
             for (int i = 0; i < n; i++) {
                 for (int k = 0; k < n; k++) {
+                    if (!own(l, x0 + i, z0 + k)) {
+                        continue;
+                    }
+                    BitSet into = OutlineGrid.normAt(l, x0 + i, z0 + k) < 1.0 ? solid : extra;
                     for (int j = 0; j < ny; j++) {
                         if (w.game(x0 + i, w.yLow + j, z0 + k) == RiverTest.STONE) {
-                            solid.set((i * n + k) * ny + j);
+                            into.set((i * n + k) * ny + j);
                         }
                     }
                 }
             }
             BitSet seen = new BitSet(n * n * ny);
+            int found = 0;
             for (int start = solid.nextSetBit(0); start >= 0; start = solid.nextSetBit(start + 1)) {
                 if (seen.get(start)) {
                     continue;
@@ -650,8 +698,9 @@ class AtollIslandTest {
                 queue.add(start);
                 seen.set(start);
                 boolean side = false;
+                boolean near = false;
+                boolean onExtra = false;
                 int size = 0;
-                int first = start;
                 while (!queue.isEmpty()) {
                     int at = queue.poll();
                     size++;
@@ -659,6 +708,7 @@ class AtollIslandTest {
                     int k = at / ny % n;
                     int j = at % ny;
                     side |= i == 0 || k == 0 || i == n - 1 || k == n - 1;
+                    near |= Math.abs(i - r) <= inner && Math.abs(k - r) <= inner;
                     for (int[] f : FACES) {
                         int ni = i + f[0];
                         int nj = j + f[1];
@@ -667,22 +717,30 @@ class AtollIslandTest {
                             continue;
                         }
                         int next = (ni * n + nk) * ny + nj;
+                        onExtra |= extra.get(next);
                         if (solid.get(next) && !seen.get(next)) {
                             seen.set(next);
                             queue.add(next);
                         }
                     }
                 }
-                if (!side) {
-                    free += size;
-                    int i = first / ny / n;
-                    int k = first / ny % n;
-                    m.check(false, size + " blocks standing free at " + (x0 + i) + "," + (w.yLow + first % ny) + ","
-                            + (z0 + k) + " on " + who(l));
+                if (!near || onExtra && !side) {
+                    continue;
+                }
+                found++;
+                if (!side || found > 1) {
+                    apart += size;
+                    int i = start / ny / n;
+                    int k = start / ny % n;
+                    m.check(false, size + " blocks " + (side ? "apart" : "standing free") + " at " + (x0 + i) + ","
+                            + (w.yLow + start % ny) + "," + (z0 + k) + " on " + who(l));
                 }
             }
+            pieces += found;
+            m.check(found == 1, found + " pieces on " + who(l));
         }
-        System.out.println("atoll ring free blocks " + free);
+        System.out.println("atoll ring pieces " + pieces + " over " + sample().size() + " atolls, blocks apart "
+                + apart);
         m.assertNone();
     }
 
@@ -1125,12 +1183,27 @@ class AtollIslandTest {
     }
 
     /**
-     * 6 to 12 sea pickles and 8 to 16 coral blocks and fans, each where water stands in the game, with water over it or
-     * beside it, on a bed block that is rock painted sand; each block one that lives there.
+     * 6 to 12 sea pickles (counted in their blocks, a block holding 1 to 4) and 8 to 16 coral blocks and fans, each
+     * where water stands in the game, with water over it or beside it, on a bed block that is rock painted sand; each
+     * block one that lives there. Over every atoll, the pickles and corals its sites hold are in the same bands.
      */
     @Test
     void lagoonLife() {
         Misses m = new Misses();
+        List<Integer> everyPickles = new ArrayList<>();
+        for (IslandLayout l : atolls()) {
+            int[] sites = AtollIsland.lifeSites(l);
+            int p = 0;
+            int c = 0;
+            for (int i = 0; i < sites.length; i += AtollIsland.SITE_STRIDE) {
+                BlockState b = AtollIsland.lifeBlock(l, sites[i], sites[i + 1], sites[i + 2], sites[i + 3],
+                        sites[i + 4]);
+                p += sites[i + 3] == AtollIsland.SEA_PICKLE ? b.getValue(SeaPickleBlock.PICKLES) : 0;
+                c += sites[i + 3] == AtollIsland.SEA_PICKLE ? 0 : 1;
+            }
+            everyPickles.add(p);
+            m.check(p >= 6 && p <= 12 && c >= 8 && c <= 16, p + " sea pickles, " + c + " corals on " + who(l));
+        }
         List<Integer> pickles = new ArrayList<>();
         List<Integer> corals = new ArrayList<>();
         for (IslandLayout l : sample()) {
@@ -1145,7 +1218,8 @@ class AtollIslandTest {
                 int z = sites[i + 2];
                 int kind = sites[i + 3];
                 String at = " at " + x + "," + y + "," + z + on;
-                p += kind == AtollIsland.SEA_PICKLE ? 1 : 0;
+                BlockState b = AtollIsland.lifeBlock(l, x, y, z, kind, sites[i + 4]);
+                p += kind == AtollIsland.SEA_PICKLE ? b.getValue(SeaPickleBlock.PICKLES) : 0;
                 c += kind != AtollIsland.SEA_PICKLE ? 1 : 0;
                 m.check(w.game(x, y, z) == RiverTest.SOURCE, "no water for the life" + at);
                 boolean wet = RiverTest.water(w.game(x, y + 1, z));
@@ -1156,7 +1230,6 @@ class AtollIslandTest {
                 m.check(w.rock(x, y - 1, z), "no bed under the life" + at);
                 AtollIsland.Column col = AtollIsland.paintColumn(l, x, z);
                 m.check(col != null && col.blockAt(x, y - 1, z) == Blocks.SAND.defaultBlockState(), "bed not sand" + at);
-                BlockState b = AtollIsland.lifeBlock(l, x, y, z, kind);
                 m.check(kind == AtollIsland.SEA_PICKLE ? b.is(Blocks.SEA_PICKLE)
                         : b.getBlock().getDescriptionId().contains("coral") && !b.getBlock().getDescriptionId()
                         .contains("dead"), "life block " + b + at);
@@ -1166,7 +1239,8 @@ class AtollIslandTest {
             m.check(p >= 6 && p <= 12, p + " sea pickles" + on);
             m.check(c >= 8 && c <= 16, c + " corals" + on);
         }
-        System.out.println("atoll sea pickles " + summary(pickles) + "; corals " + summary(corals));
+        System.out.println("atoll sea pickles " + summary(pickles) + "; corals " + summary(corals)
+                + "; sea pickles over every atoll " + summary(everyPickles));
         m.assertNone();
     }
 
@@ -1385,7 +1459,26 @@ class AtollIslandTest {
 
     // ---- kept size and chunk order -------------------------------------------------------------------------------
 
-    /** The kept shape stays small (the distance grid and per-heading lists, no per-block arrays) and cheap to build. */
+    /**
+     * Islands of radius {@code min} to {@code max} with an atoll's or a paddy's shape (archetype 0, 2 or 3, not mega)
+     * within 200 cells, at most 40 of them: whatever their type, the largest a kept shape is built on.
+     */
+    static List<IslandLayout> largestIslands(int min, int max) {
+        List<IslandLayout> out = new ArrayList<>();
+        TerrainProbe.findLayout(l -> {
+            if (out.size() < 40 && !l.mega && l.baseRadius >= min && l.baseRadius <= max
+                    && (l.archetype == 0 || l.archetype == 2 || l.archetype == 3)) {
+                out.add(l);
+            }
+            return false;
+        }, 200);
+        return out;
+    }
+
+    /**
+     * The kept shape stays small (the distance grid and per-heading lists, no per-block arrays) and cheap to build,
+     * over every atoll and on the biggest islands an atoll can be.
+     */
     @Test
     void shapeStaysSmall() {
         long most = 0;
@@ -1411,9 +1504,16 @@ class AtollIslandTest {
             total += took;
             most = Math.max(most, bytes);
         }
-        System.out.printf("atoll shapes: %d islands, mean build %.2f ms, worst %.2f ms, most kept %d bytes%n",
-                atolls().size(), total / 1e6 / atolls().size(), worst / 1e6, most);
-        assertTrue(most < 64 * 1024, "kept shape " + most + " bytes");
+        long largest = 0;
+        List<IslandLayout> big = largestIslands(165, 170);
+        for (IslandLayout l : big) {
+            largest = Math.max(largest, new AtollIsland.Shape(l).retainedBytes());
+        }
+        System.out.printf("atoll shapes: %d islands, mean build %.2f ms, worst %.2f ms, most kept %d bytes; %d of"
+                + " radius 165 to 170, most kept %d bytes%n", atolls().size(), total / 1e6 / atolls().size(),
+                worst / 1e6, most, big.size(), largest);
+        assertTrue(most < 64 * 1024 && largest < 64 * 1024, "kept shape " + most + " and " + largest + " bytes");
+        assertTrue(big.size() >= 10, "islands of radius 165 to 170 " + big.size());
         assertFalse(atolls().isEmpty());
     }
 

@@ -244,6 +244,8 @@ final class OutlineGrid {
     static final class Trace {
         /** The eight neighbours, each a step round from the last. */
         private static final int[][] RING = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
+        /** A deep grid keeps this many corners round the edges' bounding box. */
+        private static final int KEEP_MARGIN = 2;
         /** Midpoints reach corner columns this far round them; further out the distance is held at DIST_BAND. */
         private static final double REACH = 28.0;
         private static final int MAX_STEPS = 1 << 16;
@@ -592,7 +594,11 @@ final class OutlineGrid {
          * The distance grid over the outline and a corner past it, with the distance on the body kept however deep:
          * each corner within REACH of an edge midpoint takes its nearest one, and two sweeps across the grid (each
          * corner taking a neighbour's nearest midpoint where that one is nearer) carry them inward to the rest.
-         * Past the outline the distance is held at DIST_BAND, as in {@link #grid}.
+         * Past the outline the distance is held at DIST_BAND, as in {@link #grid}. The grid is worked out over the
+         * square round the greatest reach and then kept only over the edges' own bounding box and KEEP_MARGIN corners
+         * round it, every corner there as it was worked out, so what it keeps follows the island's real extent and not
+         * the farthest the warp could stretch it: every body column and its corners lie inside, and further out
+         * {@link #inDist} reads -DIST_BAND, past the outline as before.
          */
         OutlineGrid deepGrid() {
             int span = (int) Math.ceil(reach) + 2 * GRID;
@@ -636,15 +642,31 @@ final class OutlineGrid {
                     }
                 }
             }
-            short[] out = new short[n];
-            for (int i = 0; i < gnx; i++) {
-                for (int k = 0; k < gnz; k++) {
+            double minX = cx;
+            double minZ = cz;
+            double maxX = cx;
+            double maxZ = cz;
+            for (int p = 0; p < count; p++) {
+                minX = Math.min(minX, points[2 * p]);
+                maxX = Math.max(maxX, points[2 * p]);
+                minZ = Math.min(minZ, points[2 * p + 1]);
+                maxZ = Math.max(maxZ, points[2 * p + 1]);
+            }
+            int i0 = Math.max(0, (int) Math.floor((minX - gx) / GRID) - KEEP_MARGIN);
+            int k0 = Math.max(0, (int) Math.floor((minZ - gz) / GRID) - KEEP_MARGIN);
+            int i1 = Math.min(gnx - 1, (int) Math.ceil((maxX - gx) / GRID) + KEEP_MARGIN);
+            int k1 = Math.min(gnz - 1, (int) Math.ceil((maxZ - gz) / GRID) + KEEP_MARGIN);
+            int kx = i1 - i0 + 1;
+            int kz = k1 - k0 + 1;
+            short[] out = new short[kx * kz];
+            for (int i = i0; i <= i1; i++) {
+                for (int k = k0; k <= k1; k++) {
                     int at = i * gnz + k;
                     double d = on(gx + GRID * i, gz + GRID * k) ? near[at] : -Math.min(DIST_BAND, near[at]);
-                    out[at] = (short) Math.round(d * DIST_SCALE);
+                    out[(i - i0) * kz + (k - k0)] = (short) Math.round(d * DIST_SCALE);
                 }
             }
-            return new OutlineGrid(gx, gz, gnx, gnz, out);
+            return new OutlineGrid(gx + GRID * i0, gz + GRID * k0, kx, kz, out);
         }
 
         /**

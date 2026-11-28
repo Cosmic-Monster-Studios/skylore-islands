@@ -63,11 +63,11 @@ public final class AtollIsland {
 
     /**
      * The lagoon's half-width in half blocks: HALF2_MIN to HALF2_MIN + HALF2_SPREAD - 1 (5.5 to 7.5 blocks, the lagoon
-     * 11 to 15 columns across), never under HALF2_LEAST (8 across) where it is narrowed.
+     * 11 to 15 columns across), never under HALF2_LEAST (10 across) where it is narrowed.
      */
     static final int HALF2_MIN = 11;
     private static final int HALF2_SPREAD = 5;
-    static final int HALF2_LEAST = 8;
+    static final int HALF2_LEAST = 10;
     /** The banks are this many columns wide; past them at least OUTSIDE_MIN blocks of ring before the outline. */
     static final int BANK_W = 3;
     static final int OUTSIDE_MIN = 4;
@@ -86,9 +86,9 @@ public final class AtollIsland {
 
     /** Each fall drops DROP_MIN to DROP_MIN + DROP_SPREAD - 1 blocks. */
     static final int DROP_MIN = 14;
-    private static final int DROP_SPREAD = 11;
+    static final int DROP_SPREAD = 11;
     /** Pool radius: POOL_R_MIN or one more. */
-    private static final int POOL_R_MIN = 5;
+    static final int POOL_R_MIN = 5;
     /** The ledge reaches this far past the pool's rim. */
     static final double LEDGE_MARGIN = 4.0;
     /** Under the pool the ledge's belly reaches this far under the pool's bed, thinning away from it. */
@@ -114,11 +114,11 @@ public final class AtollIsland {
     public static final int LAGOON = 1;
     public static final int BANK = 2;
 
-    /** Life on the lagoon's bed, SITE_STRIDE ints a site: x, y, z and kind. */
+    /** Life on the lagoon's bed, SITE_STRIDE ints a site: x, y, z, kind and how many (sea pickles in the block). */
     public static final int SEA_PICKLE = 0;
     public static final int CORAL_BLOCK = 1;
     public static final int CORAL_FAN = 2;
-    public static final int SITE_STRIDE = 4;
+    public static final int SITE_STRIDE = 5;
 
     private static final BlockState SAND = Blocks.SAND.defaultBlockState();
     private static final BlockState[] CORAL_BLOCKS = {Blocks.TUBE_CORAL_BLOCK.defaultBlockState(),
@@ -311,7 +311,7 @@ public final class AtollIsland {
         }
     }
 
-    private static long mix(long h) {
+    static long mix(long h) {
         h *= 0xC2B2AE3D27D4EB4FL;
         h ^= h >>> 33;
         h *= 0xFF51AFD7ED558CCDL;
@@ -366,8 +366,11 @@ public final class AtollIsland {
      */
     static int part(Shape s, int x, int z) {
         double f = s.headingAt(x, z);
-        double d = Math.abs(s.rho(x, z) - s.crestAt(f));
-        double h = s.halfAt(f);
+        return part(s, x, z, Math.abs(s.rho(x, z) - s.crestAt(f)), s.halfAt(f));
+    }
+
+    /** {@link #part} at column (x, z), {@code d} blocks from the crest where the lagoon's half-width is {@code h}. */
+    private static int part(Shape s, int x, int z, double d, double h) {
         if (d < h) {
             return LAGOON;
         }
@@ -473,7 +476,7 @@ public final class AtollIsland {
             c.setNoiseScale(0.0);
             c.bottomBase = ledgeBelly(s, ledge, ledge.along(x, z), ledge.across(x, z));
             c.maxBottom = c.bottomBase;
-            c.chamber = new LedgeCut();
+            c.chamber = LEDGE_CUT;
             return;
         }
         double r = s.rho(x, z);
@@ -532,6 +535,9 @@ public final class AtollIsland {
      * A ledge column: its slab is the body as it stands; an islet or satellite over or under it is cut away, since
      * the column is in the hole.
      */
+    /** The one ledge cut every ledge column shares: it holds nothing of its column's own. */
+    private static final LedgeCut LEDGE_CUT = new LedgeCut();
+
     static final class LedgeCut extends GeodeIsland.Chamber {
         LedgeCut() {
             carveHoriz = Double.POSITIVE_INFINITY;
@@ -707,7 +713,7 @@ public final class AtollIsland {
         if (d >= h + BANK_W) {
             return null;
         }
-        int p = part(s, x, z);
+        int p = part(s, x, z, d, h);
         if (p == LAGOON) {
             int bed = s.lagoonY - s.depth;
             return new Column(bed - 1, bed);
@@ -717,21 +723,24 @@ public final class AtollIsland {
 
     // ---- life, the cache and the landing ---------------------------------------------------------------------
 
-    /** The lagoon's life, SITE_STRIDE ints each: x, y (the block it takes, over the lagoon's sand bed), z and kind. */
+    /**
+     * The lagoon's life, SITE_STRIDE ints each: x, y (the block it takes, over the lagoon's sand bed), z, kind and how
+     * many: 6 to 12 sea pickles in all, shared out over a few blocks, and 8 to 16 corals.
+     */
     public static int[] lifeSites(IslandLayout l) {
         return shape(l).life.clone();
     }
 
     /**
-     * The block a life site of {@code kind} at (x, y, z) is, waterlogged where it takes it: a sea pickle of 1 to 4, or
-     * one of the five living corals as a block or a fan, by a hash of the position.
+     * The block a life site of {@code kind} at (x, y, z) is, waterlogged where it takes it: {@code count} sea pickles,
+     * or one of the five living corals as a block or a fan, by a hash of the position.
      */
-    public static BlockState lifeBlock(IslandLayout l, int x, int y, int z, int kind) {
+    public static BlockState lifeBlock(IslandLayout l, int x, int y, int z, int kind, int count) {
         long roll = WallOres.hash(l.cellHash ^ LIFE_SALT, x, y, z);
         int pick = (int) Math.floorMod(roll, (long) CORAL_BLOCKS.length);
         return switch (kind) {
             case SEA_PICKLE -> Blocks.SEA_PICKLE.defaultBlockState()
-                    .setValue(SeaPickleBlock.PICKLES, 1 + (int) Math.floorMod(roll >>> 8, 4L))
+                    .setValue(SeaPickleBlock.PICKLES, count)
                     .setValue(BlockStateProperties.WATERLOGGED, true);
             case CORAL_BLOCK -> CORAL_BLOCKS[pick];
             default -> CORAL_FANS[pick].setValue(BlockStateProperties.WATERLOGGED, true);

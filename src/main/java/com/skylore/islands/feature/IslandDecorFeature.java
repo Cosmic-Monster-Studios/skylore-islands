@@ -677,7 +677,8 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             for (Direction d : Direction.Plane.HORIZONTAL) {
                 wet |= level.getBlockState(pos.relative(d)).getFluidState().is(FluidTags.WATER);
             }
-            BlockState life = AtollIsland.lifeBlock(l, sites[i], sites[i + 1], sites[i + 2], sites[i + 3]);
+            BlockState life = AtollIsland.lifeBlock(l, sites[i], sites[i + 1], sites[i + 2], sites[i + 3],
+                    sites[i + 4]);
             if (wet && life.canSurvive(level, pos)) {
                 level.setBlock(pos, life, 2);
                 placed = true;
