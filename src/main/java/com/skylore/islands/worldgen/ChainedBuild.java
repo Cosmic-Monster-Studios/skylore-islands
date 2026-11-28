@@ -380,7 +380,6 @@ final class ChainedBuild {
         return new Placed(i, ax, az, heading, x, z, RADIUS, topDy, shallow, c);
     }
 
-
     /**
      * A chain's line seen from above, from the column under (x, z), heading {@code heading}, with what decides its slot
      * and its last tread worked out once per tread and kept, whatever the foot's height: the belly's lowest reach over
@@ -710,7 +709,6 @@ final class ChainedBuild {
         }
         fixtures = box;
     }
-
 
     /**
      * The lanterns on anchor {@code i}, {x, y, z} each, MIN_LANTERNS to MAX_LANTERNS of them: each on a post standing
@@ -1094,7 +1092,6 @@ final class ChainedBuild {
             return n.cardinality();
         }
     }
-
 
     /** True when column (x, z) lies nearer another anchor than anchor {@code i}, for their rims' sake. */
     private boolean nearer(int x, int z, int i) {

@@ -1593,6 +1593,42 @@ class ChainedIslandTest {
         m.assertNone();
     }
 
+    /**
+     * No block of the island, its chains, bolts, posts and lanterns included, over Y 304 or the band over the altitude,
+     * none under the band's lowest 12.
+     */
+    @Test
+    void bodyInBand() {
+        for (IslandLayout l : blockSet()) {
+            Grid g = grid(l);
+            int[] extent = {Integer.MIN_VALUE, Integer.MAX_VALUE};
+            forBody(l, 4, (x, z) -> {
+                int top = g.surfaceY(x, z);
+                extent[0] = Math.max(extent[0], top);
+                for (int y = g.y0; y < top; y++) {
+                    if (g.solid(x, y, z)) {
+                        extent[1] = Math.min(extent[1], y);
+                        break;
+                    }
+                }
+            });
+            for (int i = 0; i < ChainedIsland.anchorCount(l); i++) {
+                int[] box = ChainedIsland.chainBox(l, i);
+                extent[0] = Math.max(extent[0], box[4]);
+                extent[1] = Math.min(extent[1], box[1]);
+            }
+            int[] sites = ChainedIsland.lanternSites(l);
+            for (int i = 0; i < sites.length; i += 3) {
+                extent[0] = Math.max(extent[0], sites[i + 1]);
+            }
+            assertTrue(extent[0] <= 304, "top " + extent[0] + " on " + who(l));
+            assertTrue(extent[0] <= l.altitude + com.skylore.islands.worldgen.IslandLayout.Y_PAD_ABOVE - 10,
+                    "top " + extent[0] + " over the band on " + who(l));
+            int floor = l.altitude - com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW;
+            assertTrue(extent[1] >= Math.max(TerrainProbe.MIN_Y, floor + 12), "bottom " + extent[1] + " on " + who(l));
+        }
+    }
+
     /** The kept shape stays small: it holds no per-block arrays. Prints the build time over every chained island. */
     @Test
     void shapeStaysSmall() {
