@@ -349,7 +349,11 @@ public final class IslandType {
      * an irregular island, only near the tree and high enough for a tree grown there to reach the leaves.
      */
     public static boolean underCanopyAt(int x, int y, int z) {
-        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return underCanopyAt(com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z), x, y, z);
+    }
+
+    /** {@link #underCanopyAt(int, int, int)} for the island {@code l} holding the column (null over void). */
+    private static boolean underCanopyAt(IslandLayout l, int x, int y, int z) {
         if (l != null && of(l) == ROOTED && RootedIsland.underCanopy(l, x, z)) {
             return RootedIsland.underCanopy(l, x, y, z);
         }
@@ -379,7 +383,11 @@ public final class IslandType {
      * column.
      */
     public static boolean treelessAt(int x, int z) {
-        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return treelessAt(com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z), x, z);
+    }
+
+    /** {@link #treelessAt(int, int)} for the island {@code l} holding the column (null over void). */
+    private static boolean treelessAt(IslandLayout l, int x, int z) {
         if (l == null) {
             return false;
         }
@@ -393,6 +401,16 @@ public final class IslandType {
             case CHAINED -> ChainedIsland.treeless(l, x, z);
             default -> false;
         };
+    }
+
+    /**
+     * True when a tree or vegetation feature is kept off block (x, y, z): {@link #underCanopyAt(int, int, int)} when
+     * {@code rootedNear} (a rooted island is near the feature's chunk; none can reach the block otherwise), or
+     * {@link #treelessAt(int, int)}. Both answers come from one cached layout lookup.
+     */
+    public static boolean keepsTreesOff(int x, int y, int z, boolean rootedNear) {
+        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return rootedNear && underCanopyAt(l, x, y, z) || treelessAt(l, x, z);
     }
 
     /** True when block column (x, z) is under a rooted island's canopy or within its reach past it, whoever owns it. */

@@ -951,6 +951,45 @@ class RootedIslandTest {
     }
 
     /**
+     * Placed tree features ask {@link IslandType#keepsTreesOff} once per position: with a rooted island near the
+     * feature's chunk it answers as the canopy keep-off or the typed treeless columns did when asked one after the
+     * other, and without one it answers as the treeless columns alone. Wherever a block is under a canopy, a rooted
+     * island is near that block's chunk, so leaving the canopy out there keeps nothing off that was kept off before.
+     * Walked over the sample's canopy reach and over every column of a mesa, near the top and deep under it.
+     */
+    @Test
+    void treeKeepOffMatchesBothAnswers() {
+        int under = 0;
+        int treeless = 0;
+        List<IslandLayout> islands = new ArrayList<>(sample());
+        islands.add(TerrainProbe.findLayout(IslandType::isMesa, 40));
+        for (IslandLayout l : islands) {
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            int reach = (int) (l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 20;
+            for (int x = (int) c[0] - reach; x <= c[0] + reach; x += 3) {
+                for (int z = (int) c[1] - reach; z <= c[1] + reach; z += 3) {
+                    for (int y = l.altitude - 40; y <= l.altitude + 40; y += 20) {
+                        boolean canopy = IslandType.underCanopyAt(x, y, z);
+                        boolean bare = IslandType.treelessAt(x, z);
+                        assertEquals(canopy || bare, IslandType.keepsTreesOff(x, y, z, true), x + "," + y + "," + z);
+                        assertEquals(bare, IslandType.keepsTreesOff(x, y, z, false), x + "," + y + "," + z);
+                        if (canopy) {
+                            under++;
+                            assertTrue((IslandType.typesNearChunk(x >> 4, z >> 4) & 1 << IslandType.ROOTED) != 0,
+                                    "canopy with no rooted island near the chunk at " + x + "," + z);
+                        }
+                        if (bare) {
+                            treeless++;
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(under > 100, "under a canopy " + under);
+        assertTrue(treeless > 100, "treeless " + treeless);
+    }
+
+    /**
      * Past the island's outline, trees and vegetation are kept off every column within UNDER_CANOPY_PAD of the tree's
      * columns, from TALL_TREE under the lowest leaf up to the tree's top, where a tree grown there could reach the
      * leaves; under that, and away from the tree, a neighbour's caves and underside keep their plants. Walked over the

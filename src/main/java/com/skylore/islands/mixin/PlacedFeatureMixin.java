@@ -105,12 +105,14 @@ public abstract class PlacedFeatureMixin {
                 boolean rim = (off & SKYLORE$OFF_RIM) != 0;
                 boolean canopy = (off & SKYLORE$OFF_CANOPY) != 0;
                 boolean tree = (off & SKYLORE$OFF_TREE) != 0;
+                boolean rootedNear = false;
                 if (typed || rim || canopy || tree) {
                     int near = IslandType.typesNearChunk(origin.getX() >> 4, origin.getZ() >> 4);
                     typed &= (near & IslandType.LISTED_OFF_TYPES) != 0;
                     rim &= (near & 1 << IslandType.FROZEN) != 0;
                     canopy &= (near & IslandType.TREE_FREE_TYPES) != 0;
-                    tree &= (near & 1 << IslandType.ROOTED) != 0;
+                    rootedNear = (near & 1 << IslandType.ROOTED) != 0;
+                    tree &= rootedNear;
                 }
                 if (cone || typed || rim || canopy || tree) {
                     boolean offCone = cone;
@@ -118,11 +120,11 @@ public abstract class PlacedFeatureMixin {
                     boolean offRim = rim;
                     boolean offCanopy = canopy;
                     boolean offTree = tree;
+                    boolean canopyNear = rootedNear;
                     positions = positions.filter(p -> !(offCone && Volcano.onBodyAt(p.getX(), p.getZ()))
                             && !(offTyped && IslandType.keepsListedFeaturesOff(IslandType.bodyTypeAt(p.getX(), p.getZ())))
                             && !(offRim && IslandType.frozenRimAt(p.getX(), p.getZ()))
-                            && !(offCanopy && (IslandType.underCanopyAt(p.getX(), p.getY(), p.getZ())
-                                    || IslandType.treelessAt(p.getX(), p.getZ())))
+                            && !(offCanopy && IslandType.keepsTreesOff(p.getX(), p.getY(), p.getZ(), canopyNear))
                             && !(offTree && IslandType.underCanopyAt(p.getX(), p.getZ())));
                 }
             }
