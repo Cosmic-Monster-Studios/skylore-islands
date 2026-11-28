@@ -411,7 +411,10 @@ public final class CenoteIsland {
      */
     private static final class Corners {
         private final IslandLayout l;
-        /** The islands of the cells round this one, whose bodies may reach over its columns. */
+        /**
+         * The islands of the cells round this one and any further one that reaches its cell, whose rock may stand over
+         * its columns.
+         */
         private final IslandLayout[] others;
         private final int x0;
         private final int z0;
@@ -420,22 +423,7 @@ public final class CenoteIsland {
 
         Corners(IslandLayout l, int cx, int cz) {
             this.l = l;
-            IslandLayout[] near = new IslandLayout[8];
-            int count = 0;
-            for (int i = -1; i <= 1; i++) {
-                for (int k = -1; k <= 1; k++) {
-                    IslandLayout o = i == 0 && k == 0 ? null : com.skylore.islands.worldgen.IslandLayout.layoutForCell(
-                            l.cellX + i, l.cellZ + k, com.skylore.islands.config.SkyloreConfig.cellSize(),
-                            com.skylore.islands.config.SkyloreConfig.minIslandAltitude(),
-                            com.skylore.islands.config.SkyloreConfig.maxIslandAltitude(),
-                            com.skylore.islands.config.SkyloreConfig.minIslandRadius(),
-                            com.skylore.islands.config.SkyloreConfig.maxIslandRadius());
-                    if (o != null && o.archetype >= 0) {
-                        near[count++] = o;
-                    }
-                }
-            }
-            others = java.util.Arrays.copyOf(near, count);
+            others = OutlineGrid.others(l);
             x0 = Math.floorDiv(cx - SCAN, CELL_H) * CELL_H;
             z0 = Math.floorDiv(cz - SCAN, CELL_H) * CELL_H;
             n = 2 * SCAN / CELL_H + 3;

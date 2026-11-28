@@ -137,6 +137,39 @@ final class OutlineGrid {
     /** The shape bounds are widened by this share, far past rounding, so a column judged without its angle is sure. */
     private static final double SURE = 1e-9;
 
+    /**
+     * The islands whose rock may stand over this one's columns: those of the eight cells round it and any further one
+     * that reaches its cell. Read from the layouts alone, since the shape may be built part way through a column.
+     */
+    static IslandLayout[] others(IslandLayout l) {
+        int cell = com.skylore.islands.config.SkyloreConfig.cellSize();
+        int minAlt = com.skylore.islands.config.SkyloreConfig.minIslandAltitude();
+        int maxAlt = com.skylore.islands.config.SkyloreConfig.maxIslandAltitude();
+        int minRad = com.skylore.islands.config.SkyloreConfig.minIslandRadius();
+        int maxRad = com.skylore.islands.config.SkyloreConfig.maxIslandRadius();
+        java.util.List<IslandLayout> out = new java.util.ArrayList<>();
+        for (int i = -1; i <= 1; i++) {
+            for (int k = -1; k <= 1; k++) {
+                if (i == 0 && k == 0) {
+                    continue;
+                }
+                IslandLayout o = com.skylore.islands.worldgen.IslandLayout.layoutForCell(l.cellX + i, l.cellZ + k, cell,
+                        minAlt, maxAlt, minRad, maxRad);
+                if (o != null && o.archetype >= 0) {
+                    out.add(o);
+                }
+            }
+        }
+        IslandLayout[] far = com.skylore.islands.worldgen.IslandLayout.farLayoutsForCell(l.cellX, l.cellZ, cell, minAlt,
+                maxAlt, minRad, maxRad);
+        for (IslandLayout o : far) {
+            if (o.archetype >= 0 && (o.cellX != l.cellX || o.cellZ != l.cellZ)) {
+                out.add(o);
+            }
+        }
+        return out.toArray(new IslandLayout[0]);
+    }
+
     /** True scans every column of the trace's square with {@link #normAt}, for comparing against (test hook). */
     static volatile boolean fullScan;
 

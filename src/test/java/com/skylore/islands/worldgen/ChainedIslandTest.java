@@ -192,7 +192,7 @@ class ChainedIslandTest {
         OutlineGrid g = OUTLINES.get(key(l));
         if (g == null) {
             long[] c = centre(l);
-            g = new OutlineGrid.Trace(l, (int) c[0], (int) c[1], PaddyBuild.others(l)).grid();
+            g = new OutlineGrid.Trace(l, (int) c[0], (int) c[1], OutlineGrid.others(l)).grid();
             OUTLINES.put(key(l), g);
         }
         return g.inDist(x, z);

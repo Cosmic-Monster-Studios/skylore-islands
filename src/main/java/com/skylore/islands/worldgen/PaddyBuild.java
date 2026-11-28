@@ -1,6 +1,5 @@
 package com.skylore.islands.worldgen;
 
-import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.IslandLayout;
 
 import java.util.ArrayList;
@@ -86,39 +85,6 @@ final class PaddyBuild {
         }
         findPieces();
         chooseNotches();
-    }
-
-    /**
-     * The islands whose rock may stand over this one's columns: those of the eight cells round it and any further one
-     * that reaches its cell. Read from the layouts alone, since the shape may be built part way through a column.
-     */
-    static IslandLayout[] others(IslandLayout l) {
-        int cell = SkyloreConfig.cellSize();
-        int minAlt = SkyloreConfig.minIslandAltitude();
-        int maxAlt = SkyloreConfig.maxIslandAltitude();
-        int minRad = SkyloreConfig.minIslandRadius();
-        int maxRad = SkyloreConfig.maxIslandRadius();
-        List<IslandLayout> out = new ArrayList<>();
-        for (int i = -1; i <= 1; i++) {
-            for (int k = -1; k <= 1; k++) {
-                if (i == 0 && k == 0) {
-                    continue;
-                }
-                IslandLayout o = com.skylore.islands.worldgen.IslandLayout.layoutForCell(l.cellX + i, l.cellZ + k, cell,
-                        minAlt, maxAlt, minRad, maxRad);
-                if (o != null && o.archetype >= 0) {
-                    out.add(o);
-                }
-            }
-        }
-        IslandLayout[] far = com.skylore.islands.worldgen.IslandLayout.farLayoutsForCell(l.cellX, l.cellZ, cell, minAlt,
-                maxAlt, minRad, maxRad);
-        for (IslandLayout o : far) {
-            if (o.archetype >= 0 && (o.cellX != l.cellX || o.cellZ != l.cellZ)) {
-                out.add(o);
-            }
-        }
-        return out.toArray(new IslandLayout[0]);
     }
 
     private boolean inside(int i, int k) {

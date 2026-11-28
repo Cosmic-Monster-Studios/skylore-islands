@@ -1313,6 +1313,33 @@ class CenoteIslandTest {
     }
 
     /**
+     * A cenote's pit is fitted clear of every island whose rock may stand over its columns, those of the eight cells
+     * round it and any further one reaching its cell, as the paddy, atoll and chained island take them: the list holds
+     * each far island that reaches the cell. Prints how many cenotes have one.
+     */
+    @Test
+    void pitFitTakesFarIslands() {
+        int withFar = 0;
+        for (IslandLayout l : cenotes()) {
+            IslandLayout[] others = OutlineGrid.others(l);
+            IslandLayout[] far = com.skylore.islands.worldgen.IslandLayout.farLayoutsForCell(l.cellX, l.cellZ,
+                    SkyloreConfig.cellSize(), SkyloreConfig.minIslandAltitude(), SkyloreConfig.maxIslandAltitude(),
+                    SkyloreConfig.minIslandRadius(), SkyloreConfig.maxIslandRadius());
+            boolean any = false;
+            for (IslandLayout f : far) {
+                if (f.archetype < 0 || f.cellX == l.cellX && f.cellZ == l.cellZ) {
+                    continue;
+                }
+                any = true;
+                assertTrue(java.util.Arrays.asList(others).contains(f), "far island at cell " + f.cellX + "," + f.cellZ
+                        + " left out on " + who(l));
+            }
+            withFar += any ? 1 : 0;
+        }
+        System.out.println("cenotes with a far island reaching their cell " + withFar + " of " + cenotes().size());
+    }
+
+    /**
      * On every cenote in the test area the fitted pit stays inside its island: at the widest wall's height and just over
      * the floor, along RAYS headings, the ROCK blocks out from the wall's face are all rock on the island's own columns.
      * A cenote without a pit keeps the plain top. Prints and pins how the pits were fitted.

@@ -192,7 +192,7 @@ final class ChainedBuild {
         belly = ChainedIsland.bellyDepth(l);
         laid = ChainedIsland.planned(l);
         planned = laid.length / ChainedIsland.ANCHOR_STRIDE;
-        grid = new OutlineGrid.Trace(l, cx, cz, PaddyBuild.others(l)).grid();
+        grid = new OutlineGrid.Trace(l, cx, cz, OutlineGrid.others(l)).grid();
         long h = l.cellHash ^ 0x2F6A9C1E83D5B047L;
         h *= 0xC2B2AE3D27D4EB4FL;
         h ^= h >>> 29;

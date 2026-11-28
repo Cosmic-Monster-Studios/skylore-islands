@@ -150,7 +150,7 @@ public final class PaddyIsland {
             altitude = l.altitude;
             drop = drop(l);
             long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
-            grid = new OutlineGrid.Trace(l, (int) c[0], (int) c[1], PaddyBuild.others(l)).deepGrid();
+            grid = new OutlineGrid.Trace(l, (int) c[0], (int) c[1], OutlineGrid.others(l)).deepGrid();
             // As many terraces as the island asks for: the room from the rim to the summit pond (less the most the
             // wobble can move the pond's edge) shared among them, each 10 to 14 wide; as many as fit at that width.
             double room = grid.deepest() - RIM_IN - POND_MIN - WOBBLE * WIDEST;

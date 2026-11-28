@@ -186,7 +186,7 @@ public final class AtollIsland {
             long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
             int cx = (int) c[0];
             int cz = (int) c[1];
-            grid = new OutlineGrid.Trace(l, cx, cz, PaddyBuild.others(l)).deepGrid();
+            grid = new OutlineGrid.Trace(l, cx, cz, OutlineGrid.others(l)).deepGrid();
             double best = Double.NEGATIVE_INFINITY;
             int bx = cx;
             int bz = cz;
