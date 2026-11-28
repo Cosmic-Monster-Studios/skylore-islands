@@ -58,12 +58,12 @@ class TerrainBenchTest {
         report("normal", normal);
     }
 
-    /** Every type that is built so far, the oldest first. */
+    /** Every type, the oldest first. */
     @Test
     @Order(2)
     void benchTypedIslands() {
         TerrainProbe.useSeed(TerrainProbe.SEED);
-        for (int type = IslandType.SHATTERED; type <= IslandType.CENOTE; type++) {
+        for (int type = IslandType.SHATTERED; type <= IslandType.LAST; type++) {
             int wanted = type;
             IslandLayout l = TerrainProbe.findLayout(i -> !i.mega && IslandType.of(i) == wanted, 60);
             assertNotNull(l, IslandType.name(type));
@@ -100,6 +100,12 @@ class TerrainBenchTest {
         build("stormcap shape", stormcap, () -> StormcapIsland.shape(stormcap));
         build("archway shape", archway, () -> ArchwayIsland.shape(archway));
         build("cenote shape", cenote, () -> CenoteIsland.shape(cenote));
+        IslandLayout paddy = typed(IslandType.PADDY);
+        IslandLayout atoll = typed(IslandType.ATOLL);
+        IslandLayout chained = typed(IslandType.CHAINED);
+        build("paddy shape", paddy, () -> PaddyIsland.shape(paddy));
+        build("atoll shape", atoll, () -> AtollIsland.shape(atoll));
+        build("chained shape", chained, () -> ChainedIsland.shape(chained));
     }
 
     /**
@@ -113,7 +119,7 @@ class TerrainBenchTest {
         TerrainProbe.useSeed(TerrainProbe.SEED);
         int half = 100;
         List<List<IslandLayout>> byType = new ArrayList<>();
-        for (int type = IslandType.MESA; type <= IslandType.CENOTE; type++) {
+        for (int type = IslandType.MESA; type <= IslandType.CHAINED; type++) {
             byType.add(new ArrayList<>());
         }
         for (int cx = -half; cx < half; cx++) {
@@ -121,7 +127,7 @@ class TerrainBenchTest {
                 IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
                 if (l != null && l.archetype >= 0) {
                     int type = IslandType.of(l);
-                    if (type >= IslandType.MESA && type <= IslandType.CENOTE) {
+                    if (type >= IslandType.MESA && type <= IslandType.CHAINED) {
                         byType.get(type - IslandType.MESA).add(l);
                     }
                 }
@@ -132,6 +138,9 @@ class TerrainBenchTest {
         kept("stormcap", byType.get(2), StormcapIsland::forgetShapes, StormcapIsland::retainedBytes);
         kept("archway", byType.get(3), ArchwayIsland::forgetShapes, ArchwayIsland::retainedBytes);
         kept("cenote", byType.get(4), CenoteIsland::forgetShapes, CenoteIsland::retainedBytes);
+        kept("paddy", byType.get(5), PaddyIsland::forgetShapes, PaddyIsland::retainedBytes);
+        kept("atoll", byType.get(6), AtollIsland::forgetShapes, AtollIsland::retainedBytes);
+        kept("chained", byType.get(7), ChainedIsland::forgetShapes, ChainedIsland::retainedBytes);
     }
 
     private static void kept(String name, List<IslandLayout> all, Runnable forget, ToLongFunction<IslandLayout> bytes) {
@@ -192,6 +201,9 @@ class TerrainBenchTest {
         StormcapIsland.forgetShapes();
         ArchwayIsland.forgetShapes();
         CenoteIsland.forgetShapes();
+        PaddyIsland.forgetShapes();
+        AtollIsland.forgetShapes();
+        ChainedIsland.forgetShapes();
         l.typeShape = null;
     }
 
