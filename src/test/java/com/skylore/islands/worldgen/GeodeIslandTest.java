@@ -957,9 +957,9 @@ class GeodeIslandTest {
             assertFalse(IslandType.listedOffBody(ResourceLocation.parse(id)), id);
         }
         assertFalse(IslandType.listedOffBody(null));
-        // The listed features stay off shattered, geode, capsized, honeycomb, fossil and cascade bodies and those of the
-        // eight later types; frozen, spire and rooted islands keep them like ordinary ones. The type alone decides, with
-        // no id to read.
+        // The listed features stay off shattered, geode, capsized, honeycomb, fossil and cascade bodies and those of
+        // the eight later types; frozen, spire and rooted islands keep them like ordinary ones. The type alone decides,
+        // with no id to read.
         assertTrue(IslandType.keepsListedFeaturesOff(IslandType.GEODE));
         assertTrue(IslandType.keepsListedFeaturesOff(IslandType.SHATTERED));
         assertFalse(IslandType.keepsListedFeaturesOff(IslandType.FROZEN));

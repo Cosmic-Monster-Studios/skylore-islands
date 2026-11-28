@@ -451,8 +451,8 @@ public final class IslandTypeSurface {
     /**
      * A column no island owns, beside a mesa's body: where the terrain draws the cap's edge a block past the outline,
      * the cap's band for each ground block, as on the cap's own outer columns. Columns with no rock return after a
-     * heightmap read; the rest look at the columns within FRINGE blocks, and paint only when every owned one is the same
-     * mesa's main body, so rock another island, a satellite, an islet or a bridge draws there is left alone.
+     * heightmap read; the rest look at the columns within FRINGE blocks, and paint only when every owned one is the
+     * same mesa's main body, so rock another island, a satellite, an islet or a bridge draws there is left alone.
      */
     private static void paintMesaFringe(ChunkAccess chunk, BlockPos.MutableBlockPos pos, int x, int z, int minY) {
         int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z);

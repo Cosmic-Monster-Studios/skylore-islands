@@ -1039,8 +1039,8 @@ class MesaIslandTest {
         System.out.printf("mesa cap and cliff face: %d exposed blocks, unpainted %d (own columns alone: %d), of them %d"
                 + " left beside another island, a satellite, an islet or a bridge%n", total[0], total[1], total[2],
                 total[3]);
-        // Left by the rule on the sample: one column beside the mesa's own satellite on cell -33,-1. More would mean the
-        // fringe leaks beside satellites, islets or bridges.
+        // Left by the rule on the sample: one column beside the mesa's own satellite on cell -33,-1. More would mean
+        // the fringe leaks beside satellites, islets or bridges.
         m.check(total[3] <= LEFT_BESIDE_OTHERS, total[3] + " face blocks left beside other rock");
         m.assertNone();
     }
