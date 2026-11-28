@@ -456,8 +456,7 @@ public final class MesaIsland {
      * canyon and the bay's in the bay. Each is a plane over its top block (PLANE, or half a block where the canyon's
      * floor climbs), so the top block is its own at block level.
      */
-    static double top(IslandLayout l, double normDist, double angle, double smoothHoriz, double macroNoise,
-            double topSurfaceNoise, int x, int z) {
+    static double top(IslandLayout l, double topSurfaceNoise, int x, int z) {
         Shape s = shape(l);
         Place p = new Place(s, x, z);
         if (p.inCanyon(s)) {

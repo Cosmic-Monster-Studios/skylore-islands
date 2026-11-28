@@ -397,7 +397,7 @@ public final class ToadstoolIsland {
 
         /** About how many bytes the shape holds: its fields, the distance grid and the gills. */
         long retainedBytes() {
-            return 16 + 4L * 6 + 8L * 5 + outline.retainedBytes() + 16 + 4L * gillHeading.length + 16
+            return 16 + 4L * 5 + 8L * 5 + outline.retainedBytes() + 16 + 4L * gillHeading.length + 16
                     + 4L * gillEnd.length;
         }
     }
@@ -517,8 +517,7 @@ public final class ToadstoolIsland {
      * the centre to RIM_TOP at the rim, with a share of the plain top's surface noise and plain steps, never under
      * CAP_MIN blocks over the underside.
      */
-    static double top(IslandLayout l, double normDist, double smoothHoriz, double macroNoise, double topSurfaceNoise,
-            int x, int z) {
+    static double top(IslandLayout l, double smoothHoriz, double macroNoise, double topSurfaceNoise, int x, int z) {
         Shape s = shape(l);
         double dome = RIM_TOP + PLANE + (s.domeTop - RIM_TOP) * Math.pow(smoothHoriz, DOME_POW)
                 + NOISE_SHARE * (topSurfaceNoise + 0.5 * macroNoise) * smoothHoriz;

@@ -289,8 +289,7 @@ public final class IslandType {
      * keeps them like an ordinary one.
      */
     public static boolean keepsListedFeaturesOff(int type) {
-        return type == SHATTERED || type == GEODE || type == CAPSIZED || type == HONEYCOMB || type == FOSSIL
-                || type == CASCADE || type >= MESA && type <= CHAINED;
+        return type >= 0 && (LISTED_OFF_TYPES >>> type & 1) != 0;
     }
 
     /**
