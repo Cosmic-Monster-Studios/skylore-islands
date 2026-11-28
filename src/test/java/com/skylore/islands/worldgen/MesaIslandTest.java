@@ -712,6 +712,25 @@ class MesaIslandTest {
         m.assertNone();
     }
 
+    /**
+     * Over every mesa in the test area, not only the sample: the canyon's floor climbs from the mouth's rise to the
+     * plateau over at least as many blocks along the way as it rises, so it climbs a block at a time however the
+     * search for a way in turned out.
+     */
+    @Test
+    void canyonClimbableOnEveryMesa() {
+        Misses m = new Misses();
+        double least = Double.MAX_VALUE;
+        for (IslandLayout l : mesas()) {
+            MesaIsland.Shape s = MesaIsland.shape(l);
+            double run = s.length - s.climbFrom;
+            least = Math.min(least, run / Math.max(1, s.plateau - 2));
+            m.check(run >= s.plateau - 2, "canyon runs " + run + " to rise " + (s.plateau - 2) + " on " + who(l));
+        }
+        System.out.println("mesa canyons over " + mesas().size() + " mesas: least run per rise " + least);
+        m.assertNone();
+    }
+
     /** Nothing stands over the canyon's floor on its centreline. */
     @Test
     void canyonOpenToSky() {
