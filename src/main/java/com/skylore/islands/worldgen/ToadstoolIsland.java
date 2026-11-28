@@ -642,13 +642,20 @@ public final class ToadstoolIsland {
 
     /**
      * True where no carver may cut on toadstool {@code l}: through the cap, from under the lip to over the top, outside
-     * the stalk, so no cave holes the thin cap or its lip.
+     * the stalk, so no cave holes the thin cap or its lip; and through the stalk's and the bulb's skin, as far as their
+     * paint reaches, so no cave opens their unpainted core to the air. A cave may still cut the stalk's core.
      */
     static boolean keepsCarversOut(IslandLayout l, int x, int y, int z) {
         Shape s = shape(l);
         int dy = y - s.altitude;
-        return dy >= GILL_DY - LIP_DROP - SOFT && dy <= s.topMost + SOFT
-                && Math.hypot(x - s.cx, z - s.cz) >= s.stalkR;
+        double r = Math.hypot(x - s.cx, z - s.cz);
+        if (dy >= GILL_DY - LIP_DROP - SOFT && dy <= s.topMost + SOFT && r >= s.stalkR) {
+            return true;
+        }
+        if (r < s.stalkR - SKIN_IN || dy < -s.stalkDepth - FOOT_SLACK) {
+            return false;
+        }
+        return r <= s.stalkR + SKIN_OUT ? dy < GILL_DY : r <= s.bulbR + SKIN_OUT && dy <= s.bulbTopDy() + FOOT_SLACK;
     }
 
     // ---- lights ----------------------------------------------------------------------------------------------

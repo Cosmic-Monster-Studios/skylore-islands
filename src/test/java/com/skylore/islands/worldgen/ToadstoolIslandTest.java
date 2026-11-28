@@ -910,10 +910,11 @@ class ToadstoolIslandTest {
         m.assertNone();
     }
 
-    /** Carvers stay out of the cap past the stalk, and may still cut the stalk. */
+    /** Carvers stay out of the cap past the stalk and out of the stalk's skin, and may still cut the stalk's core. */
     @Test
     void carversKeepOffTheCap() {
         Misses m = new Misses();
+        int[] skin = new int[1];
         for (IslandLayout l : sample()) {
             Grid g = grid(l);
             double stalk = ToadstoolIsland.stalkRadius(l);
@@ -935,7 +936,22 @@ class ToadstoolIslandTest {
             }
             int[] c = ToadstoolIsland.stalkCentre(l);
             m.refute(IslandWater.shouldSkipCarver(c[0], l.altitude - 50, c[1]), "carver kept off the stalk of " + who(l));
+            // The skin, a block inside the stalk's wall and a block outside it, from the foot up to the underside.
+            int foot = l.altitude - ToadstoolIsland.shape(l).stalkDepth;
+            double wall = ToadstoolIsland.shape(l).stalkR;
+            for (double out : new double[] {-1.0, 1.0}) {
+                for (int a = 0; a < 16; a++) {
+                    int x = (int) Math.round(c[0] + (wall + out) * Math.cos(a * Math.PI / 8));
+                    int z = (int) Math.round(c[1] + (wall + out) * Math.sin(a * Math.PI / 8));
+                    for (int y = foot; y < l.altitude + ToadstoolIsland.GILL_DY; y += 3) {
+                        skin[0]++;
+                        m.check(IslandWater.shouldSkipCarver(x, y, z), "carver in the stalk's skin at " + x + "," + y
+                                + "," + z + " on " + who(l));
+                    }
+                }
+            }
         }
+        System.out.println("toadstool stalk skin blocks kept from carvers " + skin[0]);
         m.assertNone();
     }
 
