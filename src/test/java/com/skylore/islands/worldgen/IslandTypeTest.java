@@ -990,6 +990,68 @@ class IslandTypeTest {
         assertEquals(0, other[0] + other[1] + other[2], "held by other islands: " + where);
     }
 
+    /**
+     * Both kinds of distance grid are worked out over the square round the warp's greatest reach and kept over the
+     * island's own bounding box and a margin: over sample mesas, toadstools, archways, chained islands, paddies and
+     * atolls, with and without the other islands' columns taken off, the kept grid reads the same block distance as the
+     * whole square on every column inside its box, and the plain grid everywhere the whole square reaches.
+     */
+    @Test
+    void clippedGridsMatchTheWhole() {
+        int[] types = {IslandType.MESA, IslandType.TOADSTOOL, IslandType.ARCHWAY, IslandType.CHAINED, IslandType.PADDY,
+                IslandType.ATOLL};
+        long columns = 0;
+        long most = 0;
+        long mostWhole = 0;
+        try {
+            for (int type : types) {
+                for (IslandLayout l : spread(type, 4)) {
+                    long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+                    for (boolean others : new boolean[] {false, true}) {
+                        for (boolean deep : new boolean[] {false, true}) {
+                            OutlineGrid.keepWhole = false;
+                            OutlineGrid kept = grid(l, c, others, deep);
+                            OutlineGrid.keepWhole = true;
+                            OutlineGrid whole = grid(l, c, others, deep);
+                            OutlineGrid.keepWhole = false;
+                            if (!deep) {
+                                most = Math.max(most, kept.retainedBytes());
+                                mostWhole = Math.max(mostWhole, whole.retainedBytes());
+                            }
+                            int[] box = deep ? kept.box() : whole.box();
+                            for (int x = box[0] - 2; x <= box[2] + 2; x++) {
+                                for (int z = box[1] - 2; z <= box[3] + 2; z++) {
+                                    boolean inside = x >= kept.box()[0] && x < kept.box()[2] && z >= kept.box()[1]
+                                            && z < kept.box()[3];
+                                    if (deep && !inside) {
+                                        continue;
+                                    }
+                                    columns++;
+                                    if (kept.inDist(x, z) != whole.inDist(x, z)) {
+                                        assertEquals(whole.inDist(x, z), kept.inDist(x, z), (deep ? "deep " : "")
+                                                + "grid at " + x + "," + z + " on " + IslandType.name(type) + " cell "
+                                                + l.cellX + "," + l.cellZ);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            OutlineGrid.keepWhole = false;
+        }
+        System.out.println("clipped grids: " + columns + " columns compared; most kept by a plain grid " + most
+                + " bytes, against " + mostWhole + " for the whole square");
+        assertTrue(columns > 1_000_000, "columns " + columns);
+    }
+
+    private static OutlineGrid grid(IslandLayout l, long[] c, boolean others, boolean deep) {
+        OutlineGrid.Trace t = others ? new OutlineGrid.Trace(l, (int) c[0], (int) c[1], OutlineGrid.others(l))
+                : new OutlineGrid.Trace(l, (int) c[0], (int) c[1]);
+        return deep ? t.deepGrid() : t.grid();
+    }
+
     /** Every type but frozen changes the body. */
     private static boolean body(int type) {
         return type != IslandType.NONE && type != IslandType.FROZEN;

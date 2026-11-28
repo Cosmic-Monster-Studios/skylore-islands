@@ -170,6 +170,14 @@ final class OutlineGrid {
         return out.toArray(new IslandLayout[0]);
     }
 
+    /** The block columns the grid's corners span, as {min x, min z, max x, max z} (test hook). */
+    int[] box() {
+        return new int[] {gx, gz, gx + GRID * (gnx - 1), gz + GRID * (gnz - 1)};
+    }
+
+    /** True keeps a grid's whole square, unclipped, for comparing against (test hook). */
+    static volatile boolean keepWhole;
+
     /** True scans every column of the trace's square with {@link #normAt}, for comparing against (test hook). */
     static volatile boolean fullScan;
 
@@ -279,6 +287,8 @@ final class OutlineGrid {
         private static final int[][] RING = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
         /** A deep grid keeps this many corners round the edges' bounding box. */
         private static final int KEEP_MARGIN = 2;
+        /** A grid keeps this many corners round the edges' bounding box: DIST_BAND's worth. */
+        private static final int BAND_MARGIN = (int) Math.ceil(DIST_BAND / GRID);
         /** Midpoints reach corner columns this far round them; further out the distance is held at DIST_BAND. */
         private static final double REACH = 28.0;
         private static final int MAX_STEPS = 1 << 16;
@@ -550,14 +560,51 @@ final class OutlineGrid {
             return to;
         }
 
-        /** The distance grid over the whole outline and DIST_BAND past it. */
+        /**
+         * The distance grid over the whole outline and DIST_BAND past it. It is worked out over the square round the
+         * greatest reach and kept only over the edges' own bounding box and {@link #BAND_MARGIN} corners round it:
+         * every corner dropped lies DIST_BAND or more from every edge, so it read -DIST_BAND, as {@link #inDist} reads
+         * off the grid, and the grid answers as the whole square would everywhere.
+         */
         OutlineGrid grid() {
             int span = (int) Math.ceil(reach + DIST_BAND) + GRID;
             int gx = Math.floorDiv(cx - span, GRID) * GRID;
             int gz = Math.floorDiv(cz - span, GRID) * GRID;
             int gnx = (cx + span - gx) / GRID + 2;
             int gnz = (cz + span - gz) / GRID + 2;
-            return new OutlineGrid(gx, gz, gnx, gnz, distances(gx, gz, gnx, gnz));
+            short[] whole = distances(gx, gz, gnx, gnz);
+            int[] keep = kept(gx, gz, gnx, gnz, BAND_MARGIN);
+            int kx = keep[2] - keep[0] + 1;
+            int kz = keep[3] - keep[1] + 1;
+            short[] out = new short[kx * kz];
+            for (int i = keep[0]; i <= keep[2]; i++) {
+                System.arraycopy(whole, i * gnz + keep[1], out, (i - keep[0]) * kz, kz);
+            }
+            return new OutlineGrid(gx + GRID * keep[0], gz + GRID * keep[1], kx, kz, out);
+        }
+
+        /**
+         * The corners a grid from (gx, gz), gnx by gnz, keeps: the edges' bounding box and {@code margin} corners round
+         * it, as {i0, k0, i1, k1}; the whole grid while {@link #keepWhole} is set.
+         */
+        private int[] kept(int gx, int gz, int gnx, int gnz, int margin) {
+            if (keepWhole) {
+                return new int[] {0, 0, gnx - 1, gnz - 1};
+            }
+            double minX = cx;
+            double minZ = cz;
+            double maxX = cx;
+            double maxZ = cz;
+            for (int p = 0; p < count; p++) {
+                minX = Math.min(minX, points[2 * p]);
+                maxX = Math.max(maxX, points[2 * p]);
+                minZ = Math.min(minZ, points[2 * p + 1]);
+                maxZ = Math.max(maxZ, points[2 * p + 1]);
+            }
+            return new int[] {Math.max(0, (int) Math.floor((minX - gx) / GRID) - margin),
+                    Math.max(0, (int) Math.floor((minZ - gz) / GRID) - margin),
+                    Math.min(gnx - 1, (int) Math.ceil((maxX - gx) / GRID) + margin),
+                    Math.min(gnz - 1, (int) Math.ceil((maxZ - gz) / GRID) + margin)};
         }
 
         /**
@@ -675,20 +722,11 @@ final class OutlineGrid {
                     }
                 }
             }
-            double minX = cx;
-            double minZ = cz;
-            double maxX = cx;
-            double maxZ = cz;
-            for (int p = 0; p < count; p++) {
-                minX = Math.min(minX, points[2 * p]);
-                maxX = Math.max(maxX, points[2 * p]);
-                minZ = Math.min(minZ, points[2 * p + 1]);
-                maxZ = Math.max(maxZ, points[2 * p + 1]);
-            }
-            int i0 = Math.max(0, (int) Math.floor((minX - gx) / GRID) - KEEP_MARGIN);
-            int k0 = Math.max(0, (int) Math.floor((minZ - gz) / GRID) - KEEP_MARGIN);
-            int i1 = Math.min(gnx - 1, (int) Math.ceil((maxX - gx) / GRID) + KEEP_MARGIN);
-            int k1 = Math.min(gnz - 1, (int) Math.ceil((maxZ - gz) / GRID) + KEEP_MARGIN);
+            int[] keep = kept(gx, gz, gnx, gnz, KEEP_MARGIN);
+            int i0 = keep[0];
+            int k0 = keep[1];
+            int i1 = keep[2];
+            int k1 = keep[3];
             int kx = i1 - i0 + 1;
             int kz = k1 - k0 + 1;
             short[] out = new short[kx * kz];
