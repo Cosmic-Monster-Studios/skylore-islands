@@ -85,11 +85,11 @@ class VoidChunkTest {
     }
 
     /**
-     * No chunk stamped void holds a solid block on a column a typed island holds. What void chunks still hold is
-     * printed and pinned per sample set: chunks, solid columns and blocks, split into columns a plain island holds
-     * (its own rim between the samples, which the chunk check does not look for) and columns no island holds (rock the
-     * lattice draws in from the next chunk's corners at x0 + 16 and z0 + 16). The samples alone, without the look at
-     * chunks a typed island may reach, are printed beside them.
+     * No chunk stamped void holds a solid block on a column an island of the eight newest types holds. What void
+     * chunks still hold is printed and pinned per sample set: chunks, solid columns and blocks, split into columns
+     * another island holds, plain or of an older type (its own rim between the samples, which the chunk check leaves
+     * to them), and columns no island holds (rock the lattice draws in from the next chunk's corners at x0 + 16 and
+     * z0 + 16). The samples alone, without the look at chunks one of the eight may reach, are printed beside them.
      */
     @Test
     void voidChunksHoldNoTypedColumn() {
@@ -119,29 +119,29 @@ class VoidChunkTest {
                     add(now, r);
                     if (r[2] > 0) {
                         typedHeld += r[2];
-                        where.add(IslandType.name(type) + " chunk " + cx + "," + cz + ": " + r[2] + " typed columns");
+                        where.add(IslandType.name(type) + " chunk " + cx + "," + cz + ": " + r[2] + " columns of the eight");
                     }
                 }
             }
-            System.out.printf("VOID %s: before %d chunks, %d columns (%d typed, %d plain, %d none), %d blocks; "
-                    + "now %d chunks, %d columns (%d typed, %d plain, %d none), %d blocks%n", IslandType.name(type),
+            System.out.printf("VOID %s: before %d chunks, %d columns (%d newer, %d other, %d none), %d blocks; "
+                    + "now %d chunks, %d columns (%d newer, %d other, %d none), %d blocks%n", IslandType.name(type),
                     before[0], before[2] + before[3] + before[4], before[2], before[3], before[4], before[1], now[0],
                     now[2] + now[3] + now[4], now[2], now[3], now[4], now[1]);
             pins.add(now[0]);
             pins.add(now[3]);
             pins.add(now[4]);
         }
-        assertEquals(0, typedHeld, "typed columns in void chunks: " + where);
+        assertEquals(0, typedHeld, "newer types' columns in void chunks: " + where);
         // What void chunks still hold, per set in TYPES order: chunks, plain-held columns, columns no island holds.
         assertEquals(PINNED, pins, "void chunks, plain columns, lattice columns per set");
     }
 
     /**
      * {@link #voidChunksHoldNoTypedColumn}'s pinned counts, three per set in TYPES order (plain, mesa, toadstool,
-     * stormcap, archway, cenote, paddy, atoll, chained): void chunks with solid blocks, their columns a plain island
-     * holds, their columns no island holds.
+     * stormcap, archway, cenote, paddy, atoll, chained): void chunks with solid blocks, their columns an island not of
+     * the eight holds, their columns no island holds.
      */
-    private static final List<Integer> PINNED = List.of(6, 7, 3, 1, 0, 1, 2, 7, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 4, 3, 1,
+    private static final List<Integer> PINNED = List.of(6, 7, 3, 1, 0, 1, 2, 7, 0, 0, 0, 0, 0, 0, 0, 2, 3, 0, 4, 3, 1,
             0, 0, 0, 2, 1, 16);
 
     /**
@@ -165,6 +165,99 @@ class VoidChunkTest {
             }
         }
         assertTrue(island > 10_000, "island chunks " + island);
+    }
+
+    private static final int[] OLDER = {IslandType.SHATTERED, IslandType.SPIRE, IslandType.GEODE, IslandType.FROZEN,
+            IslandType.CAPSIZED, IslandType.HONEYCOMB, IslandType.FOSSIL, IslandType.ROOTED, IslandType.CASCADE};
+
+    /** The chunk check by its samples alone: the answer for plain islands and the nine older types. */
+    private static boolean bySamples(int cx, int cz) {
+        return com.skylore.islands.worldgen.IslandLayout.chunkAabbMightContainIsland(cx, cz)
+                && (com.skylore.islands.worldgen.IslandLayout.chunkHasSampledIslandColumn(cx, cz)
+                || com.skylore.islands.worldgen.IslandLayout.isletLayoutNearChunk(cx, cz) != null);
+    }
+
+    /**
+     * Round plain islands and the nine older types the chunk check answers by its samples alone, as before the eight
+     * newest types were added: the column by column look is for the eight. Prints, per older type, what its sample
+     * islands still lose in chunks the samples call void (columns the type's islands hold, and their blocks), for the
+     * record; nothing is asserted of it.
+     */
+    @Test
+    void olderTypesAndPlainKeepTheSamplesAnswer() {
+        Set<Long> seen = new HashSet<>();
+        int chunks = 0;
+        int newer = 0;
+        for (int type : new int[] {IslandType.NONE, IslandType.SHATTERED, IslandType.SPIRE, IslandType.GEODE,
+                IslandType.FROZEN, IslandType.CAPSIZED, IslandType.HONEYCOMB, IslandType.FOSSIL, IslandType.ROOTED,
+                IslandType.CASCADE}) {
+            int lostChunks = 0;
+            int lostColumns = 0;
+            int lostBlocks = 0;
+            for (long[] c : chunksRound(type, seen)) {
+                int cx = (int) c[0];
+                int cz = (int) c[1];
+                chunks++;
+                boolean samples = bySamples(cx, cz);
+                boolean island = CellularIslandDensityFunction.chunkMightContainIsland(cx, cz);
+                if (island != samples) {
+                    // Only a chunk holding a column of one of the eight newest types may answer otherwise.
+                    assertTrue(holdsNewer(cx, cz), "chunk " + cx + "," + cz + " near " + IslandType.name(type));
+                    newer++;
+                    continue;
+                }
+                if (samples || type == IslandType.NONE) {
+                    continue;
+                }
+                int[] r = solidIn(cx, cz);
+                if (r[3] > 0) {
+                    lostChunks++;
+                    lostColumns += r[3];
+                    lostBlocks += r[1];
+                }
+            }
+            System.out.printf("VOID older %s: chunks the samples call void holding island columns %d, columns %d,"
+                    + " blocks in those chunks %d%n", IslandType.name(type), lostChunks, lostColumns, lostBlocks);
+        }
+        System.out.println("VOID older: chunks " + chunks + ", let through for a newer island's column " + newer);
+        assertTrue(chunks > 10_000, "chunks " + chunks);
+    }
+
+    private static boolean holdsNewer(int cx, int cz) {
+        for (int x = cx * 16; x < cx * 16 + 16; x++) {
+            for (int z = cz * 16; z < cz * 16 + 16; z++) {
+                IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                if (at != null && (IslandType.NEWER_TYPES >>> IslandType.of(at) & 1) != 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Chunks seen in game on seed 20261126 under the pack's config, which the samples call void: mesa "b"'s two (its
+     * cell -19,8) and the toadstool's cap rows z 1358 and 1359 from x -19255 to -19239 (its cell -38,2). They are
+     * island chunks, with a band.
+     */
+    @Test
+    void chunksSeenInGameStayIslands() {
+        TerrainProbe.useSeed(20261126L);
+        try {
+            assertEquals(IslandType.MESA, IslandType.of(TerrainProbe.layoutOfCell(-19, 8)));
+            assertEquals(IslandType.TOADSTOOL, IslandType.of(TerrainProbe.layoutOfCell(-38, 2)));
+            for (int[] c : new int[][] {{-599, 268}, {-603, 269}, {-1204, 84}, {-1203, 84}}) {
+                assertTrue(CellularIslandDensityFunction.chunkMightContainIsland(c[0], c[1]), "chunk " + c[0] + ","
+                        + c[1]);
+                assertNotNull(CellularIslandDensityFunction.sampleIslandYBand(c[0], c[1]), "band of " + c[0] + ","
+                        + c[1]);
+            }
+            for (int[] c : new int[][] {{-599, 268}, {-603, 269}, {-1203, 84}}) {
+                assertTrue(!bySamples(c[0], c[1]), "the samples alone find chunk " + c[0] + "," + c[1]);
+            }
+        } finally {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+        }
     }
 
     private static void add(int[] to, int[] r) {
@@ -236,7 +329,7 @@ class VoidChunkTest {
                 out[0]++;
                 out[1] += here;
                 IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x0 + dx, z0 + dz);
-                out[at == null ? 4 : IslandType.of(at) != IslandType.NONE ? 2 : 3]++;
+                out[at == null ? 4 : (IslandType.NEWER_TYPES >>> IslandType.of(at) & 1) != 0 ? 2 : 3]++;
             }
         }
         return out;

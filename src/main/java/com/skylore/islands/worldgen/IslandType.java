@@ -475,6 +475,47 @@ public final class IslandType {
         return type != NONE && type != FROZEN;
     }
 
+    /** Bit {@code 1 << type} for each of the eight newest types, mesa to chained. */
+    public static final int NEWER_TYPES = 1 << MESA | 1 << TOADSTOOL | 1 << STORMCAP | 1 << ARCHWAY | 1 << CENOTE
+            | 1 << PADDY | 1 << ATOLL | 1 << CHAINED;
+
+    /**
+     * True when island {@code l} is of one of the eight newest types. Their rolls are tried first, from the hashes
+     * alone, and the type is worked out only for an island one of them passes, so an island none passes costs no
+     * fit of any type.
+     */
+    static boolean isNewer(IslandLayout l) {
+        return mayBeNewer(l) && (NEWER_TYPES >>> of(l) & 1) != 0;
+    }
+
+    /**
+     * False when no roll of the eight newest types can pass for island {@code l}: {@link #candidate}'s exclusions, and
+     * each of the eight's radius bounds and slice of its hash, without any fit or any earlier type's roll.
+     */
+    private static boolean mayBeNewer(IslandLayout l) {
+        if (l.mega || CellularIslandDensityFunction.usingNetherLayout()
+                || !(l.archetype == 0 || l.archetype == 2 || l.archetype == 3)
+                || (l.cellX == 0 && l.cellZ == 0)) {
+            return false;
+        }
+        int radius = l.baseRadius;
+        long h3 = mix(l.cellHash ^ 0xD6E8FEB86659FD93L);
+        long h4 = mix(l.cellHash ^ 0xA0761D6478BD642FL);
+        long h5 = mix(l.cellHash ^ 0xE7037ED1A0B428DBL);
+        return radius >= MIN_RADIUS_MESA && radius <= MAX_RADIUS_MESA && passes(h3, 16, SkyloreConfig.mesaChance())
+                || radius >= MIN_RADIUS_TOADSTOOL && radius <= MAX_RADIUS_TOADSTOOL
+                        && passes(h3, 32, SkyloreConfig.toadstoolChance())
+                || radius >= MIN_RADIUS_STORMCAP && radius <= MAX_RADIUS_STORMCAP
+                        && passes(h3, 48, SkyloreConfig.stormcapChance())
+                || radius >= MIN_RADIUS_ARCHWAY && radius <= MAX_RADIUS_ARCHWAY
+                        && passes(h4, 0, SkyloreConfig.archwayChance())
+                || radius >= MIN_RADIUS_CENOTE && passes(h4, 16, SkyloreConfig.cenoteChance())
+                || radius >= MIN_RADIUS_PADDY && radius <= MAX_RADIUS_PADDY && passes(h4, 32, SkyloreConfig.paddyChance())
+                || radius >= MIN_RADIUS_ATOLL && radius <= MAX_RADIUS_ATOLL && passes(h4, 48, SkyloreConfig.atollChance())
+                || radius >= MIN_RADIUS_CHAINED && radius <= MAX_RADIUS_CHAINED
+                        && passes(h5, 0, SkyloreConfig.chainedChance());
+    }
+
     private static int compute(IslandLayout l) {
         int type = candidate(l);
         if (reshapesBody(type) && !IslandCentre.ownsItsCentre(l)) {

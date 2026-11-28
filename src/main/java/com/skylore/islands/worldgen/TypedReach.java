@@ -6,7 +6,8 @@ import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.Island
 
 /**
  * Where typed islands (see {@link IslandType}) can hold columns, chunk by chunk: the typed paint skips chunks no typed
- * island reaches, and the chunk check looks again at chunks its samples miss but a typed island may reach. Reads the
+ * island reaches, and the chunk check looks again at chunks its samples miss but an island of the eight newest types
+ * may reach. Reads the
  * layouts only: no column lookups, no kept shapes, so it is safe inside the chunk check and the column cache.
  */
 final class TypedReach {
@@ -60,13 +61,18 @@ final class TypedReach {
      */
     private static final int KEPT_CELLS = 16;
 
-    private static final ThreadLocal<NearCell[]> NEAR_CELLS = ThreadLocal.withInitial(() -> {
+    /** The cells kept for every typed island, which the typed paint asks about. */
+    private static final ThreadLocal<NearCell[]> NEAR_CELLS = ThreadLocal.withInitial(TypedReach::keptCells);
+    /** The cells kept for the islands of the eight newest types only, which the chunk check asks about. */
+    private static final ThreadLocal<NearCell[]> NEAR_CELLS_NEWER = ThreadLocal.withInitial(TypedReach::keptCells);
+
+    private static NearCell[] keptCells() {
         NearCell[] cells = new NearCell[KEPT_CELLS];
         for (int i = 0; i < KEPT_CELLS; i++) {
             cells[i] = new NearCell();
         }
         return cells;
-    });
+    }
 
     /**
      * False only when no column of chunk (chunkX, chunkZ) can belong to a typed island: none of the typed islands'
@@ -75,6 +81,19 @@ final class TypedReach {
      * them pays a thread-local read and a compare, and one near them a few box tests more.
      */
     static boolean mayHoldTypedColumn(int chunkX, int chunkZ) {
+        return mayHold(NEAR_CELLS.get(), false, chunkX, chunkZ);
+    }
+
+    /**
+     * {@link #mayHoldTypedColumn} for the islands of the eight newest types alone (mesa to chained, see
+     * {@link IslandType#NEWER_TYPES}), their satellites, islets and ledges, and land bridges with one of them at an end.
+     * Kept apart from the paint's cells, so the chunk check pays for none of the older types.
+     */
+    static boolean mayHoldNewerColumn(int chunkX, int chunkZ) {
+        return mayHold(NEAR_CELLS_NEWER.get(), true, chunkX, chunkZ);
+    }
+
+    private static boolean mayHold(NearCell[] cells, boolean newerOnly, int chunkX, int chunkZ) {
         int cellSize = SkyloreConfig.cellSize();
         int minX = chunkX << 4;
         int minZ = chunkZ << 4;
@@ -83,7 +102,6 @@ final class TypedReach {
         long key = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt()
                 ^ com.skylore.islands.worldgen.IslandLayout.packedXZ(cellX, cellZ)
                 ^ SkyloreConfig.generation() * 0x9E3779B97F4A7C15L;
-        NearCell[] cells = NEAR_CELLS.get();
         NearCell near = cells[0];
         if (near.key != key) {
             // Most recent first: a cell found further down moves to the front, a new one takes the last slot's place.
@@ -95,7 +113,7 @@ final class TypedReach {
                 at = KEPT_CELLS - 1;
                 near = cells[at];
                 near.key = Long.MIN_VALUE;
-                fillNearCell(near, cellX, cellZ, cellSize);
+                fillNearCell(near, cellX, cellZ, cellSize, newerOnly);
                 near.key = key;
             } else {
                 near = cells[at];
@@ -253,7 +271,7 @@ final class TypedReach {
      * that reach cell (cellX, cellZ) or the warp's reach round it. Walks the cells within an island's greatest reach,
      * as the chunk tests do, and for land bridges the cells a bridge's far island can stand in past them.
      */
-    private static void fillNearCell(NearCell near, int cellX, int cellZ, int cellSize) {
+    private static void fillNearCell(NearCell near, int cellX, int cellZ, int cellSize, boolean newerOnly) {
         int minAlt = SkyloreConfig.minIslandAltitude();
         int maxAlt = SkyloreConfig.maxIslandAltitude();
         int minRad = SkyloreConfig.minIslandRadius();
@@ -282,7 +300,7 @@ final class TypedReach {
             for (int cz = fromZ - apart; cz <= toZ + apart; cz++) {
                 IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutForCell(cx, cz, cellSize, minAlt, maxAlt,
                         minRad, maxRad);
-                if (l == null || IslandType.of(l) == IslandType.NONE) {
+                if (l == null || (newerOnly ? !IslandType.isNewer(l) : IslandType.of(l) == IslandType.NONE)) {
                     continue;
                 }
                 if (cx >= fromX && cx <= toX && cz >= fromZ && cz <= toZ) {

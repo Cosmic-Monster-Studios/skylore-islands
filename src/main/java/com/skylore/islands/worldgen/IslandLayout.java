@@ -529,15 +529,15 @@ public final class IslandLayout {
     private static final ThreadLocal<Held> HELD = ThreadLocal.withInitial(Held::new);
 
     /**
-     * For a chunk the samples and the islet test miss: every island that really holds one of its columns, empty when
-     * none does. A typed island's rim, lip, satellite or bridge can hold columns between the samples, so where a typed
-     * island may reach the chunk ({@link TypedReach}) all 256 columns are looked up once; anywhere else the answer is
-     * empty for a thread-local read and a compare. The last chunk's answer is kept, so the chunk check and the stamp
-     * after it pay for one look between them. Column lookups only: no island's kept shape is built here, so it is safe
-     * inside the chunk check, which runs while the column cache is being prepared.
+     * For a chunk the samples and the islet test miss: every island that holds one of its columns, when one of them is
+     * of the eight newest types (mesa to chained); empty otherwise. Those islands' rims, lips, satellites and bridges
+     * can hold columns between the samples, so where one of them may reach the chunk
+     * ({@link TypedReach#mayHoldNewerColumn}) all 256 columns are looked up once; anywhere else the answer is empty for
+     * a thread-local read and a compare, and plain islands and the older types are judged by the samples alone. The
+     * last chunk's answer is kept, so the chunk check and the stamp after it pay for one look between them.
      */
     static CellularIslandDensityFunction.IslandLayout[] heldLayouts(int chunkX, int chunkZ) {
-        if (!TypedReach.mayHoldTypedColumn(chunkX, chunkZ)) {
+        if (!TypedReach.mayHoldNewerColumn(chunkX, chunkZ)) {
             return NO_LAYOUTS;
         }
         long key = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt()
@@ -549,14 +549,19 @@ public final class IslandLayout {
         int x0 = chunkX << 4;
         int z0 = chunkZ << 4;
         CellularIslandDensityFunction.IslandLayout[] found = NO_LAYOUTS;
+        boolean newer = false;
         for (int dx = 0; dx < 16; dx++) {
             for (int dz = 0; dz < 16; dz++) {
                 CellularIslandDensityFunction.IslandLayout l = layoutContaining(x0 + dx, z0 + dz);
                 if (l != null && !java.util.Arrays.asList(found).contains(l)) {
                     found = java.util.Arrays.copyOf(found, found.length + 1);
                     found[found.length - 1] = l;
+                    newer |= IslandType.isNewer(l);
                 }
             }
+        }
+        if (!newer) {
+            found = NO_LAYOUTS;
         }
         slot.layouts = found;
         slot.key = key;
@@ -596,8 +601,8 @@ public final class IslandLayout {
             return cache[1] != 0L;
         }
         boolean aabb = chunkAabbMightContainIsland(chunkX, chunkZ);
-        // Last, a chunk a typed island may reach is looked at column by column: its rim or a bridge can pass between
-        // the samples. That look only ever turns a void answer into an island one.
+        // Last, a chunk an island of the eight newest types may reach is looked at column by column: its rim or a
+        // bridge can pass between the samples. That look only ever turns a void answer into an island one.
         boolean inside = aabb && (chunkHasSampledIslandColumn(chunkX, chunkZ) || isletLayoutNearChunk(chunkX, chunkZ) != null
                 || heldLayouts(chunkX, chunkZ).length > 0);
         cache[0] = key;
