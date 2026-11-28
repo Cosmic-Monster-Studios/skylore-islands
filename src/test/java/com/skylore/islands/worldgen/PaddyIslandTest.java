@@ -812,8 +812,9 @@ class PaddyIslandTest {
             }
             m.check(spills == PaddyIsland.notchSites(l).length / PaddyIsland.NOTCH_STRIDE, spills + " spills beside "
                     + "water for " + PaddyIsland.notchSites(l).length / PaddyIsland.NOTCH_STRIDE + " notches" + on);
-            // Along x and along z, every run of rock between water of two levels is at least 2 columns, but beside a
-            // notch, whose water reaches through its dyke.
+            // Along x and along z, every run of rock between water of two levels is at least 2 columns, but from a
+            // notch's own columns, whose water reaches through its dyke.
+            Set<Integer> notches = notchColumns(w, l);
             for (int axis = 0; axis < 2; axis++) {
                 for (int a = 0; a < (axis == 0 ? w.nz : w.nx); a++) {
                     int lastWater = Integer.MIN_VALUE;
@@ -828,8 +829,8 @@ class PaddyIslandTest {
                             whole &= w.ground[at] != Integer.MIN_VALUE;
                             continue;
                         }
-                        if (lastWater != Integer.MIN_VALUE && run > 0 && whole && y != lastWater && !byNotch(w, at)
-                                && !byNotch(w, lastAt)) {
+                        if (lastWater != Integer.MIN_VALUE && run > 0 && whole && y != lastWater
+                                && !byNotch(w, notches, at) && !byNotch(w, notches, lastAt)) {
                             across.merge(Math.min(run, 9), 1, Integer::sum);
                             int x = w.x0 + (axis == 0 ? b : a);
                             int z = w.z0 + (axis == 0 ? a : b);
@@ -848,19 +849,27 @@ class PaddyIslandTest {
         m.assertNone();
     }
 
-    /** True when column {@code at} of the island's box is within 2 columns of one holding a spill and fall. */
-    private static boolean byNotch(Island w, int at) {
-        int i = at / w.nz;
-        int k = at % w.nz;
-        for (int di = -2; di <= 2; di++) {
-            for (int dk = -2; dk <= 2; dk++) {
-                int n = w.index(w.x0 + i + di, w.z0 + k + dk);
-                if (n >= 0 && w.falls[n]) {
-                    return true;
+    /**
+     * True when column {@code at} of the island's box is one of a notch's own: its two columns through the dyke or the
+     * fall's column past them.
+     */
+    private static boolean byNotch(Island w, Set<Integer> notchColumns, int at) {
+        return notchColumns.contains(at);
+    }
+
+    /** The box indices of every notch's own columns, as {@link #byNotch} asks for them. */
+    private static Set<Integer> notchColumns(Island w, IslandLayout l) {
+        Set<Integer> out = new HashSet<>();
+        int[] n = PaddyIsland.notchSites(l);
+        for (int o = 0; o < n.length; o += PaddyIsland.NOTCH_STRIDE) {
+            for (int a = 0; a <= 2; a++) {
+                int at = w.index(n[o] + a * n[o + 2], n[o + 1] + a * n[o + 3]);
+                if (at >= 0) {
+                    out.add(at);
                 }
             }
         }
-        return false;
+        return out;
     }
 
     /**
