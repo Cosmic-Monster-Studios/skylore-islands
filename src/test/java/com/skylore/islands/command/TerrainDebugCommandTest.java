@@ -192,4 +192,30 @@ class TerrainDebugCommandTest {
             SkyloreConfig.clearTestOverride();
         }
     }
+
+    @Test
+    void debugLandsOnTheBolt() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        try {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+            int[] hit = TerrainDebugCommand.findIslandOfType(com.skylore.islands.worldgen.IslandType.CHAINED, 0, 0,
+                    TerrainDebugCommand.TYPE_SEARCH_CELLS);
+            assertNotNull(hit, "a chained island within " + TerrainDebugCommand.TYPE_SEARCH_CELLS + " cells");
+            var l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(hit[0], hit[2]);
+            assertNotNull(l);
+            assertTrue(com.skylore.islands.worldgen.IslandType.isChained(l), "lands on a chained island");
+            assertTrue(com.skylore.islands.worldgen.ChainedIsland.anchorCount(l) > 0, "the island holds chains");
+            assertArrayEquals(com.skylore.islands.worldgen.ChainedIsland.boltTop(l), hit, "lands on the bolt's plate");
+            assertTrue(com.skylore.islands.worldgen.ChainedIsland.chainBlock(l, hit[0], hit[1], hit[2]) != null,
+                    "the plate under the landing");
+            assertFalse(com.skylore.islands.worldgen.ChainedIsland.slotAt(l, hit[0], hit[2]), "lands over a slot");
+            for (int y = hit[1] + 1; y <= hit[1] + 2; y++) {
+                assertFalse(TerrainProbe.solid(hit[0], y, hit[2]), "rock over the landing");
+                assertNull(com.skylore.islands.worldgen.ChainedIsland.chainBlock(l, hit[0], y, hit[2]),
+                        "chain over the landing");
+            }
+        } finally {
+            SkyloreConfig.clearTestOverride();
+        }
+    }
 }

@@ -366,16 +366,17 @@ public final class IslandType {
      * {@link #treelessAt}. Placed features check those columns only in chunks near such an island.
      */
     public static final int TREE_FREE_TYPES = 1 << ROOTED | 1 << MESA | 1 << STORMCAP | 1 << ARCHWAY | 1 << CENOTE
-            | 1 << PADDY | 1 << ATOLL;
+            | 1 << PADDY | 1 << ATOLL | 1 << CHAINED;
 
     /**
      * True on a column trees are kept off, by the same name match as a rooted island's canopy: a mesa's canyon and bay,
      * where a tree would block the climb, a stormcap's scorched ground, bare but for its charred trunks, an archway's
      * arch and the ground round its feet, where a tree would stand in the stone, the floor under a cenote's ledge and
      * the walk by its head, where a trunk would stand in the walk, a paddy's terraces, whose rings of water a canopy
-     * would hide, and an atoll's lagoon, banks, notches, falls, pools and ledges, where a tree would stand in the water
-     * or block it. Decoration runs after trees, so a tree left there would stay. One cached layout lookup and a type
-     * compare for every other column.
+     * would hide, an atoll's lagoon, banks, notches, falls, pools and ledges, where a tree would stand in the water or
+     * block it, and a chained island's slots, ring bolts and anchors, where a trunk would stand in the walk. Decoration
+     * runs after trees, so a tree left there would stay. One cached layout lookup and a type compare for every other
+     * column.
      */
     public static boolean treelessAt(int x, int z) {
         IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
@@ -389,6 +390,7 @@ public final class IslandType {
             case CENOTE -> CenoteIsland.underLedge(l, x, z);
             case PADDY -> PaddyIsland.onTerraces(l, x, z);
             case ATOLL -> AtollIsland.treeless(l, x, z);
+            case CHAINED -> ChainedIsland.treeless(l, x, z);
             default -> false;
         };
     }

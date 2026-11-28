@@ -144,6 +144,11 @@ public final class IslandSurface {
                 // terrace.
                 return AtollIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
             }
+            if (type == IslandType.CHAINED) {
+                // A thin slab, a share of the plain top terraced as it is, cut down to the floor of each chain's slot;
+                // no ridge, twin peak or terrace.
+                return ChainedIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+            }
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;

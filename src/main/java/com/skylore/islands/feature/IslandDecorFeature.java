@@ -5,6 +5,7 @@ import com.skylore.islands.worldgen.ArchwayIsland;
 import com.skylore.islands.worldgen.AtollIsland;
 import com.skylore.islands.worldgen.CascadeIsland;
 import com.skylore.islands.worldgen.CenoteIsland;
+import com.skylore.islands.worldgen.ChainedIsland;
 import com.skylore.islands.worldgen.DarkSpaceLights;
 import com.skylore.islands.worldgen.FossilIsland;
 import com.skylore.islands.worldgen.GeodeIsland;
@@ -199,7 +200,8 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
     /** Bit {@code 1 << type} for each type whose islands this feature decorates here. */
     private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL | 1 << IslandType.ROOTED
             | 1 << IslandType.CASCADE | 1 << IslandType.MESA | 1 << IslandType.STORMCAP | 1 << IslandType.ARCHWAY
-            | 1 << IslandType.CENOTE | 1 << IslandType.TOADSTOOL | 1 << IslandType.PADDY | 1 << IslandType.ATOLL;
+            | 1 << IslandType.CENOTE | 1 << IslandType.TOADSTOOL | 1 << IslandType.PADDY | 1 << IslandType.ATOLL
+            | 1 << IslandType.CHAINED;
 
     /**
      * The decoration of the typed islands reaching this chunk, each by its own type. Nothing to do, after one compare,
@@ -225,6 +227,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 case IslandType.TOADSTOOL -> placeToadstool(level, l, chunkX, chunkZ);
                 case IslandType.PADDY -> placePaddy(level, l, chunkX, chunkZ);
                 case IslandType.ATOLL -> placeAtoll(level, l, chunkX, chunkZ);
+                case IslandType.CHAINED -> placeChained(level, l, chunkX, chunkZ);
                 default -> false;
             };
         }
@@ -692,6 +695,111 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             placed = true;
         }
         return placed;
+    }
+
+    /**
+     * A chained island's chains with their ring bolts, the walk's lights, the plate and posts, the lanterns and the
+     * cache inside this chunk, in that order. The chains, plate and posts are blocks per position over their boxes,
+     * swept over the part of each box in this chunk, so each chunk places its own blocks whichever comes first. A block
+     * of them is placed only over air, a snow layer, a plant or the island's ground or rock (see
+     * {@link ChainedIsland#replaces}), a carried one (the foot, the plates and the posts reaching down to their rock)
+     * only into air under the same block ({@link #hangs}); the open blocks over the walk in the slot and over the bolts
+     * are cleared of leaves, vines and plants ({@link ChainedIsland#clears}), so a tree grown there leaves the walk
+     * open (a log stays). The walk's invisible lights and the lanterns go only into air, the cache onto the lowest
+     * anchor's plate.
+     */
+    private static boolean placeChained(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int chunkX,
+            int chunkZ) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = false;
+        BlockState light = Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, ChainedIsland.LIGHT_LEVEL);
+        for (int i = 0; i < ChainedIsland.anchorCount(l); i++) {
+            int[] box = ChainedIsland.chainBox(l, i);
+            int minX = Math.max(box[0], chunkX << 4);
+            int minZ = Math.max(box[2], chunkZ << 4);
+            int maxX = Math.min(box[3], (chunkX << 4) + 15);
+            int maxZ = Math.min(box[5], (chunkZ << 4) + 15);
+            for (int x = minX; x <= maxX; x++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    for (int y = box[4]; y >= box[1]; y--) {
+                        BlockState state = ChainedIsland.chainBlock(l, x, y, z);
+                        boolean lit = state == null && ChainedIsland.lightAt(l, x, y, z);
+                        if (state == null && !lit && !ChainedIsland.clearedAt(l, x, y, z)) {
+                            continue;
+                        }
+                        pos.set(x, y, z);
+                        BlockState there = level.getBlockState(pos);
+                        if (state != null) {
+                            if (ChainedIsland.carriedAt(l, x, y, z) ? hangs(level, pos, there, state)
+                                    : ChainedIsland.replaces(there)) {
+                                replacePlant(level, pos, there, state);
+                                placed = true;
+                            }
+                        } else if (lit) {
+                            if (there.isAir()) {
+                                level.setBlock(pos, light, 2);
+                                placed = true;
+                            }
+                        } else if (ChainedIsland.clears(there)) {
+                            replacePlant(level, pos, there, Blocks.AIR.defaultBlockState());
+                            placed = true;
+                        }
+                    }
+                }
+            }
+        }
+        int[] box = ChainedIsland.fixtureBox(l);
+        if (box.length == 6) {
+            int minX = Math.max(box[0], chunkX << 4);
+            int minZ = Math.max(box[2], chunkZ << 4);
+            int maxX = Math.min(box[3], (chunkX << 4) + 15);
+            int maxZ = Math.min(box[5], (chunkZ << 4) + 15);
+            for (int x = minX; x <= maxX; x++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    for (int y = box[4]; y >= box[1]; y--) {
+                        BlockState state = ChainedIsland.fixtureBlock(l, x, y, z);
+                        if (state == null) {
+                            continue;
+                        }
+                        pos.set(x, y, z);
+                        BlockState there = level.getBlockState(pos);
+                        if (ChainedIsland.carriedAt(l, x, y, z) ? hangs(level, pos, there, state)
+                                : ChainedIsland.replaces(there)) {
+                            replacePlant(level, pos, there, state);
+                            placed = true;
+                        }
+                    }
+                }
+            }
+        }
+        int[] lanterns = ChainedIsland.lanternSites(l);
+        for (int i = 0; i < lanterns.length; i += 3) {
+            if (lanterns[i] >> 4 != chunkX || lanterns[i + 2] >> 4 != chunkZ) {
+                continue;
+            }
+            pos.set(lanterns[i], lanterns[i + 1], lanterns[i + 2]);
+            if (level.getBlockState(pos).isAir()) {
+                level.setBlock(pos, ChainedIsland.LANTERN, 2);
+                placed = true;
+            }
+        }
+        int[] cache = ChainedIsland.cacheSite(l);
+        if (cache.length == 3 && cache[0] >> 4 == chunkX && cache[2] >> 4 == chunkZ) {
+            SkyCaches.placeOpen(level, l, cache[0], cache[1], cache[2], SkyCaches.KIND_CHAINED,
+                    SkyCaches.CHAINED_CACHE_LOOT);
+            placed = true;
+        }
+        return placed;
+    }
+
+    /**
+     * True where a carried block of a chained island's foot, plates or posts goes: an open block with the same block
+     * already over it, so the carried blocks reach down from the part they carry until they meet the rock, never past
+     * it. The columns are swept from the top down.
+     */
+    private static boolean hangs(WorldGenLevel level, BlockPos.MutableBlockPos pos, BlockState there,
+            BlockState state) {
+        return there.isAir() && level.getBlockState(pos.above()).is(state.getBlock());
     }
 
     /**

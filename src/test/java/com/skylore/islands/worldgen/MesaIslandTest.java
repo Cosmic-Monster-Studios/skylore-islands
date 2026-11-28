@@ -819,10 +819,12 @@ class MesaIslandTest {
         }
         for (int type = IslandType.SHATTERED; type <= IslandType.LAST; type++) {
             // A stormcap keeps trees off its scorched middle, an archway off its arch, a cenote off the floor under
-            // its ledge, a paddy off its terraces and an atoll off its lagoon, falls and ledges (StormcapIslandTest,
-            // ArchwayIslandTest, CenoteIslandTest, PaddyIslandTest and AtollIslandTest cover them).
+            // its ledge, a paddy off its terraces, an atoll off its lagoon, falls and ledges and a chained island off
+            // its slots and ring bolts (StormcapIslandTest, ArchwayIslandTest, CenoteIslandTest, PaddyIslandTest,
+            // AtollIslandTest and ChainedIslandTest cover them).
             if (type != IslandType.MESA && type != IslandType.STORMCAP && type != IslandType.ARCHWAY
-                    && type != IslandType.CENOTE && type != IslandType.PADDY && type != IslandType.ATOLL) {
+                    && type != IslandType.CENOTE && type != IslandType.PADDY && type != IslandType.ATOLL
+                    && type != IslandType.CHAINED) {
                 for (int k = 0; k < 4; k++) {
                     IslandLayout o = typed(type, k);
                     if (o == null) {
