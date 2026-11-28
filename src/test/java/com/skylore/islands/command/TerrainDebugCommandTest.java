@@ -218,4 +218,24 @@ class TerrainDebugCommandTest {
             SkyloreConfig.clearTestOverride();
         }
     }
+
+    @Test
+    void debugLandsAtTheCentreWithoutChains() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        try {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+            var l = TerrainProbe.findLayout(o -> com.skylore.islands.worldgen.IslandType.isChained(o)
+                    && com.skylore.islands.worldgen.ChainedIsland.anchorCount(o) == 0, 100);
+            assertNotNull(l, "a chained island without chains");
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            int[] hit = TerrainDebugCommand.findIslandOfType(com.skylore.islands.worldgen.IslandType.CHAINED,
+                    (int) c[0], (int) c[1], 0);
+            assertNotNull(hit);
+            assertEquals((int) c[0], hit[0], "lands on the centre column");
+            assertEquals((int) c[1], hit[2], "lands on the centre column");
+            assertEquals(com.skylore.islands.worldgen.IslandVolume.solidTopY(hit[0], hit[2]), hit[1], "over its top");
+        } finally {
+            SkyloreConfig.clearTestOverride();
+        }
+    }
 }

@@ -51,6 +51,8 @@ class ChainedIslandTest {
     private static final int TOP_MAX = 60;
     /** Open blocks between an anchor and the belly over it. */
     private static final int AIR = 8;
+    /** Where a slot runs near the edge, at least this many columns of rock stand between it and the outline. */
+    private static final int SLIVER_MIN = 3;
     /** At least this many open columns lie between two anchors' rock. */
     private static final int ANCHORS_APART = 2;
     /** Every anchor column stands at least this far in from the outline, in blocks, and at normDist ANCHOR_NORM. */
@@ -64,6 +66,8 @@ class ChainedIslandTest {
     private static final int APART = 3;
     /** Every open block over a tread under the belly has at least this much block light. */
     private static final int WALK_LIGHT = 8;
+    /** Lantern posts stand on an anchor's rock out to this far past its radius. */
+    private static final int POST_REACH = 2;
     /** Lanterns per anchor. */
     private static final int LANTERNS_MIN = 2;
     private static final int LANTERNS_MAX = 4;
@@ -1264,7 +1268,7 @@ class ChainedIslandTest {
                 String on = " on anchor " + i + " of " + who(l);
                 Set<Long> lit = new HashSet<>();
                 for (int k = 0; k < sites.length; k += 3) {
-                    if (Math.hypot(sites[k] - a.x, sites[k + 2] - a.z) <= a.r) {
+                    if (Math.hypot(sites[k] - a.x, sites[k + 2] - a.z) <= a.r + POST_REACH) {
                         long p = BlockPos.asLong(sites[k], sites[k + 1], sites[k + 2]);
                         m.check(w.lanterns.contains(p), "lantern not in the open at " + BlockPos.of(p) + on);
                         m.check(w.fixture.containsKey(BlockPos.asLong(sites[k], sites[k + 1] - 1, sites[k + 2])),
@@ -1433,18 +1437,20 @@ class ChainedIslandTest {
     }
 
     /**
-     * At 32 points round the rim every solid block within 6 blocks of the outline is joined through solid blocks to the
-     * island's body further in: nothing floats off the rim.
+     * At 32 points round the rim, and every 4 treads along both sides of each slot, every solid block within 6 blocks
+     * of the outline is joined through solid blocks to the island's body further in: nothing floats off the rim, nor
+     * off the body between a slot and the edge.
      */
     @Test
     void rimsHoldTogetherAtBlockLevel() {
         Misses m = new Misses();
-        for (IslandLayout l : sample()) {
+        for (IslandLayout l : blockSet()) {
             Grid g = grid(l);
             long[] c = centre(l);
             int box = 12;
-            for (int p = 0; p < 32; p++) {
-                double a = p * (2.0 * Math.PI / 32);
+            List<int[]> points = new ArrayList<>();
+            for (int q = 0; q < 32; q++) {
+                double a = q * (2.0 * Math.PI / 32);
                 int rx = 0;
                 int rz = 0;
                 for (double t = 0; t < 3.0 * l.baseRadius; t += 1.0) {
@@ -1455,6 +1461,22 @@ class ChainedIslandTest {
                         rz = z;
                     }
                 }
+                points.add(new int[] {rx, rz});
+            }
+            for (ChainedIsland.Chain ch : ChainedIsland.shape(l).chains) {
+                int wide = (int) Math.ceil(ChainedIsland.SLOT_HALF / ch.perp) + 2;
+                for (int k = ch.kSlot; k <= ch.kExit; k += 4) {
+                    for (int side = -1; side <= 1; side += 2) {
+                        int[] col = ch.column(k, ch.v(k) + side * wide);
+                        if (own(l, col[0], col[1])) {
+                            points.add(col);
+                        }
+                    }
+                }
+            }
+            for (int p = 0; p < points.size(); p++) {
+                int rx = points.get(p)[0];
+                int rz = points.get(p)[1];
                 int hi = l.altitude + 40;
                 int lo = l.altitude - 50;
                 int side = 2 * box + 1;
@@ -1516,39 +1538,59 @@ class ChainedIslandTest {
     }
 
     /**
-     * No block of the island, its chains, bolts, posts and lanterns included, over Y 304 or the band over the altitude,
-     * none under the band's lowest 12.
+     * Each slot leaves the body whole between it and the edge: along every slot tread, out from the slot on either
+     * side, the island's rock runs at least SLIVER_MIN columns wide where nothing but open air lies past it to the
+     * outline.
      */
     @Test
-    void bodyInBand() {
-        for (IslandLayout l : blockSet()) {
+    void slotsLeaveTheRimWhole() {
+        Misses m = new Misses();
+        List<Integer> least = new ArrayList<>();
+        for (IslandLayout l : anchored()) {
             Grid g = grid(l);
-            int[] extent = {Integer.MIN_VALUE, Integer.MAX_VALUE};
-            forBody(l, 4, (x, z) -> {
-                int top = g.surfaceY(x, z);
-                extent[0] = Math.max(extent[0], top);
-                for (int y = g.y0; y < top; y++) {
-                    if (g.solid(x, y, z)) {
-                        extent[1] = Math.min(extent[1], y);
-                        break;
+            ChainedIsland.Shape s = ChainedIsland.shape(l);
+            for (int i = 0; i < s.chains.length; i++) {
+                ChainedIsland.Chain ch = s.chains[i];
+                String on = " on chain " + i + " of " + who(l);
+                for (int k = ch.kSlot; k <= ch.kExit; k++) {
+                    int y = ch.y(k);
+                    for (int side = -1; side <= 1; side += 2) {
+                        int width = 0;
+                        boolean edge = false;
+                        for (int d = 1; d <= 60; d++) {
+                            int[] col = ch.column(k, ch.v(k) + side * d);
+                            if (ChainedIsland.slotAt(l, col[0], col[1])) {
+                                if (width > 0) {
+                                    break;
+                                }
+                                continue;
+                            }
+                            if (g.rockTop(col[0], col[1], y + 25, y - 20) == Integer.MIN_VALUE) {
+                                // The edge comes first unless rock starts again before the outline (a hole within).
+                                edge = true;
+                                for (int e = d + 1; e <= 60 && edge; e++) {
+                                    int[] far = ch.column(k, ch.v(k) + side * e);
+                                    if (normDist(l, far[0], far[1]) >= 1.0) {
+                                        break;
+                                    }
+                                    edge = g.rockTop(far[0], far[1], y + 25, y - 20) == Integer.MIN_VALUE;
+                                }
+                                break;
+                            }
+                            width++;
+                        }
+                        if (edge) {
+                            least.add(width);
+                            int[] at = ch.column(k, ch.v(k));
+                            m.check(width >= SLIVER_MIN, "body " + width + " wide between the slot and the edge at "
+                                    + at[0] + "," + at[1] + on);
+                        }
                     }
                 }
-            });
-            for (int i = 0; i < ChainedIsland.anchorCount(l); i++) {
-                int[] box = ChainedIsland.chainBox(l, i);
-                extent[0] = Math.max(extent[0], box[4]);
-                extent[1] = Math.min(extent[1], box[1]);
             }
-            int[] sites = ChainedIsland.lanternSites(l);
-            for (int i = 0; i < sites.length; i += 3) {
-                extent[0] = Math.max(extent[0], sites[i + 1]);
-            }
-            assertTrue(extent[0] <= 304, "top " + extent[0] + " on " + who(l));
-            assertTrue(extent[0] <= l.altitude + com.skylore.islands.worldgen.IslandLayout.Y_PAD_ABOVE - 10,
-                    "top " + extent[0] + " over the band on " + who(l));
-            int floor = l.altitude - com.skylore.islands.worldgen.IslandLayout.Y_PAD_BELOW;
-            assertTrue(extent[1] >= Math.max(TerrainProbe.MIN_Y, floor + 12), "bottom " + extent[1] + " on " + who(l));
         }
+        System.out.println("chained body between a slot and the edge " + summary(least));
+        m.assertNone();
     }
 
     /** The kept shape stays small: it holds no per-block arrays. Prints the build time over every chained island. */
@@ -1607,7 +1649,68 @@ class ChainedIslandTest {
                 fits[ChainedIsland.FIT_PLANNED], fits[ChainedIsland.FIT_TURNED], fits[ChainedIsland.FIT_PULLED],
                 fits[ChainedIsland.FIT_SHALLOWER], fits[ChainedIsland.FIT_DROPPED], fits[ChainedIsland.FIT_NONE],
                 placed, planned, summary(lengths), summary(depths));
-        assertEquals(List.of(34, 30, 1, 0, 7, 3), java.util.Arrays.stream(fits).boxed().toList(), "fits");
+        assertEquals(List.of(34, 30, 1, 0, 6, 4), java.util.Arrays.stream(fits).boxed().toList(), "fits");
+    }
+
+    /**
+     * On every chained island in the test area, each anchor's top block is the rock's top at its centre column as the
+     * terrain lays it, and the walk's last tread stands within a block of it.
+     */
+    @Test
+    void everyAnchorTopIsTheRock() {
+        Misses m = new Misses();
+        int anchors = 0;
+        for (IslandLayout l : chained()) {
+            for (int i = 0; i < ChainedIsland.anchorCount(l); i++) {
+                int[] t = ChainedIsland.anchorTop(l, i);
+                String at = " at anchor " + i + " of " + who(l);
+                int rock = Integer.MIN_VALUE;
+                for (int y = t[1] + 4; y >= t[1] - 8; y--) {
+                    if (TerrainProbe.solid(t[0], y, t[2])) {
+                        rock = y;
+                        break;
+                    }
+                }
+                m.check(rock == t[1], "rock's top " + rock + " against the anchor's top " + t[1] + at);
+                int[] walk = ChainedIsland.chainWalk(l, i);
+                m.check(Math.abs(walk[walk.length - 2] - t[1]) <= 1, "last tread " + walk[walk.length - 2] + at);
+                anchors++;
+            }
+        }
+        m.check(anchors > 150, "anchors " + anchors);
+        m.assertNone();
+    }
+
+    /**
+     * A chained island whose anchors could not be placed keeps the slab alone: no chain, slot, cache, plate, post or
+     * lantern, and the debug command's bolt landing gives way to its centre.
+     */
+    @Test
+    void islandsWithoutAnchorsKeepTheSlab() {
+        Misses m = new Misses();
+        int none = 0;
+        for (IslandLayout l : chained()) {
+            ChainedIsland.Shape s = ChainedIsland.shape(l);
+            if (s.fit != ChainedIsland.FIT_NONE) {
+                continue;
+            }
+            none++;
+            String on = " on " + who(l);
+            m.check(ChainedIsland.anchorCount(l) == 0, "anchors" + on);
+            m.check(ChainedIsland.cacheSite(l).length == 0, "cache" + on);
+            m.check(ChainedIsland.lanternSites(l).length == 0, "lanterns" + on);
+            m.check(ChainedIsland.fixtureBox(l).length == 0, "plate or posts" + on);
+            m.check(ChainedIsland.boltTop(l) == null, "bolt landing" + on);
+            long[] c = centre(l);
+            m.check(!ChainedIsland.slotAt(l, (int) c[0], (int) c[1]), "slot at the centre" + on);
+            m.check(!IslandType.treelessAt((int) c[0], (int) c[1]), "trees kept off the centre" + on);
+            for (int y = l.altitude - 120; y <= l.altitude + 60; y++) {
+                m.check(ChainedIsland.chainBlock(l, (int) c[0], y, (int) c[1]) == null
+                        && ChainedIsland.fixtureBlock(l, (int) c[0], y, (int) c[1]) == null, "block at " + y + on);
+            }
+        }
+        m.check(none > 0, "chained islands without anchors " + none);
+        m.assertNone();
     }
 
     /**

@@ -732,7 +732,7 @@ public final class ChainedIsland {
     }
 
     /** A lantern's post is POST_TALL walls tall under it. */
-    private static final int POST_TALL = 2;
+    static final int POST_TALL = 2;
 
     /**
      * True for the HEADROOM blocks over the walk where it passes through the slot, and over the ring bolt's plate:
@@ -775,11 +775,6 @@ public final class ChainedIsland {
         return StormcapIsland.replaces(there);
     }
 
-    /**
-     * True where one of the walk's lights stands: either side of every LIGHT_EVERY-th tread from LIGHT_FIRST to
-     * LIGHT_PAST_SLOT into the slot, LIGHT_OUT across and LIGHT_UP over the walk. Under the belly no sky light reaches
-     * the walk; each light is within 7 blocks of every open block over the treads round it.
-     */
     /** Chain {@code c}'s lights as {@link #lightAt} places them, x, y, z each. */
     static int[] lights(Chain c) {
         int last = c.kSlot + LIGHT_PAST_SLOT;
@@ -797,6 +792,11 @@ public final class ChainedIsland {
         return out;
     }
 
+    /**
+     * True where one of the walk's lights stands: either side of every LIGHT_EVERY-th tread from LIGHT_FIRST to
+     * LIGHT_PAST_SLOT into the slot, LIGHT_OUT across and LIGHT_UP over the walk. Under the belly no sky light reaches
+     * the walk; each light is within 7 blocks of every open block over the treads round it.
+     */
     public static boolean lightAt(IslandLayout l, int x, int y, int z) {
         for (Chain c : shape(l).chains) {
             int k = c.k(x, z);

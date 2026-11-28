@@ -35,9 +35,12 @@ final class ChainedBuild {
     private static final int ANCHOR_MARGIN = 2;
     private static final double EXIT_DEEP = ChainedIsland.EXIT_INSET;
     private static final double EXIT_GOOD = 8.0;
-    /** Every column of the walk, its lights and bolt stands this far in; the slot's whole width this far. */
+    /**
+     * Every column of the walk, its lights and bolt stands CHAIN_IN in; the slot's whole width SLOT_IN in, so its cut,
+     * reaching a few blocks past its walls between the density corners, leaves the body by the edge whole.
+     */
     private static final double CHAIN_IN = 1.0;
-    private static final double SLOT_IN = 0.5;
+    private static final double SLOT_IN = 6.0;
     /** Designed open blocks between an anchor's top and the belly's lowest reach over it. */
     private static final int BELLY_AIR = 10;
     private static final double HEADINGS_APART = Math.toRadians(79.0);
@@ -308,8 +311,8 @@ final class ChainedBuild {
 
     /**
      * Anchor {@code i} centred (ax, az) blocks from the centre column with its chain heading {@code heading}, with the
-     * deepest top that stands (its chain out EXIT_DEEP in), or with its shallowest top and its chain out EXIT_GOOD in
-     * when {@code shallowest}; null when it does not stand.
+     * deepest top that stands with its chain out EXIT_DEEP in, else the deepest with it out EXIT_GOOD in; or with its
+     * shallowest top and its chain out EXIT_GOOD in when {@code shallowest}; null when it does not stand.
      */
     private Placed place(int i, double ax, double az, double heading, boolean shallowest) {
         double x = cx + ax;
@@ -338,11 +341,16 @@ final class ChainedBuild {
             return null;
         }
         Line line = new Line(x, z, heading);
-        for (int topDy = shallowest ? shallow : deep; topDy <= shallow; topDy++) {
-            Placed p = placeAt(i, ax, az, heading, topDy, shallow, shallowest ? EXIT_GOOD : EXIT_DEEP,
-                    altitude + topDy - 1, line);
-            if (p != null) {
-                return p;
+        if (shallowest) {
+            return placeAt(i, ax, az, heading, shallow, shallow, EXIT_GOOD, altitude + shallow - 1, line);
+        }
+        // The deepest top whose chain comes out EXIT_DEEP in, else the deepest whose chain comes out EXIT_GOOD in.
+        for (double exitIn : new double[] {EXIT_DEEP, EXIT_GOOD}) {
+            for (int topDy = deep; topDy <= shallow; topDy++) {
+                Placed p = placeAt(i, ax, az, heading, topDy, shallow, exitIn, altitude + topDy - 1, line);
+                if (p != null) {
+                    return p;
+                }
             }
         }
         return null;
@@ -372,15 +380,6 @@ final class ChainedBuild {
         return new Placed(i, ax, az, heading, x, z, RADIUS, topDy, shallow, c);
     }
 
-    /**
-     * The chain from the column under (x, z), heading {@code heading}, its foot tread at {@code y0}: its slot opens at
-     * the first tread whose headroom comes within SLOT_ROOM of the belly's lowest reach, and its last tread is the
-     * first in the slot standing within EXIT_SINK of the ground beside its bolt ({@link #boltGround}). Null when it
-     * never comes out.
-     */
-    private ChainedIsland.Chain chain(double x, double z, double heading, int y0, int phase) {
-        return new Line(x, z, heading).chain(y0, phase);
-    }
 
     /**
      * A chain's line seen from above, from the column under (x, z), heading {@code heading}, with what decides its slot
@@ -433,7 +432,11 @@ final class ChainedBuild {
             return bolt[k];
         }
 
-        /** The chain with its foot tread at {@code y0} (see {@link ChainedBuild#chain}), or null. */
+        /**
+         * The chain with its foot tread at {@code y0}: its slot opens at the first tread whose headroom comes within
+         * SLOT_ROOM of the belly's lowest reach, and its last tread is the first in the slot standing within EXIT_SINK
+         * of the ground beside its bolt ({@link #boltGround}). Null when it never comes out.
+         */
         ChainedIsland.Chain chain(int y0, int phase) {
             int kSlot = -1;
             for (int k = 1; k <= MAX_RUN; k++) {
@@ -655,7 +658,8 @@ final class ChainedBuild {
                     altitude);
             chains[i] = p.chain;
         }
-        fixtures(t, kept);
+        // The lantern posts are chosen over the anchors kept: a left-out anchor's rock is no longer there.
+        fixtures(new Terrain(kept), kept);
         boxes = new int[chains.length][];
         for (int i = 0; i < chains.length; i++) {
             boxes[i] = box(chains[i]);
@@ -693,7 +697,7 @@ final class ChainedBuild {
                 sites.add(site[1]);
                 sites.add(site[2]);
                 box[0] = Math.min(box[0], site[0]);
-                box[1] = Math.min(box[1], site[1] - POST_TALL - ChainedIsland.CARRY);
+                box[1] = Math.min(box[1], site[1] - ChainedIsland.POST_TALL - ChainedIsland.CARRY);
                 box[2] = Math.min(box[2], site[2]);
                 box[3] = Math.max(box[3], site[0]);
                 box[4] = Math.max(box[4], site[1] - 1);
@@ -707,8 +711,6 @@ final class ChainedBuild {
         fixtures = box;
     }
 
-    /** A post's walls under its lantern. */
-    private static final int POST_TALL = 2;
 
     /**
      * The lanterns on anchor {@code i}, {x, y, z} each, MIN_LANTERNS to MAX_LANTERNS of them: each on a post standing
@@ -749,7 +751,7 @@ final class ChainedBuild {
                 if (top >= 0) {
                     cells.add(new int[] {x, top + 1 + y0, z});
                     if (d <= a.r + 2 && top + y0 >= a.topY - POST_DROP) {
-                        spots.add(new int[] {x, top + y0 + POST_TALL + 1, z});
+                        spots.add(new int[] {x, top + y0 + ChainedIsland.POST_TALL + 1, z});
                     }
                 }
             }
@@ -817,7 +819,7 @@ final class ChainedBuild {
         }
         List<int[]> usable = new ArrayList<>();
         for (int[] sp : spots) {
-            if (flood.open(new int[] {sp[0], sp[1] - POST_TALL, sp[2]})
+            if (flood.open(new int[] {sp[0], sp[1] - ChainedIsland.POST_TALL, sp[2]})
                     && flood.open(new int[] {sp[0], sp[1] - 1, sp[2]}) && flood.open(sp)) {
                 usable.add(sp);
             }

@@ -374,7 +374,7 @@ public final class IslandType {
      * arch and the ground round its feet, where a tree would stand in the stone, the floor under a cenote's ledge and
      * the walk by its head, where a trunk would stand in the walk, a paddy's terraces, whose rings of water a canopy
      * would hide, an atoll's lagoon, banks, notches, falls, pools and ledges, where a tree would stand in the water or
-     * block it, and a chained island's slots, ring bolts and anchors, where a trunk would stand in the walk. Decoration
+     * block it, and a chained island's slots and ring bolts, where a trunk would stand in the walk. Decoration
      * runs after trees, so a tree left there would stay. One cached layout lookup and a type compare for every other
      * column.
      */
