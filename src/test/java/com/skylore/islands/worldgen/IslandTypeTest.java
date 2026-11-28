@@ -870,7 +870,7 @@ class IslandTypeTest {
                                 }
                             }
                         }
-                        boolean gate = IslandTypeSurface.mayHoldTypedColumn(cx, cz);
+                        boolean gate = TypedReach.mayHoldTypedColumn(cx, cz);
                         int x0 = cx * 16;
                         int z0 = cz * 16;
                         boolean probes = typedAt(x0, z0) || typedAt(x0 + 15, z0) || typedAt(x0, z0 + 15)
@@ -938,7 +938,7 @@ class IslandTypeTest {
                     if (onChunk > 0) {
                         bridgeChunks++;
                         onBridges += onChunk;
-                        assertTrue(IslandTypeSurface.mayHoldTypedColumn(cx, cz), "chunk " + cx + "," + cz + " with "
+                        assertTrue(TypedReach.mayHoldTypedColumn(cx, cz), "chunk " + cx + "," + cz + " with "
                                 + onChunk + " typed bridge columns skipped");
                     }
                 }
@@ -974,8 +974,8 @@ class IslandTypeTest {
                 }
             }
         }
-        System.out.println("WARP SLOPE most " + most + " bound " + IslandTypeSurface.WARP_SLOPE);
-        assertTrue(most <= IslandTypeSurface.WARP_SLOPE, "warp slope " + most);
+        System.out.println("WARP SLOPE most " + most + " bound " + TypedReach.WARP_SLOPE);
+        assertTrue(most <= TypedReach.WARP_SLOPE, "warp slope " + most);
         assertTrue(most > 0.5, "warp slope " + most);
     }
 

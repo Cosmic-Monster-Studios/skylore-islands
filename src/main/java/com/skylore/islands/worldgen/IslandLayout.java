@@ -513,9 +513,67 @@ public final class IslandLayout {
         if (minY == Integer.MAX_VALUE) {
             CellularIslandDensityFunction.IslandLayout islet = isletLayoutNearChunk(chunkX, chunkZ);
             if (islet == null) {
-                return null;
+                return heldBand(chunkX, chunkZ);
             }
             return new int[]{islet.altitude - Y_PAD_BELOW, islet.altitude + Y_PAD_ABOVE};
+        }
+        return new int[]{minY, maxY};
+    }
+
+    /** The last chunk {@link #heldLayouts} answered on this thread: its key and the islands holding its columns. */
+    private static final class Held {
+        long key = Long.MIN_VALUE;
+        CellularIslandDensityFunction.IslandLayout[] layouts = NO_LAYOUTS;
+    }
+
+    private static final ThreadLocal<Held> HELD = ThreadLocal.withInitial(Held::new);
+
+    /**
+     * For a chunk the samples and the islet test miss: every island that really holds one of its columns, empty when
+     * none does. A typed island's rim, lip, satellite or bridge can hold columns between the samples, so where a typed
+     * island may reach the chunk ({@link TypedReach}) all 256 columns are looked up once; anywhere else the answer is
+     * empty for a thread-local read and a compare. The last chunk's answer is kept, so the chunk check and the stamp
+     * after it pay for one look between them. Column lookups only: no island's kept shape is built here, so it is safe
+     * inside the chunk check, which runs while the column cache is being prepared.
+     */
+    static CellularIslandDensityFunction.IslandLayout[] heldLayouts(int chunkX, int chunkZ) {
+        if (!TypedReach.mayHoldTypedColumn(chunkX, chunkZ)) {
+            return NO_LAYOUTS;
+        }
+        long key = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt()
+                ^ packedXZ(chunkX, chunkZ) ^ SkyloreConfig.generation() * 0x9E3779B97F4A7C15L;
+        Held slot = HELD.get();
+        if (slot.key == key) {
+            return slot.layouts;
+        }
+        int x0 = chunkX << 4;
+        int z0 = chunkZ << 4;
+        CellularIslandDensityFunction.IslandLayout[] found = NO_LAYOUTS;
+        for (int dx = 0; dx < 16; dx++) {
+            for (int dz = 0; dz < 16; dz++) {
+                CellularIslandDensityFunction.IslandLayout l = layoutContaining(x0 + dx, z0 + dz);
+                if (l != null && !java.util.Arrays.asList(found).contains(l)) {
+                    found = java.util.Arrays.copyOf(found, found.length + 1);
+                    found[found.length - 1] = l;
+                }
+            }
+        }
+        slot.layouts = found;
+        slot.key = key;
+        return found;
+    }
+
+    /** The joined Y band of the islands {@link #heldLayouts} finds for the chunk, or null when it finds none. */
+    static int[] heldBand(int chunkX, int chunkZ) {
+        CellularIslandDensityFunction.IslandLayout[] held = heldLayouts(chunkX, chunkZ);
+        if (held.length == 0) {
+            return null;
+        }
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        for (CellularIslandDensityFunction.IslandLayout l : held) {
+            minY = Math.min(minY, l.altitude - Y_PAD_BELOW);
+            maxY = Math.max(maxY, padTopY(l));
         }
         return new int[]{minY, maxY};
     }
@@ -538,7 +596,10 @@ public final class IslandLayout {
             return cache[1] != 0L;
         }
         boolean aabb = chunkAabbMightContainIsland(chunkX, chunkZ);
-        boolean inside = aabb && (chunkHasSampledIslandColumn(chunkX, chunkZ) || isletLayoutNearChunk(chunkX, chunkZ) != null);
+        // Last, a chunk a typed island may reach is looked at column by column: its rim or a bridge can pass between
+        // the samples. That look only ever turns a void answer into an island one.
+        boolean inside = aabb && (chunkHasSampledIslandColumn(chunkX, chunkZ) || isletLayoutNearChunk(chunkX, chunkZ) != null
+                || heldLayouts(chunkX, chunkZ).length > 0);
         cache[0] = key;
         cache[1] = inside ? 1L : 0L;
         return inside;
