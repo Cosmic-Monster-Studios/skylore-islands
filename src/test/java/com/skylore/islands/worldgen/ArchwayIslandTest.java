@@ -370,6 +370,7 @@ class ArchwayIslandTest {
                     kind = k;
                 }
             }
+            assertTrue(checked > 0, "nothing checked");
             assertTrue(seen.isEmpty(), seen.size() + " misses of " + checked + ": " + shown);
         }
     }
@@ -1315,13 +1316,12 @@ class ArchwayIslandTest {
                     continue;
                 }
                 columns[0]++;
-                for (int y = floor; y <= ceiling; y++) {
-                    if (TerrainProbe.solid(x, y, z)) {
-                        m.check(false, "rock at " + y + " in the mouth at " + x + "," + z + " (" + String.format("%.1f",
-                                in) + " in) on " + who(l));
-                        break;
-                    }
+                int rock = Integer.MIN_VALUE;
+                for (int y = floor; y <= ceiling && rock == Integer.MIN_VALUE; y++) {
+                    rock = TerrainProbe.solid(x, y, z) ? y : rock;
                 }
+                m.check(rock == Integer.MIN_VALUE, "rock at " + rock + " in the mouth at " + x + "," + z + " ("
+                        + String.format("%.1f", in) + " in) on " + who(l));
             }
         }
     }

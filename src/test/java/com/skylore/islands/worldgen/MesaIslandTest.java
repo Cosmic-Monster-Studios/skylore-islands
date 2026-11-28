@@ -378,6 +378,7 @@ class MesaIslandTest {
                     kind = k;
                 }
             }
+            assertTrue(checked > 0, "nothing checked");
             assertTrue(seen.isEmpty(), seen.size() + " misses of " + checked + ": " + shown);
         }
     }

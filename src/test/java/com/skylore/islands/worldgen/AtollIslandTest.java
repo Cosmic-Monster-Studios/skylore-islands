@@ -398,6 +398,7 @@ class AtollIslandTest {
                     kind = k;
                 }
             }
+            assertTrue(checked > 0, "nothing checked");
             assertTrue(seen.isEmpty(), seen.size() + " misses of " + checked + ": " + shown);
         }
     }
@@ -503,12 +504,11 @@ class AtollIslandTest {
                     if (ledge != null) {
                         from = ledge.poolY + 3;
                     }
-                    for (int y = from; y <= l.altitude + 60; y += 2) {
-                        if (TerrainProbe.solid(x, y, z)) {
-                            m.check(false, "rock in the hole at " + x + "," + y + "," + z + on);
-                            break;
-                        }
+                    int rock = Integer.MIN_VALUE;
+                    for (int y = from; y <= l.altitude + 60 && rock == Integer.MIN_VALUE; y += 2) {
+                        rock = TerrainProbe.solid(x, y, z) ? y : rock;
                     }
+                    m.check(rock == Integer.MIN_VALUE, "rock in the hole at " + x + "," + rock + "," + z + on);
                 }
             }
         }

@@ -482,6 +482,7 @@ class CenoteIslandTest {
                     kind = k;
                 }
             }
+            assertTrue(checked > 0, "nothing checked");
             assertTrue(seen.isEmpty(), seen.size() + " misses of " + checked + ": " + shown);
         }
     }
@@ -610,12 +611,11 @@ class CenoteIslandTest {
                     while (w.water(x, y - 1, z)) {
                         y--;
                     }
-                    for (; y <= ceiling; y++) {
-                        if (w.solid(x, y, z) || w.water(x, y, z)) {
-                            m.check(false, "shut at " + x + "," + y + "," + z + " on " + who(l));
-                            break;
-                        }
+                    int shut = Integer.MIN_VALUE;
+                    for (; y <= ceiling && shut == Integer.MIN_VALUE; y++) {
+                        shut = w.solid(x, y, z) || w.water(x, y, z) ? y : shut;
                     }
+                    m.check(shut == Integer.MIN_VALUE, "shut at " + x + "," + shut + "," + z + " on " + who(l));
                 }
             }
         }

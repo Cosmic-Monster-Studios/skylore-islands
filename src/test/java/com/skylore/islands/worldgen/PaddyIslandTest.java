@@ -468,6 +468,7 @@ class PaddyIslandTest {
                     kind = k;
                 }
             }
+            assertTrue(checked > 0, "nothing checked");
             assertTrue(seen.isEmpty(), seen.size() + " misses of " + checked + ": " + shown);
         }
     }
@@ -1406,8 +1407,8 @@ class PaddyIslandTest {
 
     /**
      * Over every paddy in the test area: the terraces built are none or 3 to 13, never more than {@link
-     * PaddyIsland#terraces} asks, the summit never over {@link PaddyIsland#summit}; no piece holding water is left
-     * without a notch. Prints and pins how many got 5 or more, 4, 3 and none.
+     * PaddyIsland#terraces} asks, the summit never over {@link PaddyIsland#summit}. Prints the pieces made dry for want
+     * of a notch ({@link #everyPieceDrains} checks the water itself) and pins how many got 5 or more, 4, 3 and none.
      */
     @Test
     void terraceCountsOverEveryPaddy() {
@@ -1420,7 +1421,7 @@ class PaddyIslandTest {
         int pieces = 0;
         int split = 0;
         int dry = 0;
-        int undrained = 0;
+        int madeDry = 0;
         int notches = 0;
         for (IslandLayout l : paddies()) {
             PaddyIsland.Shape s = PaddyIsland.shape(l);
@@ -1441,15 +1442,16 @@ class PaddyIslandTest {
             pieces += s.wetPieces;
             split += s.splitBands > 0 ? 1 : 0;
             dry += s.dryPieces;
-            undrained += s.undrained;
+            // A piece no notch fits is made dry ground rather than left holding water, so these count dry pieces.
+            madeDry += s.undrained;
             notches += s.notches.length / PaddyIsland.NOTCH_STRIDE;
-            m.check(s.undrained == 0, s.undrained + " pieces undrained" + on);
         }
         System.out.printf("paddy terraces over %d islands: 5+ %d, 4 %d, 3 %d, none %d; fewer than asked %d (built %s,"
                 + " short of the ask by %s); widths %s;"
-                + " pieces with water %d, islands with a band in pieces %d, dry pieces %d, undrained %d, notches %d%n",
+                + " pieces with water %d, islands with a band in pieces %d, dry pieces %d, made dry for want of a notch %d,"
+                + " notches %d%n",
                 paddies().size(), counts[0], counts[1], counts[2], counts[3], fewer, built, shortBy, widths, pieces,
-                split, dry, undrained, notches);
+                split, dry, madeDry, notches);
         m.assertNone();
         // The fit's choices on this seed, pinned so a change to it cannot quietly drop terraces.
         assertEquals(List.of(63, 7, 5, 0), java.util.Arrays.stream(counts).boxed().toList(), "5+, 4, 3, none");

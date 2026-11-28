@@ -440,6 +440,7 @@ class ChainedIslandTest {
                     kind = k;
                 }
             }
+            assertTrue(checked > 0, "nothing checked");
             assertTrue(seen.isEmpty(), seen.size() + " misses of " + checked + ": " + shown);
         }
     }
@@ -973,6 +974,8 @@ class ChainedIslandTest {
             World w = world(l);
             for (Map.Entry<Long, Integer> e : w.chainOf.entrySet()) {
                 BlockPos p = BlockPos.of(e.getKey());
+                // The nearest block of another chain within APART, or APART + 1 when there is none.
+                int nearest = APART + 1;
                 for (int dx = -APART; dx <= APART; dx++) {
                     for (int dy = -APART; dy <= APART; dy++) {
                         for (int dz = -APART; dz <= APART; dz++) {
@@ -980,11 +983,12 @@ class ChainedIslandTest {
                             if (o != null && !o.equals(e.getValue())) {
                                 int d = Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz)));
                                 least = Math.min(least, d);
-                                m.check(d >= APART, "chains " + d + " apart at " + p + " on " + who(l));
+                                nearest = Math.min(nearest, d);
                             }
                         }
                     }
                 }
+                m.check(nearest >= APART, "chains " + nearest + " apart at " + p + " on " + who(l));
             }
         }
         m.assertNone();

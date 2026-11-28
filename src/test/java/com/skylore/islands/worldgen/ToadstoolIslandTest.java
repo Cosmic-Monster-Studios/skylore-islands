@@ -424,6 +424,7 @@ class ToadstoolIslandTest {
                     kind = k;
                 }
             }
+            assertTrue(checked > 0, "nothing checked");
             assertTrue(seen.isEmpty(), seen.size() + " misses of " + checked + ": " + shown);
         }
     }
@@ -1036,6 +1037,10 @@ class ToadstoolIslandTest {
                         for (int[] end : ends) {
                             int deck = rockUnder(end[0], end[1], l.altitude + 10, l.altitude - 60);
                             int ground = rockUnder(end[2], end[3], l.altitude + 10, l.altitude - 60);
+                            // rockUnder answers its lower bound when it finds no rock, which would pass as level.
+                            m.check(deck > l.altitude - 60, "no bridge deck at " + end[0] + "," + end[1] + " on " + who(l));
+                            m.check(ground > l.altitude - 60, "no rim ground at " + end[2] + "," + end[3] + " on "
+                                    + who(l));
                             offs.add(deck - ground);
                             m.check(Math.abs(deck - ground) <= DECK_SLACK, "bridge deck " + deck + " at " + end[0] + ","
                                     + end[1] + " against the rim " + ground + " at " + end[2] + "," + end[3] + " on "

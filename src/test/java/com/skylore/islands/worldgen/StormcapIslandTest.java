@@ -374,6 +374,7 @@ class StormcapIslandTest {
                     kind = k;
                 }
             }
+            assertTrue(checked > 0, "nothing checked");
             assertTrue(seen.isEmpty(), seen.size() + " misses of " + checked + ": " + shown);
         }
     }
@@ -583,7 +584,8 @@ class StormcapIslandTest {
 
     /**
      * The scorch's paint: where {@code scorchedAt}, the top layers are basalt, blackstone, tuff, gravel or coarse dirt,
-     * gravel only over a painted block that is not gravel; nothing painted off the scorch. The scorch covers block share
+     * gravel only on the top block, and turned to another scorch block where nothing solid is under it; nothing
+     * painted off the scorch. The scorch covers block share
      * under SCORCHED_INSIDE and nothing past BARE_OUTSIDE, but by a notch (see {@link #byNotch}), where a column's line
      * out and its neighbours' leave the body far apart.
      */
@@ -622,9 +624,13 @@ class StormcapIslandTest {
                     BlockState b = StormcapIsland.blockFor(l, x, top - d, z, d);
                     m.check(b != null && SCORCH.contains(b.getBlock()), "paint " + b + " at depth " + d + at);
                     if (b != null && b.is(Blocks.GRAVEL)) {
-                        BlockState under = StormcapIsland.blockFor(l, x, top - d - 1, z, d + 1);
-                        m.check(under != null && !under.is(Blocks.GRAVEL) && SCORCH.contains(under.getBlock()),
-                                "gravel over " + under + at);
+                        // Gravel stays only over ground the paint makes solid; over air or fluid it would fall.
+                        StormcapIsland.Column c = StormcapIsland.scorchColumn(l, x, z);
+                        BlockState held = c.onGround(x, top - d, z, d, true);
+                        BlockState loose = c.onGround(x, top - d, z, d, false);
+                        m.check(held.is(Blocks.GRAVEL), "gravel dropped over ground: " + held + at);
+                        m.check(!loose.is(Blocks.GRAVEL) && SCORCH.contains(loose.getBlock()),
+                                "gravel over nothing: " + loose + at);
                     }
                 }
             });
