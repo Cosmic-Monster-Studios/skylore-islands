@@ -774,6 +774,17 @@ public final class MesaIsland {
             return s.altitude + s.plateau;
         }
 
+        /**
+         * The highest y the paint changes in the column whose real top block is {@code top}: under the top's
+         * KEPT_TOP_LAYERS where the column reaches the table's top, which keeps the biome's ground; under the top block
+         * alone where it stops lower (a canyon's or the bay's side, its top a slope down to the floor), whose upper
+         * layers the side shows.
+         */
+        public int highestPainted(int top) {
+            int kept = top >= topY() - KEPT_TOP_LAYERS ? KEPT_TOP_LAYERS : 1;
+            return Math.min(top - kept, topY());
+        }
+
         /** The band at height y: the same block at the same height all round the island. */
         public BlockState blockAt(int x, int y, int z) {
             int[] tops = s.bandTop;
@@ -789,6 +800,18 @@ public final class MesaIsland {
             }
             return BANDS[s.bandColour[lo]];
         }
+    }
+
+    /**
+     * The fringe column (x, z) of {@code l}, or null: a column just past the outline, owned by nothing, that the
+     * terrain still draws rock in where it interpolates between the cap's corners and the void's. At an outside corner
+     * of the outline the cap's edge reaches a block past the last body column, and without its band it shows bare stone.
+     * Painted like the cap's own outer columns, from over the ledge.
+     */
+    public static Column fringeColumn(IslandLayout l, int x, int z) {
+        Shape s = shape(l);
+        double in = inDist(s, x, z);
+        return in > -SOFT && in < OVERHANG + PAINT_DEPTH ? new Column(s, s.altitude + LEDGE_DY) : null;
     }
 
     /**

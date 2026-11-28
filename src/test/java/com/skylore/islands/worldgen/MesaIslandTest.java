@@ -952,6 +952,129 @@ class MesaIslandTest {
         }
     }
 
+    /**
+     * Unpainted exposed blocks of a mesa's cap and cliff face in column (x, z), from over the ledge to under the top's
+     * kept layers, through the interpolated terrain: {all exposed blocks, unpainted with the fringe, unpainted by the
+     * island's own columns alone}. Null when the column is another island's, a satellite's, an islet's or a bridge's, or
+     * holds no rock there.
+     */
+    private static int[] unpaintedFace(IslandLayout l, int x, int z, java.util.function.IntPredicate solidAt,
+            java.util.function.IntPredicate openBeside, int top) {
+        IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        boolean ours = at != null && at.cellX == l.cellX && at.cellZ == l.cellZ && normDist(l, x, z) < 1.0;
+        if (at != null && !ours) {
+            return null;
+        }
+        MesaIsland.Column column = ours ? MesaIsland.wallColumn(l, x, z) : IslandTypeSurface.mesaFringe(x, z);
+        int[] out = new int[3];
+        for (int y = l.altitude + MesaIsland.LEDGE_DY; y <= top - MesaIsland.KEPT_TOP_LAYERS; y++) {
+            if (!solidAt.test(y) || !openBeside.test(y)) {
+                continue;
+            }
+            out[0]++;
+            boolean painted = column != null && y >= column.bottomY() && y <= column.highestPainted(top);
+            out[1] += painted ? 0 : 1;
+            out[2] += painted && ours ? 0 : 1;
+        }
+        return out;
+    }
+
+    /**
+     * Every exposed block of a mesa's cap and cliff face, from over the ledge to under the top's kept layers, gets a
+     * band: also on the columns just past the outline, owned by nothing, where the terrain draws the cap's edge at an
+     * outside corner. Walks every column within the shell's reach past the outline and the wall's paint depth in.
+     */
+    @Test
+    void capFacePainted() {
+        Misses m = new Misses();
+        int[] total = new int[4];
+        for (IslandLayout l : sample()) {
+            Grid g = grid(l);
+            long[] c = centre(l);
+            int reach = (int) (l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 12;
+            int high = l.altitude + MesaIsland.plateau(l) + 12;
+            for (int x = (int) c[0] - reach; x <= c[0] + reach; x++) {
+                for (int z = (int) c[1] - reach; z <= c[1] + reach; z++) {
+                    double in = MesaIsland.inDist(l, x, z);
+                    if (in <= -4.0 || in >= MesaIsland.OVERHANG + 3) {
+                        continue;
+                    }
+                    int cx = x;
+                    int cz = z;
+                    int top = g.rockTop(x, z, high);
+                    if (top == Integer.MIN_VALUE) {
+                        continue;
+                    }
+                    int[] miss = unpaintedFace(l, x, z, y -> g.solid(cx, y, cz),
+                            y -> !g.solid(cx + 1, y, cz) || !g.solid(cx - 1, y, cz) || !g.solid(cx, y, cz + 1)
+                                    || !g.solid(cx, y, cz - 1), top);
+                    if (miss == null) {
+                        continue;
+                    }
+                    for (int k = 0; k < 3; k++) {
+                        total[k] += miss[k];
+                    }
+                    if (miss[1] > 0 && besideOther(l, x, z)) {
+                        // Left alone by rule: the rock there may be another island's, a satellite's, an islet's or a
+                        // bridge's.
+                        total[3] += miss[1];
+                        continue;
+                    }
+                    m.check(miss[1] == 0, miss[1] + " unpainted face blocks at " + x + "," + z + " on " + who(l));
+                }
+            }
+        }
+        System.out.printf("mesa cap and cliff face: %d exposed blocks, unpainted %d (own columns alone: %d), of them %d"
+                + " left beside another island, a satellite, an islet or a bridge%n", total[0], total[1], total[2], total[3]);
+        m.assertNone();
+    }
+
+    /** True when a column within 2 of void column (x, z) is owned by anything but mesa {@code l}'s main body. */
+    private static boolean besideOther(IslandLayout l, int x, int z) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                IslandLayout n = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x + dx, z + dz);
+                if (n != null && (n.cellX != l.cellX || n.cellZ != l.cellZ || normDist(l, x + dx, z + dz) >= 1.0)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** The bare corner columns seen on the caps of mesas "b" and "c" (seed 20261126) are painted. */
+    @Test
+    void capCornersSeenPainted() {
+        Misses m = new Misses();
+        TerrainProbe.useSeed(20261126L);
+        int[][] seen = {{-9676, 4365}, {-9675, 4369}, {-9619, 4325}, {-9594, 4309}, {-9581, 4441}, {-9575, 4414},
+                {-9532, 4355}, {3191, -12441}, {3192, -12438}, {3241, -12482}, {3264, -12350}, {3281, -12504},
+                {3316, -12362}, {3405, -12520}, {3424, -12495}};
+        // By the canyon's top bowl on "c": a block of the side's slope at the top of its column, which the paint left
+        // as the surface laid it.
+        IslandLayout c = com.skylore.islands.worldgen.IslandLayout.layoutContaining(3310, -12463);
+        for (int[] q : new int[][] {{3374, 164, -12417}, {3393, 164, -12415}}) {
+            MesaIsland.Column column = MesaIsland.wallColumn(c, q[0], q[2]);
+            int top = TerrainProbe.surfaceY(q[0], q[2]);
+            m.check(column != null && q[1] >= column.bottomY() && q[1] <= column.highestPainted(top),
+                    "unpainted by the canyon at " + q[0] + "," + q[1] + "," + q[2]);
+        }
+        for (int[] q : seen) {
+            IslandLayout l = q[0] < 0 ? TerrainProbe.layoutOfCell(-19, 8)
+                    : com.skylore.islands.worldgen.IslandLayout.layoutContaining(3310, -12463);
+            int x = q[0];
+            int z = q[1];
+            int top = TerrainProbe.surfaceY(x, z);
+            m.check(top != Integer.MIN_VALUE, "no rock at " + x + "," + z);
+            int[] miss = unpaintedFace(l, x, z, y -> TerrainProbe.solid(x, y, z),
+                    y -> !TerrainProbe.solid(x + 1, y, z) || !TerrainProbe.solid(x - 1, y, z)
+                            || !TerrainProbe.solid(x, y, z + 1) || !TerrainProbe.solid(x, y, z - 1), top);
+            m.check(miss != null && miss[0] > 0, "nothing exposed at " + x + "," + z);
+            m.check(miss != null && miss[1] == 0, (miss == null ? "?" : miss[1]) + " unpainted at " + x + "," + z);
+        }
+        m.assertNone();
+    }
+
     /** The k-th island of a type in the test area, or null. */
     private static IslandLayout typed(int type, int k) {
         int seen = 0;

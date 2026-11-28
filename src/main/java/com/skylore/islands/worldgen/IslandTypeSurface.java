@@ -75,6 +75,7 @@ public final class IslandTypeSurface {
                 int z = z0 + dz;
                 IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
                 if (l == null) {
+                    paintMesaFringe(chunk, pos, x, z, minY);
                     continue;
                 }
                 int type = IslandType.of(l);
@@ -289,7 +290,7 @@ public final class IslandTypeSurface {
         if (column == null) {
             return;
         }
-        int highest = Math.min(top - MesaIsland.KEPT_TOP_LAYERS, column.topY());
+        int highest = column.highestPainted(top);
         for (int y = Math.max(minY, column.bottomY()); y <= highest; y++) {
             pos.set(x, y, z);
             if (isGround(chunk.getBlockState(pos))) {
@@ -434,6 +435,61 @@ public final class IslandTypeSurface {
         if (isGround(chunk.getBlockState(pos))) {
             chunk.setBlockState(pos, column.blockAt(x, y, z), false);
         }
+    }
+
+    /**
+     * A column no island owns, beside a mesa's body: where the terrain draws the cap's edge a block past the outline,
+     * the cap's band for each ground block, as on the cap's own outer columns. Columns with no rock return after a
+     * heightmap read; the rest look at the columns within FRINGE blocks, and paint only when every owned one is the same
+     * mesa's main body, so rock another island, a satellite, an islet or a bridge draws there is left alone.
+     */
+    /**
+     * The terrain draws a mesa cap's outside corner up to this many columns past the last body column, between the
+     * cap's density corners and the void's.
+     */
+    private static final int FRINGE = 2;
+
+    private static void paintMesaFringe(ChunkAccess chunk, BlockPos.MutableBlockPos pos, int x, int z, int minY) {
+        int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z);
+        if (top < minY) {
+            return;
+        }
+        MesaIsland.Column column = mesaFringe(x, z);
+        if (column == null) {
+            return;
+        }
+        int highest = column.highestPainted(top);
+        for (int y = Math.max(minY, column.bottomY()); y <= highest; y++) {
+            pos.set(x, y, z);
+            if (isGround(chunk.getBlockState(pos))) {
+                chunk.setBlockState(pos, column.blockAt(x, y, z), false);
+            }
+        }
+    }
+
+    /**
+     * The mesa fringe column at (x, z), a column no island owns, or null: some column within FRINGE blocks is a mesa's
+     * main body and every owned one is that mesa's main body (not its satellite or islet, a bridge or another island).
+     */
+    static MesaIsland.Column mesaFringe(int x, int z) {
+        IslandLayout mesa = null;
+        for (int dx = -FRINGE; dx <= FRINGE; dx++) {
+            for (int dz = -FRINGE; dz <= FRINGE; dz++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                IslandLayout n = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x + dx, z + dz);
+                if (n == null) {
+                    continue;
+                }
+                if (IslandType.of(n) != IslandType.MESA || OutlineGrid.normAt(n, x + dx, z + dz) >= 1.0
+                        || mesa != null && (mesa.cellX != n.cellX || mesa.cellZ != n.cellZ)) {
+                    return null;
+                }
+                mesa = n;
+            }
+        }
+        return mesa == null ? null : MesaIsland.fringeColumn(mesa, x, z);
     }
 
     private static void paintUnderside(ChunkAccess chunk, BlockPos.MutableBlockPos pos, int type, IslandLayout l, int x, int z,
