@@ -954,7 +954,8 @@ class RootedIslandTest {
      * Placed tree features ask {@link IslandType#keepsTreesOff} once per position: with a rooted island near the
      * feature's chunk it answers as the canopy keep-off or the typed treeless columns did when asked one after the
      * other, and without one it answers as the treeless columns alone. Wherever a block is under a canopy, a rooted
-     * island is near that block's chunk, so leaving the canopy out there keeps nothing off that was kept off before.
+     * island is near every chunk a feature placing there can start in, so leaving the canopy out keeps nothing off
+     * that was kept off before.
      * Walked over the sample's canopy reach and over every column of a mesa, near the top and deep under it.
      */
     @Test
@@ -975,8 +976,16 @@ class RootedIslandTest {
                         assertEquals(bare, IslandType.keepsTreesOff(x, y, z, false), x + "," + y + "," + z);
                         if (canopy) {
                             under++;
-                            assertTrue((IslandType.typesNearChunk(x >> 4, z >> 4) & 1 << IslandType.ROOTED) != 0,
-                                    "canopy with no rooted island near the chunk at " + x + "," + z);
+                            // Every chunk a feature can start in and still place here, its positions spreading up to
+                            // NEAR_CHUNK_PAD past it.
+                            int pad = IslandType.NEAR_CHUNK_PAD;
+                            for (int ox = Math.floorDiv(x - 15 - pad, 16) + 1; ox <= Math.floorDiv(x + pad, 16); ox++) {
+                                for (int oz = Math.floorDiv(z - 15 - pad, 16) + 1; oz <= Math.floorDiv(z + pad, 16); oz++) {
+                                    assertTrue((IslandType.typesNearChunk(ox, oz) & 1 << IslandType.ROOTED) != 0,
+                                            "canopy at " + x + "," + z + " with no rooted island near chunk " + ox + ","
+                                                    + oz);
+                                }
+                            }
                         }
                         if (bare) {
                             treeless++;
