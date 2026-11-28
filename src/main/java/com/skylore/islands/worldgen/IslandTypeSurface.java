@@ -13,9 +13,9 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * the top block down, a geode's chamber lining, a shattered island's crack walls, a capsized island's cliff, a honeycomb
  * island's tunnel lining and mouth patches, a fossil island's skull lining and bones, the moss and rooted dirt round a
  * rooted island's tree, a cascade island's cave, a mesa's banded walls, a toadstool's mushroom blocks, a stormcap's
- * scorched ground, a cenote's pit, and the lowest blocks of each column. Which blocks a type wants is that type's own pure
- * {@code blockFor} (or its column's {@code blockAt}), dispatched in {@link #blockFor}; this class only finds the columns
- * and the blocks to replace.
+ * scorched ground, a cenote's pit, a paddy's terraces, and the lowest blocks of each column. Which blocks a type wants
+ * is that type's own pure {@code blockFor} (or its column's {@code blockAt}), dispatched in {@link #blockFor}; this
+ * class only finds the columns and the blocks to replace.
  */
 public final class IslandTypeSurface {
     /** Blocks painted up from the lowest block of a column, the most any type asks for. */
@@ -107,6 +107,8 @@ public final class IslandTypeSurface {
                     paintScorch(chunk, pos, l, x, z, top, minY);
                 } else if (type == IslandType.CENOTE) {
                     paintPit(chunk, pos, l, x, z, minY);
+                } else if (type == IslandType.PADDY) {
+                    paintTerrace(chunk, pos, l, x, z, minY);
                 }
                 paintUnderside(chunk, pos, type, l, x, z, top, minY);
             }
@@ -371,6 +373,30 @@ public final class IslandTypeSurface {
             }
             depth++;
             BlockState paint = column.blockAt(x, y, z, depth);
+            if (paint != null) {
+                chunk.setBlockState(pos, paint, false);
+            }
+        }
+    }
+
+    /**
+     * A paddy column's terrace: the bed under its water, or grass over dirt on a dyke or dry ground, over the few
+     * heights the column's band fixes; only ground is painted, so the water stays. Columns off the terraces return
+     * after one check.
+     */
+    private static void paintTerrace(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
+            int minY) {
+        PaddyIsland.Column column = PaddyIsland.paintColumn(l, x, z);
+        if (column == null) {
+            return;
+        }
+        int highest = Math.min(chunk.getMaxBuildHeight() - 1, column.topY());
+        for (int y = Math.max(minY, column.bottomY()); y <= highest; y++) {
+            pos.set(x, y, z);
+            if (!isGround(chunk.getBlockState(pos))) {
+                continue;
+            }
+            BlockState paint = column.blockAt(x, y, z);
             if (paint != null) {
                 chunk.setBlockState(pos, paint, false);
             }

@@ -17,7 +17,7 @@ public final class IslandWater {
     private static final WaterColumn NO_WATER = new WaterColumn(0, 0, false);
 
     /** The types that give the game water columns of their own, as a mask of 1 &lt;&lt; type. */
-    public static final int WATER_TYPES = 1 << IslandType.CASCADE | 1 << IslandType.CENOTE;
+    public static final int WATER_TYPES = 1 << IslandType.CASCADE | 1 << IslandType.CENOTE | 1 << IslandType.PADDY;
 
     private IslandWater() {
     }
@@ -233,13 +233,14 @@ public final class IslandWater {
         if (pond != null) {
             return pond;
         }
-        // A cascade island's lake, fall and pool with their rims, a cenote's pool and its rim: one compare for every
-        // other island.
+        // A cascade island's lake, fall and pool with their rims, a cenote's pool and its rim, a paddy's terraces: one
+        // compare for every other island.
         int type = IslandType.of(layout);
         if ((WATER_TYPES >> type & 1) != 0) {
             WaterColumn typed = switch (type) {
                 case IslandType.CASCADE -> CascadeIsland.waterColumn(layout, x, z);
                 case IslandType.CENOTE -> CenoteIsland.waterColumn(layout, x, z);
+                case IslandType.PADDY -> PaddyIsland.waterColumn(layout, x, z);
                 default -> null;
             };
             if (typed != null) {

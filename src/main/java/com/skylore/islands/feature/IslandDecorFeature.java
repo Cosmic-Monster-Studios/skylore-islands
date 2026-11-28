@@ -13,6 +13,7 @@ import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.IslandType;
 import com.skylore.islands.worldgen.MesaIsland;
+import com.skylore.islands.worldgen.PaddyIsland;
 import com.skylore.islands.worldgen.RootedIsland;
 import com.skylore.islands.worldgen.SkyCaches;
 import com.skylore.islands.worldgen.StormcapIsland;
@@ -196,7 +197,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
     /** Bit {@code 1 << type} for each type whose islands this feature decorates here. */
     private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL | 1 << IslandType.ROOTED
             | 1 << IslandType.CASCADE | 1 << IslandType.MESA | 1 << IslandType.STORMCAP | 1 << IslandType.ARCHWAY
-            | 1 << IslandType.CENOTE | 1 << IslandType.TOADSTOOL;
+            | 1 << IslandType.CENOTE | 1 << IslandType.TOADSTOOL | 1 << IslandType.PADDY;
 
     /**
      * The decoration of the typed islands reaching this chunk, each by its own type. Nothing to do, after one compare,
@@ -220,6 +221,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 case IslandType.ARCHWAY -> placeArchway(level, l, chunkX, chunkZ);
                 case IslandType.CENOTE -> placeCenote(level, l, chunkX, chunkZ);
                 case IslandType.TOADSTOOL -> placeToadstool(level, l, chunkX, chunkZ);
+                case IslandType.PADDY -> placePaddy(level, l, chunkX, chunkZ);
                 default -> false;
             };
         }
@@ -595,6 +597,51 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 replacePlant(level, pos, there, plant);
             }
             placed = true;
+        }
+        return placed;
+    }
+
+    /**
+     * A paddy's sugar cane and lily pads inside this chunk. A cane takes its dyke's top block (the island's ground, or
+     * a snow layer or plant there) where vanilla's rule lets it stand, on the dirt under it beside the water, and grows
+     * 1 to 3 tall through open blocks or plants; a plant left over its top, which would stand on the cane, is cleared.
+     * A lily pad takes the open block (or a snow layer or plant) over the water where it can stand. Never fluid.
+     */
+    private static boolean placePaddy(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int chunkX,
+            int chunkZ) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = false;
+        int[] sites = PaddyIsland.plantSites(l);
+        for (int i = 0; i < sites.length; i += PaddyIsland.SITE_STRIDE) {
+            if (sites[i] >> 4 != chunkX || sites[i + 2] >> 4 != chunkZ) {
+                continue;
+            }
+            pos.set(sites[i], sites[i + 1], sites[i + 2]);
+            BlockState there = level.getBlockState(pos);
+            BlockState plant = PaddyIsland.plant(sites[i + 3]);
+            if (sites[i + 3] == PaddyIsland.LILY_PAD) {
+                if (RootedIsland.treeReplaces(there) && plant.canSurvive(level, pos)) {
+                    replacePlant(level, pos, there, plant);
+                    placed = true;
+                }
+                continue;
+            }
+            if (!StormcapIsland.replaces(there) || !plant.canSurvive(level, pos)) {
+                continue;
+            }
+            int tall = PaddyIsland.caneHeight(l, sites[i], sites[i + 2]);
+            for (int k = 0; k < tall; k++) {
+                if (k > 0 && !RootedIsland.treeReplaces(there)) {
+                    break;
+                }
+                replacePlant(level, pos, there, plant);
+                placed = true;
+                pos.move(Direction.UP);
+                there = level.getBlockState(pos);
+            }
+            if (there.getBlock() instanceof BushBlock) {
+                replacePlant(level, pos, there, Blocks.AIR.defaultBlockState());
+            }
         }
         return placed;
     }

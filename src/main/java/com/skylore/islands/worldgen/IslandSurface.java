@@ -135,6 +135,10 @@ public final class IslandSurface {
                 // The plain top with plain steps, dipped round the pit's mouth; no ridge, twin peak or terrace.
                 return CenoteIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
             }
+            if (type == IslandType.PADDY) {
+                // The plain rim rising to the lowest dyke, a smooth cone inside it for the terraces' water columns.
+                return PaddyIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+            }
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;

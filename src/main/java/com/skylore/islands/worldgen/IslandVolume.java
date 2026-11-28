@@ -183,6 +183,8 @@ public final class IslandVolume {
                         ArchwayIsland.shapeColumn(contrib, layout, x, z);
                     } else if (type == IslandType.CENOTE) {
                         CenoteIsland.shapeColumn(contrib, layout, x, z);
+                    } else if (type == IslandType.PADDY) {
+                        PaddyIsland.shapeColumn(contrib, layout, x, z);
                     }
                 }
                 contrib.archColumn = isArchColumn(layout, dx, dz, effectiveRadius);
