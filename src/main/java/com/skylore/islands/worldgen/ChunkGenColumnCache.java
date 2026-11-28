@@ -190,8 +190,8 @@ public final class ChunkGenColumnCache {
 
     private static void prepare(int chunkX, int chunkZ) {
         State state = STATE.get();
-        // Unprepared while the chunk is judged: the column lookups that judging makes must not read the last chunk's
-        // layouts as this one's.
+        // Unprepared until every array holds this chunk: the column lookups made while the chunk is judged and filled
+        // must not read the last chunk's layouts as this one's.
         state.prepared = false;
         boolean active = CellularIslandDensityFunction.chunkMightContainIsland(chunkX, chunkZ);
         state.chunkX = chunkX;
@@ -199,10 +199,10 @@ public final class ChunkGenColumnCache {
         state.layoutSalt = CellularIslandDensityFunction.layoutSalt();
         state.worldSeed = CellularIslandDensityFunction.worldSeed();
         state.generation = SkyloreConfig.generation();
-        state.prepared = true;
         state.anyWaterInterior = false;
         state.active = active;
         if (!state.active) {
+            state.prepared = true;
             return;
         }
 
@@ -251,6 +251,7 @@ public final class ChunkGenColumnCache {
                 state.anyWaterInterior |= state.waterInterior[idx];
             }
         }
+        state.prepared = true;
     }
 
     private static int index(int blockX, int blockZ) {
