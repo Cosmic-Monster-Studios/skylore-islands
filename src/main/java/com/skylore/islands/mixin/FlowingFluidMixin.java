@@ -22,8 +22,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * Fluids must stay on islands. Flow into empty sky and long cliff sheets
  * cause huge fluid-tick lag. Short on-island waterfalls are still allowed, and so are the rim waterfalls'
- * lip columns (falling onto their catch pool on a ledge, which counts as island) and a cascade island's fall columns
- * (down its face into the pool on its shelf). Every flowing fluid is held,
+ * lip columns (falling onto their catch pool on a ledge, which counts as island) and a cascade's or an atoll's fall
+ * columns (down its face into the pool on its shelf or ledge). Every flowing fluid is held,
  * modded ones too (Biomes O' Plenty's blood springs pour off Nether islands otherwise); only the islands' own
  * waterfall fluid (water, lava on the Nether layout) may use the waterfall's lip columns.
  */
@@ -47,9 +47,9 @@ public abstract class FlowingFluidMixin {
             ci.cancel();
             return;
         }
-        // A rim waterfall's lip columns, over its catch pool, and a cascade island's fall columns, over its pool, are the
-        // only places water may fall into open air. A cascade island keeps every Skylore feature off, so it has no rim
-        // waterfall of its own; the cascade check comes last and costs other islands one type compare.
+        // A rim waterfall's lip columns, over its catch pool, and a cascade's or an atoll's fall columns, over its
+        // pool, are the only places water may fall into open air. Both types keep every Skylore feature off, so neither
+        // has a rim waterfall of its own; their check comes last and costs other islands one type switch.
         if (direction == Direction.DOWN && blockState.isAir()
                 && !CellularIslandDensityFunction.isInsideWaterBasin(pos.getX(), pos.getY(), pos.getZ())
                 && !hasSupportWithin(level, pos, 3, fluidState)

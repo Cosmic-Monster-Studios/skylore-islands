@@ -8,6 +8,7 @@ import com.skylore.islands.cutscene.ArrivalCutscene;
 import com.skylore.islands.cutscene.TitleCutscene;
 import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.ArchwayIsland;
+import com.skylore.islands.worldgen.AtollIsland;
 import com.skylore.islands.worldgen.CenoteIsland;
 import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandLayout;
@@ -130,8 +131,9 @@ public final class TerrainDebugCommand {
      * The centre column of the island of this type nearest (in warped space) to the column, searching
      * {@code cellRadius} cells around it: {x, the highest block there, z}, or null when there is none. On a rooted
      * island the y is over the tree's canopy, on a stormcap over the spire; on an archway, whose centre column is in its
-     * gap, the answer is the crown's top block, and on a cenote, whose centre column is over its pit, the lip's top block
-     * at the head of the ledge. The layout salt must already be bound.
+     * gap, the answer is the crown's top block, on a cenote, whose centre column is over its pit, the lip's top block
+     * at the head of the ledge, and on an atoll, whose centre column is over its hole, a bank's top block on the ring.
+     * The layout salt must already be bound.
      */
     static int[] findIslandOfType(int islandType, int x, int z, int cellRadius) {
         int cellSize = SkyloreConfig.cellSize();
@@ -166,6 +168,9 @@ public final class TerrainDebugCommand {
         }
         if (islandType == IslandType.CENOTE) {
             return CenoteIsland.mouthTop(best);
+        }
+        if (islandType == IslandType.ATOLL) {
+            return AtollIsland.ringTop(best);
         }
         long[] col = IslandLayout.unwarp(best.centerX, best.centerZ);
         int cx = (int) col[0];

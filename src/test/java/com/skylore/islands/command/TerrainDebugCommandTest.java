@@ -171,4 +171,25 @@ class TerrainDebugCommandTest {
             SkyloreConfig.clearTestOverride();
         }
     }
+
+    @Test
+    void debugLandsOverTheRing() {
+        SkyloreConfig.setTestOverride(512, 60, 260, 65, 230);
+        try {
+            TerrainProbe.useSeed(TerrainProbe.SEED);
+            int[] hit = TerrainDebugCommand.findIslandOfType(com.skylore.islands.worldgen.IslandType.ATOLL, 0, 0,
+                    TerrainDebugCommand.TYPE_SEARCH_CELLS);
+            assertNotNull(hit, "an atoll within " + TerrainDebugCommand.TYPE_SEARCH_CELLS + " cells");
+            var l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(hit[0], hit[2]);
+            assertNotNull(l);
+            assertTrue(com.skylore.islands.worldgen.IslandType.isAtoll(l), "lands on an atoll");
+            assertArrayEquals(com.skylore.islands.worldgen.AtollIsland.ringTop(l), hit, "lands on the ring's top");
+            assertFalse(com.skylore.islands.worldgen.AtollIsland.inHole(l, hit[0], hit[2]), "lands over the hole");
+            // The bank's top block is laid by its floor patch; the terrain under it is solid within a few blocks.
+            assertTrue(TerrainProbe.solid(hit[0], hit[1] - 3, hit[2]), "solid under the landing");
+            assertFalse(TerrainProbe.solid(hit[0], hit[1] + 1, hit[2]), "open over the landing");
+        } finally {
+            SkyloreConfig.clearTestOverride();
+        }
+    }
 }

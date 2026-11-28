@@ -168,14 +168,15 @@ public final class FallWorks {
         }
         return switch (IslandType.of(l)) {
             case IslandType.CASCADE -> CascadeIsland.isFall(l, x, y, z);
+            case IslandType.ATOLL -> AtollIsland.isFall(l, x, y, z);
             default -> false;
         };
     }
 
     /**
-     * True on a typed island's water columns whose water stays open in a cold biome (a cascade's lake, notch and pool,
-     * the fall's foot included): frozen, the water would stop feeding the fall. One cached layout lookup and a type
-     * switch elsewhere.
+     * True on a typed island's water columns whose water stays open in a cold biome (a cascade's lake, an atoll's
+     * lagoon, their notches and pools, each fall's foot included): frozen, the water would stop feeding the fall. One
+     * cached layout lookup and a type switch elsewhere.
      */
     public static boolean keepsOpenAt(int x, int z) {
         IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
@@ -184,6 +185,7 @@ public final class FallWorks {
         }
         return switch (IslandType.of(l)) {
             case IslandType.CASCADE -> CascadeIsland.keepsOpen(l, x, z);
+            case IslandType.ATOLL -> AtollIsland.keepsOpen(l, x, z);
             default -> false;
         };
     }

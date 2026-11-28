@@ -17,9 +17,9 @@ import org.spongepowered.asm.mixin.injection.At;
 
 /**
  * Hot springs don't freeze: at generation time (freeze_top_layer) the water of a spring pool is never turned to ice,
- * so no snow settles on it either (snow needs the ice under it). Nor do a cascade island's lake, notch and pool, which
- * feed and catch its fall. Asked only where vanilla would freeze, so the cost is one cached column lookup per cold
- * water column, nothing elsewhere. Random-tick freezing later is vanilla's.
+ * so no snow settles on it either (snow needs the ice under it). Nor do a cascade island's lake or an atoll's lagoon,
+ * nor their notches and pools, which feed and catch their falls. Asked only where vanilla would freeze, so the cost is
+ * one cached column lookup per cold water column, nothing elsewhere. Random-tick freezing later is vanilla's.
  */
 @Mixin(SnowAndFreezeFeature.class)
 public abstract class SnowAndFreezeFeatureMixin {

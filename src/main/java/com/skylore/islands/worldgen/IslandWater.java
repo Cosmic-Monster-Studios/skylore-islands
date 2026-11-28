@@ -17,7 +17,8 @@ public final class IslandWater {
     private static final WaterColumn NO_WATER = new WaterColumn(0, 0, false);
 
     /** The types that give the game water columns of their own, as a mask of 1 &lt;&lt; type. */
-    public static final int WATER_TYPES = 1 << IslandType.CASCADE | 1 << IslandType.CENOTE | 1 << IslandType.PADDY;
+    public static final int WATER_TYPES = 1 << IslandType.CASCADE | 1 << IslandType.CENOTE | 1 << IslandType.PADDY
+            | 1 << IslandType.ATOLL;
 
     private IslandWater() {
     }
@@ -233,14 +234,15 @@ public final class IslandWater {
         if (pond != null) {
             return pond;
         }
-        // A cascade island's lake, fall and pool with their rims, a cenote's pool and its rim, a paddy's terraces: one
-        // compare for every other island.
+        // A cascade island's lake, fall and pool with their rims, a cenote's pool and its rim, a paddy's terraces, an
+        // atoll's lagoon, falls and pools with their banks and rims: one compare for every other island.
         int type = IslandType.of(layout);
         if ((WATER_TYPES >> type & 1) != 0) {
             WaterColumn typed = switch (type) {
                 case IslandType.CASCADE -> CascadeIsland.waterColumn(layout, x, z);
                 case IslandType.CENOTE -> CenoteIsland.waterColumn(layout, x, z);
                 case IslandType.PADDY -> PaddyIsland.waterColumn(layout, x, z);
+                case IslandType.ATOLL -> AtollIsland.waterColumn(layout, x, z);
                 default -> null;
             };
             if (typed != null) {
@@ -322,14 +324,15 @@ public final class IslandWater {
     /** The types with a dark space or waterworks carvers stay out of, as a mask of 1 &lt;&lt; type. */
     private static final int CARVER_GUARDED_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL
             | 1 << IslandType.ROOTED | 1 << IslandType.CASCADE | 1 << IslandType.MESA | 1 << IslandType.TOADSTOOL
-            | 1 << IslandType.STORMCAP | 1 << IslandType.ARCHWAY;
+            | 1 << IslandType.STORMCAP | 1 << IslandType.ARCHWAY | 1 << IslandType.ATOLL;
 
     /**
      * Caves and canyons must not cut ocean bowls or other sky water, nor the shell that holds it: a water column's
      * floor patch, its water, and any fall between its water and its spill (a river's, a rim waterfall's lip, a
      * cascade's fall). Nor may they open a designed dark space (a honeycomb's tunnels, a fossil's skull, a cascade's
      * cave, a rooted island's hollow) into a cave its lights never saw, nor hole a mesa's cap, wall or ledge, a
-     * toadstool's cap, the rock under a stormcap's spire or the ground under an archway's feet. Every other island pays
+     * toadstool's cap, the rock under a stormcap's spire, the ground under an archway's feet or an atoll's notches,
+     * ledges and the rock behind its falls. Every other island pays
      * one type compare here.
      */
     public static boolean shouldSkipCarver(int x, int y, int z) {
@@ -362,6 +365,7 @@ public final class IslandWater {
             case IslandType.TOADSTOOL -> ToadstoolIsland.keepsCarversOut(layout, x, y, z);
             case IslandType.STORMCAP -> StormcapIsland.keepsCarversOut(layout, x, y, z);
             case IslandType.ARCHWAY -> ArchwayIsland.keepsCarversOut(layout, x, y, z);
+            case IslandType.ATOLL -> AtollIsland.keepsCarversOut(layout, x, y, z);
             default -> false;
         };
     }

@@ -2,6 +2,7 @@ package com.skylore.islands.feature;
 
 import com.mojang.serialization.Codec;
 import com.skylore.islands.worldgen.ArchwayIsland;
+import com.skylore.islands.worldgen.AtollIsland;
 import com.skylore.islands.worldgen.CascadeIsland;
 import com.skylore.islands.worldgen.CenoteIsland;
 import com.skylore.islands.worldgen.DarkSpaceLights;
@@ -26,6 +27,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Blocks;
@@ -197,7 +199,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
     /** Bit {@code 1 << type} for each type whose islands this feature decorates here. */
     private static final int DECOR_TYPES = 1 << IslandType.HONEYCOMB | 1 << IslandType.FOSSIL | 1 << IslandType.ROOTED
             | 1 << IslandType.CASCADE | 1 << IslandType.MESA | 1 << IslandType.STORMCAP | 1 << IslandType.ARCHWAY
-            | 1 << IslandType.CENOTE | 1 << IslandType.TOADSTOOL | 1 << IslandType.PADDY;
+            | 1 << IslandType.CENOTE | 1 << IslandType.TOADSTOOL | 1 << IslandType.PADDY | 1 << IslandType.ATOLL;
 
     /**
      * The decoration of the typed islands reaching this chunk, each by its own type. Nothing to do, after one compare,
@@ -222,6 +224,7 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
                 case IslandType.CENOTE -> placeCenote(level, l, chunkX, chunkZ);
                 case IslandType.TOADSTOOL -> placeToadstool(level, l, chunkX, chunkZ);
                 case IslandType.PADDY -> placePaddy(level, l, chunkX, chunkZ);
+                case IslandType.ATOLL -> placeAtoll(level, l, chunkX, chunkZ);
                 default -> false;
             };
         }
@@ -642,6 +645,51 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
             if (there.getBlock() instanceof BushBlock) {
                 replacePlant(level, pos, there, Blocks.AIR.defaultBlockState());
             }
+        }
+        return placed;
+    }
+
+    /**
+     * An atoll's sea pickles and corals, then its cache, inside this chunk. Life takes the place of a lagoon's water
+     * source block (the one case where a placed block takes water's place), only on sand, with water over it or beside
+     * it, and only where the block can stand. The cache takes an open block (or a snow layer or plant there) over its
+     * ledge's floor.
+     */
+    private static boolean placeAtoll(WorldGenLevel level, CellularIslandDensityFunction.IslandLayout l, int chunkX,
+            int chunkZ) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean placed = false;
+        int[] sites = AtollIsland.lifeSites(l);
+        for (int i = 0; i < sites.length; i += AtollIsland.SITE_STRIDE) {
+            if (sites[i] >> 4 != chunkX || sites[i + 2] >> 4 != chunkZ) {
+                continue;
+            }
+            pos.set(sites[i], sites[i + 1], sites[i + 2]);
+            BlockState there = level.getBlockState(pos);
+            if (!there.is(Blocks.WATER) || !there.getFluidState().isSource()
+                    || !level.getBlockState(pos.below()).is(Blocks.SAND)) {
+                continue;
+            }
+            boolean wet = level.getBlockState(pos.above()).getFluidState().is(FluidTags.WATER);
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                wet |= level.getBlockState(pos.relative(d)).getFluidState().is(FluidTags.WATER);
+            }
+            BlockState life = AtollIsland.lifeBlock(l, sites[i], sites[i + 1], sites[i + 2], sites[i + 3]);
+            if (wet && life.canSurvive(level, pos)) {
+                level.setBlock(pos, life, 2);
+                placed = true;
+            }
+        }
+        int[] cache = AtollIsland.ledgeFloor(l);
+        if (cache.length == 3 && cache[0] >> 4 == chunkX && cache[2] >> 4 == chunkZ) {
+            pos.set(cache[0], cache[1] + 1, cache[2]);
+            BlockState there = level.getBlockState(pos);
+            if (!there.isAir() && !there.is(Blocks.SNOW) && RootedIsland.treeReplaces(there)) {
+                replacePlant(level, pos, there, Blocks.AIR.defaultBlockState());
+            }
+            SkyCaches.placeOpen(level, l, cache[0], cache[1], cache[2], SkyCaches.KIND_ATOLL,
+                    SkyCaches.ATOLL_CACHE_LOOT);
+            placed = true;
         }
         return placed;
     }

@@ -109,6 +109,8 @@ public final class IslandTypeSurface {
                     paintPit(chunk, pos, l, x, z, minY);
                 } else if (type == IslandType.PADDY) {
                     paintTerrace(chunk, pos, l, x, z, minY);
+                } else if (type == IslandType.ATOLL) {
+                    paintLagoon(chunk, pos, l, x, z, minY);
                 }
                 paintUnderside(chunk, pos, type, l, x, z, top, minY);
             }
@@ -387,6 +389,30 @@ public final class IslandTypeSurface {
     private static void paintTerrace(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
             int minY) {
         PaddyIsland.Column column = PaddyIsland.paintColumn(l, x, z);
+        if (column == null) {
+            return;
+        }
+        int highest = Math.min(chunk.getMaxBuildHeight() - 1, column.topY());
+        for (int y = Math.max(minY, column.bottomY()); y <= highest; y++) {
+            pos.set(x, y, z);
+            if (!isGround(chunk.getBlockState(pos))) {
+                continue;
+            }
+            BlockState paint = column.blockAt(x, y, z);
+            if (paint != null) {
+                chunk.setBlockState(pos, paint, false);
+            }
+        }
+    }
+
+    /**
+     * An atoll's lagoon or bank column: sand on the lagoon's bed, two deep, and on a bank's top two blocks, over the
+     * heights the column fixes; only ground is painted, so the water stays, and every one stands on its column's floor
+     * patch. Columns off the lagoon and its banks return after one check.
+     */
+    private static void paintLagoon(ChunkAccess chunk, BlockPos.MutableBlockPos pos, IslandLayout l, int x, int z,
+            int minY) {
+        AtollIsland.Column column = AtollIsland.paintColumn(l, x, z);
         if (column == null) {
             return;
         }

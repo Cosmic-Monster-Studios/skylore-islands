@@ -139,6 +139,11 @@ public final class IslandSurface {
                 // The plain rim rising to the lowest dyke, a smooth cone inside it for the terraces' water columns.
                 return PaddyIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
             }
+            if (type == IslandType.ATOLL) {
+                // A low ring round the hole, the lagoon sunk into its crest between banks; no ridge, twin peak or
+                // terrace.
+                return AtollIsland.top(layout, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
+            }
         }
 
         double phase1 = ((cellHash >> 16) & 0xFF) * 0.025;
