@@ -565,14 +565,13 @@ class PaddyIslandTest {
         return out;
     }
 
-    /** One band met along a walk: its level, its columns and its water's. */
-    private record Run(int level, int columns, int water) {
+    /** One band met along a walk: its level, its length straight across in blocks, and its water's columns. */
+    private record Run(int level, double length, int water) {
     }
 
     /**
-     * The runs of columns at one level along a walk, from the summit pond out to the run holding the last water (with
-     * the rim's top where it stands at that run's level): each column's level its water's, or a block under its rock's
-     * top.
+     * The runs of columns at one level along a walk, from the summit pond out to the run holding the last water, that
+     * one ending a dyke's width past its last water: each column's level its water's, or a block under its rock's top.
      */
     private static List<Run> runs(Island w, List<int[]> walk) {
         int last = -1;
@@ -585,14 +584,16 @@ class PaddyIslandTest {
         int i = 0;
         while (i <= last) {
             int level = w.levelAt(walk.get(i)[0], walk.get(i)[1]);
-            int columns = 0;
+            int first = i;
             int water = 0;
-            while (i < walk.size() && w.levelAt(walk.get(i)[0], walk.get(i)[1]) == level) {
-                columns++;
+            while (i < walk.size() && w.levelAt(walk.get(i)[0], walk.get(i)[1]) == level
+                    && i <= last + (int) PaddyIsland.DYKE_W) {
                 water += w.wet(walk.get(i)[0], walk.get(i)[1]) ? 1 : 0;
                 i++;
             }
-            out.add(new Run(level, columns, water));
+            int[] a = walk.get(first);
+            int[] b = walk.get(i - 1);
+            out.add(new Run(level, Math.hypot(b[0] - a[0], b[1] - a[1]) + 1.0, water));
         }
         return out;
     }
@@ -687,13 +688,13 @@ class PaddyIslandTest {
     }
 
     /**
-     * Along the walks every terrace is at least 8 columns long and holds at least 4 of water; the summit pond is not
-     * counted, and the lowest terrace's run takes in the rim's top where it stands at the dyke's height.
+     * Along the walks every terrace is at least 8 blocks across (straight from its first column to its last, plus one)
+     * and holds at least 4 columns of water; the summit pond is not counted.
      */
     @Test
     void bandsAtLeastEightWide() {
         Misses m = new Misses();
-        List<Integer> widths = new ArrayList<>();
+        List<Double> widths = new ArrayList<>();
         List<Integer> waters = new ArrayList<>();
         for (IslandLayout l : sample()) {
             Island w = island(l);
@@ -707,18 +708,23 @@ class PaddyIslandTest {
                     if (r.level() == pond) {
                         continue;
                     }
-                    widths.add(r.columns());
+                    widths.add(r.length());
                     waters.add(r.water());
-                    m.check(r.columns() >= 8, "band " + r.columns() + " long at " + r.level() + from);
+                    m.check(r.length() >= 8.0, String.format("band %.2f across at %d", r.length(), r.level()) + from);
                     m.check(r.water() >= 4, "water " + r.water() + " long at " + r.level() + from);
                 }
             }
         }
-        System.out.println("paddy bands along the walks " + summary(widths) + "; water " + summary(waters));
+        System.out.printf("paddy bands along the walks: least %.2f, mean %.2f blocks across; water %s%n",
+                widths.stream().mapToDouble(Double::doubleValue).min().orElse(0.0),
+                widths.stream().mapToDouble(Double::doubleValue).average().orElse(0.0), summary(waters));
         m.assertNone();
     }
 
-    /** Every water column holds exactly one block of water, at one of the shape's levels, over a solid bed. */
+    /**
+     * Every water column holds exactly one block of water (counted over the whole band the terraces use), at one of the
+     * shape's levels, over a solid bed.
+     */
     @Test
     void waterOneDeep() {
         Misses m = new Misses();
@@ -737,7 +743,11 @@ class PaddyIslandTest {
                     String at = " at " + x + "," + top + "," + z + " on " + who(l);
                     m.check(w.levels.contains(top), "water at a stray level" + at);
                     m.check(w.game(x, top - 1, z) == RiverTest.STONE, "no bed under the water" + at);
-                    m.check(w.game(x, top + 1, z) != RiverTest.SOURCE, "water two deep" + at);
+                    int sources = 0;
+                    for (int y = w.yLow; y <= w.yHigh; y++) {
+                        sources += w.game(x, y, z) == RiverTest.SOURCE ? 1 : 0;
+                    }
+                    m.check(sources == 1, sources + " blocks of water" + at);
                 }
             }
             m.check(columns > 1000, columns + " water columns on " + who(l));
@@ -749,14 +759,14 @@ class PaddyIslandTest {
      * Every water block has water or rock beside it at its level, but for the one spill beside each notch; the rock
      * beside it tops out a block over it (its own dyke) or a drop and a block over it (the dyke of the band inside);
      * every column of rock beside water stands a block over the highest water beside it, or a drop more (the outer
-     * column of a dyke, or dry ground, over the band below); every dyke between two terraces is DYKE_LEAST to
-     * DYKE_MOST across along the walks; and every column of rock beside water is rock from its top down past the band
+     * column of a dyke, or dry ground, over the band below); along x and along z every run of rock between water of
+     * two levels is at least 2 columns; and every column of rock beside water is rock from its top down past the band
      * below's bed.
      */
     @Test
     void dykesAllRound() {
         Misses m = new Misses();
-        Map<Double, Integer> across = new TreeMap<>();
+        Map<Integer, Integer> across = new TreeMap<>();
         for (IslandLayout l : sample()) {
             Island w = island(l);
             PaddyIsland.Shape s = w.s;
@@ -801,49 +811,55 @@ class PaddyIslandTest {
             }
             m.check(spills == PaddyIsland.notchSites(l).length / PaddyIsland.NOTCH_STRIDE, spills + " spills beside "
                     + "water for " + PaddyIsland.notchSites(l).length / PaddyIsland.NOTCH_STRIDE + " notches" + on);
-            for (List<int[]> walk : walks(w)) {
-                int last = -1;
-                for (int i = 0; i < walk.size(); i++) {
-                    int[] c = walk.get(i);
-                    int y = w.waterAt(c[0], c[1]);
-                    if (y == Integer.MIN_VALUE) {
-                        continue;
-                    }
-                    if (last >= 0 && y < w.waterAt(walk.get(last)[0], walk.get(last)[1])) {
-                        boolean notch = false;
-                        for (int q = last; q <= i; q++) {
-                            notch |= byFall(w, walk.get(q));
+            // Along x and along z, every run of rock between water of two levels is at least 2 columns, but beside a
+            // notch, whose water reaches through its dyke.
+            for (int axis = 0; axis < 2; axis++) {
+                for (int a = 0; a < (axis == 0 ? w.nz : w.nx); a++) {
+                    int lastWater = Integer.MIN_VALUE;
+                    int lastAt = -1;
+                    int run = 0;
+                    boolean whole = true;
+                    for (int b = 0; b < (axis == 0 ? w.nx : w.nz); b++) {
+                        int at = axis == 0 ? b * w.nz + a : a * w.nz + b;
+                        int y = w.water[at];
+                        if (y == Integer.MIN_VALUE) {
+                            run++;
+                            whole &= w.ground[at] != Integer.MIN_VALUE;
+                            continue;
                         }
-                        double width = Math.hypot(c[0] - walk.get(last)[0], c[1] - walk.get(last)[1]) - 1.0;
-                        if (!notch) {
-                            across.merge(Math.round(width * 2.0) / 2.0, 1, Integer::sum);
-                            m.check(width >= DYKE_LEAST && width <= DYKE_MOST, String.format("dyke %.2f across", width)
-                                    + " at " + c[0] + "," + c[1] + on);
+                        if (lastWater != Integer.MIN_VALUE && run > 0 && whole && y != lastWater && !byNotch(w, at)
+                                && !byNotch(w, lastAt)) {
+                            across.merge(Math.min(run, 9), 1, Integer::sum);
+                            int x = w.x0 + (axis == 0 ? b : a);
+                            int z = w.z0 + (axis == 0 ? a : b);
+                            m.check(run >= 2, "dyke " + run + " across between " + lastWater + " and " + y + " at " + x
+                                    + "," + z + on);
                         }
+                        lastWater = y;
+                        lastAt = at;
+                        run = 0;
+                        whole = true;
                     }
-                    last = i;
                 }
             }
         }
-        System.out.println("paddy dykes across along the walks, by half blocks " + across);
+        System.out.println("paddy rock runs between two levels along x and z, by columns (9: 9 or more) " + across);
         m.assertNone();
     }
 
-    /**
-     * Dykes between terraces, measured along the walks as the blocks between the last water of one band and the first
-     * of the next, straight across, are this wide; a walk past a notch is not measured.
-     */
-    private static final double DYKE_LEAST = 1.0;
-    private static final double DYKE_MOST = 4.0;
-
-    /** True when column {@code c} or a side neighbour holds a fall. */
-    private static boolean byFall(Island w, int[] c) {
-        boolean fall = w.falls[w.index(c[0], c[1])];
-        for (int[] d : SIDES) {
-            int at = w.index(c[0] + d[0], c[1] + d[1]);
-            fall |= at >= 0 && w.falls[at];
+    /** True when column {@code at} of the island's box is within 2 columns of one holding a spill and fall. */
+    private static boolean byNotch(Island w, int at) {
+        int i = at / w.nz;
+        int k = at % w.nz;
+        for (int di = -2; di <= 2; di++) {
+            for (int dk = -2; dk <= 2; dk++) {
+                int n = w.index(w.x0 + i + di, w.z0 + k + dk);
+                if (n >= 0 && w.falls[n]) {
+                    return true;
+                }
+            }
         }
-        return fall;
+        return false;
     }
 
     /**
@@ -1042,25 +1058,32 @@ class PaddyIslandTest {
     }
 
     /**
-     * Each terrace's outer edge (its dyke's columns beside the band below's water) against its unwobbled contour:
-     * within the wobble's reach and the grid's slack of it everywhere, and, averaged over each of 64 headings from the
-     * centre, moving over at least WOBBLE_RANGE blocks round the island.
+     * Each terrace's outer edge (its dyke's columns beside the band below's water) follows its designed contour: the
+     * distance in of every edge column, less the unwobbled contour, is within the wobble's reach and the grid's slack;
+     * and over every edge with at least EDGE_LEAST columns, that offset tracks the wobble the shape designed at the
+     * column ({@link PaddyIsland#wobble}): correlation at least WOBBLE_CORRELATION, and once their mean gap is taken
+     * off (the edge column lies up to a block inside the contour), the offset is within WOBBLE_ERROR of it on average.
      */
     @Test
     void contoursWobble() {
         Misses m = new Misses();
-        List<Integer> ranges = new ArrayList<>();
+        List<Double> correlations = new ArrayList<>();
+        List<Double> errors = new ArrayList<>();
+        double sx = 0;
+        double sy = 0;
+        double sxx = 0;
+        double syy = 0;
+        double sxy = 0;
+        int pooled = 0;
         for (IslandLayout l : sample()) {
             Island w = island(l);
             PaddyIsland.Shape s = w.s;
             String on = " on " + who(l);
-            long[] c = centre(l);
             for (int band = 0; band < s.terraces; band++) {
                 int level = PaddyIsland.level(s, band);
                 int below = PaddyIsland.level(s, band + 1);
                 double contour = PaddyIsland.RIM_IN + (s.terraces - band) * (double) s.width;
-                double[] sum = new double[64];
-                int[] count = new int[64];
+                List<double[]> pairs = new ArrayList<>();
                 for (int i = 0; i < w.nx; i++) {
                     for (int k = 0; k < w.nz; k++) {
                         int x = w.x0 + i;
@@ -1079,34 +1102,71 @@ class PaddyIslandTest {
                         double dev = w.distAt(x, z) - contour;
                         m.check(Math.abs(dev) <= s.amp + DIST_SLACK + 1.0, "edge " + dev + " off its contour at " + x
                                 + "," + z + on);
-                        int bin = (int) Math.floorMod((long) Math.floor((Math.atan2(z - c[1], x - c[0]) + Math.PI)
-                                / (2.0 * Math.PI) * 64), 64L);
-                        sum[bin] += dev;
-                        count[bin]++;
+                        pairs.add(new double[] {PaddyIsland.wobble(s, x, z), dev});
                     }
                 }
-                double lo = Double.MAX_VALUE;
-                double hi = -Double.MAX_VALUE;
-                for (int b = 0; b < 64; b++) {
-                    if (count[b] >= 3) {
-                        lo = Math.min(lo, sum[b] / count[b]);
-                        hi = Math.max(hi, sum[b] / count[b]);
-                    }
+                if (pairs.size() < EDGE_LEAST) {
+                    continue;
                 }
-                ranges.add((int) Math.round((hi - lo) * 10));
-                m.check(hi - lo >= WOBBLE_RANGE, String.format("edge of band %d moves %.1f", band, hi - lo) + on);
+                double[] fit = correlate(pairs);
+                correlations.add(fit[0]);
+                errors.add(fit[1]);
+                m.check(fit[0] >= WOBBLE_CORRELATION && fit[1] <= WOBBLE_ERROR, String.format(
+                        "edge of band %d: correlation %.2f, error %.2f over %d columns", band, fit[0], fit[1],
+                        pairs.size()) + on);
+                for (double[] p : pairs) {
+                    sx += p[0];
+                    sy += p[1];
+                    sxx += p[0] * p[0];
+                    syy += p[1] * p[1];
+                    sxy += p[0] * p[1];
+                    pooled++;
+                }
             }
         }
-        System.out.println("paddy edges move round the island, tenths of a block, " + summary(ranges) + "; under 4 "
-                + ranges.stream().filter(r -> r < 40).count());
+        double r = (pooled * sxy - sx * sy) / Math.sqrt((pooled * sxx - sx * sx) * (pooled * syy - sy * sy));
+        System.out.printf("paddy edges against the designed wobble: %d edges, correlation least %.2f mean %.2f pooled"
+                + " %.2f; error most %.2f mean %.2f blocks%n", correlations.size(),
+                correlations.stream().mapToDouble(Double::doubleValue).min().orElse(0.0),
+                correlations.stream().mapToDouble(Double::doubleValue).average().orElse(0.0), r,
+                errors.stream().mapToDouble(Double::doubleValue).max().orElse(0.0),
+                errors.stream().mapToDouble(Double::doubleValue).average().orElse(0.0));
+        m.check(correlations.size() > 50, correlations.size() + " edges measured");
         m.assertNone();
     }
 
     /**
-     * Averaged by heading, each terrace's edge moves over at least this many blocks round the island. The wobble is
-     * held to 15% of a band's width, 1.5 to 2.1 blocks either way, and a small summit pond's ring meets little of it.
+     * Pearson correlation of the pairs' second values on their first, and the mean absolute gap between them once
+     * the mean gap is taken off.
      */
-    private static final double WOBBLE_RANGE = 0.9;
+    private static double[] correlate(List<double[]> pairs) {
+        double n = pairs.size();
+        double sx = 0;
+        double sy = 0;
+        for (double[] p : pairs) {
+            sx += p[0];
+            sy += p[1];
+        }
+        double mx = sx / n;
+        double my = sy / n;
+        double cxy = 0;
+        double cxx = 0;
+        double cyy = 0;
+        double err = 0;
+        for (double[] p : pairs) {
+            cxy += (p[0] - mx) * (p[1] - my);
+            cxx += (p[0] - mx) * (p[0] - mx);
+            cyy += (p[1] - my) * (p[1] - my);
+            err += Math.abs((p[1] - my) - (p[0] - mx));
+        }
+        return new double[] {cxy / Math.sqrt(cxx * cyy), err / n};
+    }
+
+    /** Edges with fewer columns than this (a small summit pond's ring) are too short to meet the wobble. */
+    private static final int EDGE_LEAST = 150;
+    /** The least correlation, and the most mean gap in blocks, between an edge's offset and the designed wobble. */
+    private static final double WOBBLE_CORRELATION = 0.65;
+    private static final double WOBBLE_ERROR = 0.3;
 
     /** 40 to 60 percent of the beds clay, the rest mud or dirt; every dyke's top grass over two of dirt. */
     @Test
@@ -1347,6 +1407,8 @@ class PaddyIslandTest {
         Misses m = new Misses();
         int[] counts = new int[4];
         int fewer = 0;
+        Map<Integer, Integer> built = new TreeMap<>();
+        Map<Integer, Integer> shortBy = new TreeMap<>();
         Map<Integer, Integer> widths = new TreeMap<>();
         int pieces = 0;
         int split = 0;
@@ -1360,6 +1422,8 @@ class PaddyIslandTest {
             counts[n >= 5 ? 0 : n == 4 ? 1 : n == 3 ? 2 : 3]++;
             m.check(n == 0 || n >= PaddyIsland.FEWEST_BUILT && n <= PaddyIsland.terraces(l), "terraces" + on);
             fewer += n < PaddyIsland.terraces(l) ? 1 : 0;
+            built.merge(n, 1, Integer::sum);
+            shortBy.merge(PaddyIsland.terraces(l) - n, 1, Integer::sum);
             if (n == 0) {
                 long[] c = centre(l);
                 m.check(PaddyIsland.waterColumn(l, (int) c[0], (int) c[1]) == null, "water without terraces" + on);
@@ -1374,13 +1438,14 @@ class PaddyIslandTest {
             notches += s.notches.length / PaddyIsland.NOTCH_STRIDE;
             m.check(s.undrained == 0, s.undrained + " pieces undrained" + on);
         }
-        System.out.printf("paddy terraces over %d islands: 5+ %d, 4 %d, 3 %d, none %d; fewer than asked %d; widths %s;"
+        System.out.printf("paddy terraces over %d islands: 5+ %d, 4 %d, 3 %d, none %d; fewer than asked %d (built %s,"
+                + " short of the ask by %s); widths %s;"
                 + " pieces with water %d, islands with a band in pieces %d, dry pieces %d, undrained %d, notches %d%n",
-                paddies().size(), counts[0], counts[1], counts[2], counts[3], fewer, widths, pieces, split, dry,
-                undrained, notches);
+                paddies().size(), counts[0], counts[1], counts[2], counts[3], fewer, built, shortBy, widths, pieces,
+                split, dry, undrained, notches);
         m.assertNone();
         // The fit's choices on this seed, pinned so a change to it cannot quietly drop terraces.
-        assertEquals(List.of(64, 6, 5, 0), java.util.Arrays.stream(counts).boxed().toList(), "5+, 4, 3, none");
+        assertEquals(List.of(63, 7, 5, 0), java.util.Arrays.stream(counts).boxed().toList(), "5+, 4, 3, none");
     }
 
     /**

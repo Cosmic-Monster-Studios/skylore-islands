@@ -378,14 +378,23 @@ final class OutlineGrid {
             private final double sat2;
             private final boolean sats;
 
-            Others(IslandLayout l, IslandLayout[] others) {
+            Others(IslandLayout l, IslandLayout[] all) {
                 this.l = l;
-                this.others = others;
-                reach2 = new double[others.length];
-                for (int o = 0; o < others.length; o++) {
-                    double r = com.skylore.islands.worldgen.IslandLayout.layoutSkipRadius(others[o]);
-                    reach2[o] = r * r;
+                // Only those whose reach comes within the outline's greatest reach of the centre can stand on a body
+                // column, whose warped point lies inside that reach.
+                double most = l.baseRadius * shapeBounds(l.archetype)[1] * (1.0 + SURE);
+                IslandLayout[] near = new IslandLayout[all.length];
+                double[] r2 = new double[all.length];
+                int n = 0;
+                for (IslandLayout o : all) {
+                    double r = com.skylore.islands.worldgen.IslandLayout.layoutSkipRadius(o);
+                    if (Math.hypot(o.centerX - l.centerX, o.centerZ - l.centerZ) < r + most) {
+                        near[n] = o;
+                        r2[n++] = r * r;
+                    }
                 }
+                others = java.util.Arrays.copyOf(near, n);
+                reach2 = java.util.Arrays.copyOf(r2, n);
                 islet2 = 0.25 * l.baseRadius * l.baseRadius;
                 sat2 = 1.21 * l.baseRadius * l.baseRadius;
                 sats = com.skylore.islands.worldgen.IslandLayout.hasSatellites(l);

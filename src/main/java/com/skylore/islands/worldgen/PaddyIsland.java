@@ -42,14 +42,18 @@ public final class PaddyIsland {
 
     /** The plain rim's width in from the edge, in blocks. */
     static final double RIM_IN = 9.0;
-    /** The widest and narrowest bands in distance in, the fewest that make a full paddy and the fewest built at all. */
+    /** The widest and narrowest bands in distance in, and the fewest terraces built at all. */
     static final int WIDEST = 14;
     static final int NARROWEST = 10;
     static final int FEWEST_BUILT = 3;
     /** The summit pond reaches at least this far in from its own dyke's outer edge. */
     static final double POND_MIN = 6.0;
-    /** Each dyke is this wide in distance in; a piece whose water would be under MIN_WATER wide is dry ground. */
-    static final double DYKE_W = 2.0;
+    /**
+     * Each dyke is this wide in distance in: the distance in changes by up to about 1.2 per block along x or z (the
+     * wobble steepens it), so this keeps every dyke at least 2 columns across along either. A piece whose water would
+     * be under MIN_WATER wide is dry ground.
+     */
+    static final double DYKE_W = 2.4;
     static final double MIN_WATER = 4.0;
     /** The wobble moves the bands by at most this share of their width, over about 1/WOBBLE_FREQ blocks. */
     static final double WOBBLE = 0.15;
@@ -136,7 +140,7 @@ public final class PaddyIsland {
         /** NOTCH_STRIDE ints per notch; SITE_STRIDE ints per plant. */
         final int[] notches;
         final int[] plants;
-        /** What the build found: pieces with water, bands in more than one such piece, dry pieces, undrained pieces. */
+        /** What the build found: wet pieces, bands in several of them, dry pieces, those dry for want of a notch. */
         final int wetPieces;
         final int splitBands;
         final int dryPieces;
@@ -147,16 +151,15 @@ public final class PaddyIsland {
             drop = drop(l);
             long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
             grid = new OutlineGrid.Trace(l, (int) c[0], (int) c[1], PaddyBuild.others(l)).deepGrid();
-            // The widest band that fits five terraces and the summit pond, wobble and all; narrower, as many as fit.
-            double room = grid.deepest() - RIM_IN - POND_MIN;
-            int w = WIDEST;
-            while (w > NARROWEST && room - WOBBLE * w < MIN_TERRACES * w) {
-                w--;
-            }
-            int fit = (int) Math.floor((room - WOBBLE * w) / w);
+            // As many terraces as the island asks for: the room from the rim to the summit pond (less the most the
+            // wobble can move the pond's edge) shared among them, each 10 to 14 wide; as many as fit at that width.
+            double room = grid.deepest() - RIM_IN - POND_MIN - WOBBLE * WIDEST;
+            int asked = terraces(l);
+            int w = Math.max(NARROWEST, Math.min(WIDEST, (int) Math.floor(room / asked)));
+            int fit = (int) Math.floor(room / w);
             width = w;
             amp = WOBBLE * w;
-            terraces = fit < FEWEST_BUILT ? 0 : Math.min(terraces(l), fit);
+            terraces = fit < FEWEST_BUILT ? 0 : Math.min(asked, fit);
             int[] box = grid.boxWhere(RIM_IN);
             keyX = box == null ? 0 : box[0];
             keyZ = box == null ? 0 : box[1];
@@ -227,9 +230,13 @@ public final class PaddyIsland {
      */
     static double depth(Shape s, int x, int z, double d) {
         double e = d - RIM_IN;
+        return e - wobble(s, x, z) * Math.min(1.0, e / s.width);
+    }
+
+    /** How far the wobble moves the bands' edges in at column (x, z), in blocks: up to {@link Shape#amp} either way. */
+    static double wobble(Shape s, int x, int z) {
         double n = FastNoise.noise2D(x * WOBBLE_FREQ, z * WOBBLE_FREQ, WOBBLE_SEED) * WOBBLE_GAIN;
-        double w = s.amp * Math.max(-1.0, Math.min(1.0, n));
-        return e - w * Math.min(1.0, e / s.width);
+        return s.amp * Math.max(-1.0, Math.min(1.0, n));
     }
 
     /** The band at depth {@code ep}: 0 for the summit pond, 1 for the highest terrace, down to the lowest. */
@@ -309,20 +316,16 @@ public final class PaddyIsland {
      * a drop per band's width, flat over the summit pond. The water columns cut the levels into it.
      */
     static double top(IslandLayout l, double smoothHoriz, double macroNoise, double topSurfaceNoise, int x, int z) {
-        double plain = SpireIsland.plainTop(l, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
         Shape s = shape(l);
-        if (s.terraces == 0) {
-            return plain;
-        }
-        double d = s.grid.inDist(x, z);
+        double d = s.terraces == 0 ? 0.0 : s.grid.inDist(x, z);
         if (d <= 0.0) {
-            return plain;
+            return SpireIsland.plainTop(l, smoothHoriz, macroNoise, topSurfaceNoise, x, z);
         }
         double low = SUMMIT_BASE + CONE_OVER;
         if (d < RIM_IN) {
             double f = d / RIM_IN;
             f = f * f * (3.0 - 2.0 * f);
-            double base = Math.min(plain, low);
+            double base = Math.min(SpireIsland.plainTop(l, smoothHoriz, macroNoise, topSurfaceNoise, x, z), low);
             return base + (low - base) * f;
         }
         double ep = Math.min(depth(s, x, z, d), s.terraces * (double) s.width);

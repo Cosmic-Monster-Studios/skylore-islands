@@ -232,7 +232,7 @@ final class PaddyBuild {
     /**
      * Gives each piece that holds water, but the lowest band's, one notch, or two when the hash asks and it is big:
      * the first where the hash points among the places a notch fits, the second the one furthest from it, at least
-     * NOTCH_APART away. A piece with no place counts as undrained.
+     * NOTCH_APART away. A piece with no place is made dry (and counted as undrained).
      */
     private void chooseNotches() {
         List<List<int[]>> fits = new ArrayList<>();
@@ -253,41 +253,59 @@ final class PaddyBuild {
             }
         }
         List<Integer> out = new ArrayList<>();
-        for (int p = 0; p < pieceCount; p++) {
-            if (pieceDry[p] || pieceBand[p] >= s.terraces) {
-                continue;
-            }
-            List<int[]> places = fits.get(p);
-            long h = mix(l.cellHash ^ 0x6A09E667F3BCC909L ^ (long) p * 0x9E3779B97F4A7C15L);
-            int[] first = null;
-            for (int q = 0; q < places.size() && first == null; q++) {
-                int[] c = places.get((int) Math.floorMod(h + q, (long) places.size()));
-                if (clearOfChosen(c[0], c[1], c[2], c[3])) {
-                    first = c;
+        // From the lowest band up, so the band below a piece has lost any piece it will lose before the piece's
+        // notches are chosen.
+        for (int band = s.terraces - 1; band >= 0; band--) {
+            for (int p = 0; p < pieceCount; p++) {
+                if (pieceBand[p] == band && !pieceDry[p]) {
+                    drain(p, fits.get(p), out);
                 }
-            }
-            if (first == null) {
-                undrained++;
-                continue;
-            }
-            choose(first, out);
-            if (((h >>> 40) & 1) == 0 || pieceWater[p] < SECOND_NOTCH_WATER) {
-                continue;
-            }
-            int[] second = null;
-            int far = NOTCH_APART - 1;
-            for (int[] c : places) {
-                int apart = Math.max(Math.abs(c[0] - first[0]), Math.abs(c[1] - first[1]));
-                if (apart > far && clearOfChosen(c[0], c[1], c[2], c[3])) {
-                    far = apart;
-                    second = c;
-                }
-            }
-            if (second != null) {
-                choose(second, out);
             }
         }
         notches = out.stream().mapToInt(Integer::intValue).toArray();
+    }
+
+    /**
+     * Gives piece {@code p} its notches among {@code places}, those still landing in water; with none, the piece is
+     * made dry ground, so no water is ever left without a way down.
+     */
+    private void drain(int p, List<int[]> places, List<Integer> out) {
+        List<int[]> live = new ArrayList<>();
+        for (int[] c : places) {
+            if (wet((c[0] + 3 * c[2]) * nz + c[1] + 3 * c[3])) {
+                live.add(c);
+            }
+        }
+        places = live;
+        long h = mix(l.cellHash ^ 0x6A09E667F3BCC909L ^ (long) p * 0x9E3779B97F4A7C15L);
+        int[] first = null;
+        for (int q = 0; q < places.size() && first == null; q++) {
+            int[] c = places.get((int) Math.floorMod(h + q, (long) places.size()));
+            if (clearOfChosen(c[0], c[1], c[2], c[3])) {
+                first = c;
+            }
+        }
+        if (first == null) {
+            undrained++;
+            pieceDry[p] = true;
+            return;
+        }
+        choose(first, out);
+        if (((h >>> 40) & 1) == 0 || pieceWater[p] < SECOND_NOTCH_WATER) {
+            return;
+        }
+        int[] second = null;
+        int far = NOTCH_APART - 1;
+        for (int[] c : places) {
+            int apart = Math.max(Math.abs(c[0] - first[0]), Math.abs(c[1] - first[1]));
+            if (apart > far && clearOfChosen(c[0], c[1], c[2], c[3])) {
+                far = apart;
+                second = c;
+            }
+        }
+        if (second != null) {
+            choose(second, out);
+        }
     }
 
     /** Takes notch {@code c} (water column i, k, direction dx, dz): its columns and those round them stay clear. */
