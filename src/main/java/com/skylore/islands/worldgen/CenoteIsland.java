@@ -803,25 +803,41 @@ public final class CenoteIsland {
      * stone and cobblestone under it.
      */
     public static BlockState ledgeBlock(IslandLayout l, int x, int y, int z) {
-        Shape s = shape(l);
-        int topY = ledgeTop(s, x, y, z);
-        if (topY == Integer.MIN_VALUE) {
-            return null;
-        }
-        long roll = Math.floorMod(WallOres.hash(l.cellHash ^ 0x2545F4914F6CDD1DL, x, y, z), 100L);
-        if (y == topY) {
-            return roll < 45 ? MOSSY_COBBLE : STONE;
-        }
-        return roll < 35 ? COBBLE : STONE;
+        LedgeColumn c = ledgeColumn(l, x, z);
+        return c == null ? null : c.blockAt(y);
     }
 
     /** The top block of the ledge's level that holds block (x, y, z), or Integer.MIN_VALUE where the ledge is not. */
     private static int ledgeTop(Shape s, int x, int y, int z) {
+        LedgeColumn c = ledgeColumn(s, 0L, x, z);
+        return c == null ? Integer.MIN_VALUE : c.topAt(y);
+    }
+
+    /**
+     * True for the HEADROOM blocks over the ledge's walk at (x, y, z): decoration clears leaves and plants from them, so
+     * a tree that grew there before the ledge was laid leaves the walk open.
+     */
+    public static boolean overWalk(IslandLayout l, int x, int y, int z) {
+        LedgeColumn c = ledgeColumn(l, x, z);
+        return c != null && c.overWalk(y);
+    }
+
+    /**
+     * The ledge at block column (x, z) of {@code l}, worked out once for every block of the column, or null off the
+     * ledge's box: see {@link #ledgeBlock} and {@link #overWalk}, which ask it for one block.
+     */
+    public static LedgeColumn ledgeColumn(IslandLayout l, int x, int z) {
+        return ledgeColumn(shape(l), l.cellHash, x, z);
+    }
+
+    private static LedgeColumn ledgeColumn(Shape s, long hash, int x, int z) {
         if (!s.pit || x < s.box[0] || x > s.box[3] || z < s.box[2] || z > s.box[5]) {
-            return Integer.MIN_VALUE;
+            return null;
         }
         double a = along(s, x, z);
         double rho = s.rho(x, z);
+        int[] tops = {Integer.MIN_VALUE, Integer.MIN_VALUE};
+        int[] thick = new int[2];
         for (int w = 0; w < 2; w++) {
             int k = levelAt(s, a + w * Math.PI * 2.0);
             if (k < 0) {
@@ -833,30 +849,64 @@ public final class CenoteIsland {
             }
             // Past the walk the ledge runs on into the wall a block lower, so it never widens the walk where the wall
             // stands back.
-            int topY = s.lipY - k - (rho >= s.levelWall[k] ? 1 : 0);
-            int thick = Math.min(THICK_MAX, THICK_MIN + (int) (rho - in));
-            if (y <= topY && y > topY - thick) {
-                return topY;
-            }
+            tops[w] = s.lipY - k - (rho >= s.levelWall[k] ? 1 : 0);
+            thick[w] = Math.min(THICK_MAX, THICK_MIN + (int) (rho - in));
         }
-        return Integer.MIN_VALUE;
+        return new LedgeColumn(hash, x, z, tops, thick, treadTops(s, x, z, true));
     }
 
-    /**
-     * True for the HEADROOM blocks over the ledge's walk at (x, y, z): decoration clears leaves and plants from them, so
-     * a tree that grew there before the ledge was laid leaves the walk open.
-     */
-    public static boolean overWalk(IslandLayout l, int x, int y, int z) {
-        Shape s = shape(l);
-        if (!s.pit || x < s.box[0] || x > s.box[3] || z < s.box[2] || z > s.box[5]) {
+    /** The ledge's levels on one column, from {@link #ledgeColumn}: never written after. */
+    public static final class LedgeColumn {
+        private final long hash;
+        private final int x;
+        private final int z;
+        /** Each of the ledge's two turns' level top block over the column, or Integer.MIN_VALUE, and its thickness. */
+        private final int[] tops;
+        private final int[] thick;
+        /** The walk's tread tops over the column, as {@link #treadTops} gives them. */
+        private final int[] treads;
+
+        private LedgeColumn(long hash, int x, int z, int[] tops, int[] thick, int[] treads) {
+            this.hash = hash;
+            this.x = x;
+            this.z = z;
+            this.tops = tops;
+            this.thick = thick;
+            this.treads = treads;
+        }
+
+        /** The top block of the level holding height y, or Integer.MIN_VALUE where the ledge is not. */
+        int topAt(int y) {
+            for (int w = 0; w < 2; w++) {
+                if (tops[w] != Integer.MIN_VALUE && y <= tops[w] && y > tops[w] - thick[w]) {
+                    return tops[w];
+                }
+            }
+            return Integer.MIN_VALUE;
+        }
+
+        /** {@link #ledgeBlock} at height y of the column. */
+        public BlockState blockAt(int y) {
+            int topY = topAt(y);
+            if (topY == Integer.MIN_VALUE) {
+                return null;
+            }
+            long roll = Math.floorMod(WallOres.hash(hash ^ 0x2545F4914F6CDD1DL, x, y, z), 100L);
+            if (y == topY) {
+                return roll < 45 ? MOSSY_COBBLE : STONE;
+            }
+            return roll < 35 ? COBBLE : STONE;
+        }
+
+        /** {@link #overWalk} at height y of the column. */
+        public boolean overWalk(int y) {
+            for (int top : treads) {
+                if (top != Integer.MIN_VALUE && y > top && y <= top + HEADROOM) {
+                    return true;
+                }
+            }
             return false;
         }
-        for (int top : treadTops(s, x, z, true)) {
-            if (top != Integer.MIN_VALUE && y > top && y <= top + HEADROOM) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

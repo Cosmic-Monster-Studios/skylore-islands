@@ -563,9 +563,13 @@ public class IslandDecorFeature extends Feature<NoneFeatureConfiguration> {
         int maxZ = Math.min(box[5], (chunkZ << 4) + 15);
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
+                CenoteIsland.LedgeColumn column = CenoteIsland.ledgeColumn(l, x, z);
+                if (column == null) {
+                    continue;
+                }
                 for (int y = box[1]; y <= box[4]; y++) {
-                    BlockState state = CenoteIsland.ledgeBlock(l, x, y, z);
-                    if (state == null && !CenoteIsland.overWalk(l, x, y, z)) {
+                    BlockState state = column.blockAt(y);
+                    if (state == null && !column.overWalk(y)) {
                         continue;
                     }
                     pos.set(x, y, z);

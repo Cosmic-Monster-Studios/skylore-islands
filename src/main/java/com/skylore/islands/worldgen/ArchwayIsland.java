@@ -809,7 +809,8 @@ public final class ArchwayIsland {
      */
     static void mouthColumn(IslandVolume.ColumnContrib c, IslandLayout l, int x, int z, IslandLayout[] nearby,
             int nearbyCount) {
-        if (mouthsOff) {
+        // A column with no rock of its own is dropped, so the cut and the look round for other islands would be wasted.
+        if (mouthsOff || !c.onBody && c.satCount == 0 && !c.shelfHoriz) {
             return;
         }
         Shape s = shape(l);
@@ -986,10 +987,13 @@ public final class ArchwayIsland {
         if (onFootprint(s, u, w)) {
             return true;
         }
-        for (int dx = -WALK_CLEAR; dx <= WALK_CLEAR; dx++) {
-            for (int dz = -WALK_CLEAR; dz <= WALK_CLEAR; dz++) {
-                if (treadTop(s, x + dx, z + dz) != Integer.MIN_VALUE) {
-                    return true;
+        // Most feet need no landing, and then no tread can stand near.
+        if (s.landing[0] != 0 || s.landing[1] != 0) {
+            for (int dx = -WALK_CLEAR; dx <= WALK_CLEAR; dx++) {
+                for (int dz = -WALK_CLEAR; dz <= WALK_CLEAR; dz++) {
+                    if (treadTop(s, x + dx, z + dz) != Integer.MIN_VALUE) {
+                        return true;
+                    }
                 }
             }
         }
