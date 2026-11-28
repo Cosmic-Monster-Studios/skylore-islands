@@ -120,6 +120,10 @@ final class ChainedBuild {
     private final int[] phases;
     /** Per column: the thin top and smoothHoriz, as the terrain works them out. */
     private final HashMap<Long, double[]> columns = new HashMap<>();
+    /** The anchors kept, which the posts were placed over; empty where none were. */
+    private List<Placed> keptAnchors = List.of();
+    /** The terrain model over the kept anchors, made when {@link #fittedSolid} is first asked. */
+    private Terrain fitted;
 
     /** One anchor and its chain as tried. */
     private static final class Placed {
@@ -658,6 +662,7 @@ final class ChainedBuild {
             chains[i] = p.chain;
         }
         // The lantern posts are chosen over the anchors kept: a left-out anchor's rock is no longer there.
+        keptAnchors = kept;
         fixtures(new Terrain(kept), kept);
         boxes = new int[chains.length][];
         for (int i = 0; i < chains.length; i++) {
@@ -1146,6 +1151,17 @@ final class ChainedBuild {
         b[1] = c.y0 - 1 - ChainedIsland.CARRY;
         b[4] = c.y(c.kExit) + Math.max(ChainedIsland.HEADROOM, 4);
         return b;
+    }
+
+    /**
+     * The terrain model the anchors' tops and the lantern posts were fitted against, over the anchors kept, at block
+     * (x, y, z): so a test can hold it against the terrain the density corners give.
+     */
+    boolean fittedSolid(int x, int y, int z) {
+        if (fitted == null) {
+            fitted = new Terrain(keptAnchors);
+        }
+        return fitted.solid(x, y, z);
     }
 
     /**

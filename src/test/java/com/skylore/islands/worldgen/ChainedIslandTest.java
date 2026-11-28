@@ -965,6 +965,50 @@ class ChainedIslandTest {
         m.assertNone();
     }
 
+    /** Density this close to zero leaves a block on the edge of solid: rounding can tip it either way. */
+    private static final double EDGE = 0.01;
+
+    /**
+     * The terrain model the anchors' tops and the lantern posts are fitted against agrees with the terrain the density
+     * corners give, block for block, over every kept anchor from under its lowest block to over its top: the model
+     * copies the satellite and belly density by hand, so a change to the density it does not follow shows here. Blocks
+     * whose density lies within {@link #EDGE} of zero may come out either way; past that, the hand copy's small
+     * differences (the spire's depth, the slot's cut, the noise's damping) leave at most one block in 100,000 apart.
+     */
+    @Test
+    void fittedTerrainMatchesTheCorners() {
+        int checked = 0;
+        int edges = 0;
+        List<String> apart = new ArrayList<>();
+        for (IslandLayout l : anchored()) {
+            ChainedBuild b = new ChainedBuild(l);
+            Grid g = grid(l);
+            for (ChainedIsland.Anchor a : ChainedIsland.shape(l).anchors) {
+                int reach = a.r + 2;
+                for (int x = (int) Math.floor(a.x) - reach; x <= (int) Math.ceil(a.x) + reach; x++) {
+                    for (int z = (int) Math.floor(a.z) - reach; z <= (int) Math.ceil(a.z) + reach; z++) {
+                        for (int y = a.bottomY - 2; y <= a.topY + 6; y++) {
+                            checked++;
+                            if (b.fittedSolid(x, y, z) == g.solid(x, y, z)) {
+                                continue;
+                            }
+                            double density = TerrainProbe.density(x, y, z);
+                            if (Math.abs(density) < EDGE) {
+                                edges++;
+                            } else {
+                                apart.add(x + "," + y + "," + z + " density " + density + " on " + who(l));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        System.out.println("chained fitted terrain over " + checked + " blocks: on the solid edge " + edges
+                + ", apart " + apart.size() + " " + apart);
+        assertTrue(checked > 1_000_000, "blocks checked " + checked);
+        assertTrue(apart.size() <= checked / 100_000, apart.size() + " blocks apart: " + apart);
+    }
+
     /** Blocks of different chains stay at least APART blocks apart along some axis. */
     @Test
     void chainsApart() {

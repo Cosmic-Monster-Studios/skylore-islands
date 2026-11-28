@@ -1059,6 +1059,21 @@ public final class CenoteIsland {
 
     // ---- the terrain at block level ---------------------------------------------------------------------------
 
+    /** Block solidity, as the shape's own terrain model answers it. */
+    interface Solid {
+        boolean at(int x, int y, int z);
+    }
+
+    /**
+     * The terrain model the ledge is fitted against, built afresh for {@code l} as its shape builds it, so a test can
+     * hold it against the terrain the density corners give.
+     */
+    static Solid fittedTerrain(IslandLayout l) {
+        Shape s = shape(l);
+        Terrain t = new Terrain(s, new Corners(l, s.cx, s.cz));
+        return t::solid;
+    }
+
     /**
      * The terrain round the pit at block level as the density corners lay it, read while the shape is built and dropped
      * with it. Inside CALM of the widest wall the body has no noise, so a corner's density is the pit's cut under the top's

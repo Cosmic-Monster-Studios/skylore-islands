@@ -590,6 +590,50 @@ class CenoteIslandTest {
         m.assertNone();
     }
 
+    /** Density this close to zero leaves a block on the edge of solid: rounding can tip it either way. */
+    private static final double EDGE = 0.01;
+
+    /**
+     * The terrain model the ledge is fitted against agrees with the terrain the density corners give, block for block,
+     * round the pit from under its floor to over its lip's headroom, out to where the body's noise starts reaching
+     * blocks: the model works the pit's cut and the top's fade out from the shape alone, so a change to the density
+     * that it does not follow shows here. The ledge asks it only for the wall and the lip, inside that reach. The two
+     * may differ only on a block whose density lies within {@link #EDGE} of zero.
+     */
+    @Test
+    void fittedTerrainMatchesTheCorners() {
+        Misses m = new Misses();
+        int edges = 0;
+        for (IslandLayout l : sample()) {
+            CenoteIsland.Shape s = CenoteIsland.shape(l);
+            if (!s.pit) {
+                continue;
+            }
+            CenoteIsland.Solid model = CenoteIsland.fittedTerrain(l);
+            Grid g = world(l).g;
+            // Noise is off within 6 blocks of the widest wall, and a block reads corners up to 3 blocks across from it.
+            double calm = CenoteIsland.widest(s) + 3.0;
+            int reach = (int) Math.ceil(calm);
+            for (int x = (int) s.ox - reach; x <= (int) s.ox + reach; x++) {
+                for (int z = (int) s.oz - reach; z <= (int) s.oz + reach; z++) {
+                    if (s.rho(x, z) >= calm || !own(l, x, z)) {
+                        continue;
+                    }
+                    for (int y = s.floorY - 2; y <= s.lipY + CenoteIsland.HEADROOM + 1; y++) {
+                        boolean agree = model.at(x, y, z) == g.solid(x, y, z);
+                        // A block whose density sits within EDGE of zero may come out either way between the two.
+                        boolean edge = !agree && Math.abs(TerrainProbe.density(x, y, z)) < EDGE;
+                        edges += edge ? 1 : 0;
+                        m.check(agree || edge, "model " + model.at(x, y, z) + " at " + x + "," + y + "," + z + " on "
+                                + who(l));
+                    }
+                }
+            }
+        }
+        System.out.println("cenote fitted terrain: blocks apart on the solid edge " + edges);
+        m.assertNone();
+    }
+
     /**
      * Every column within the mouth's radius less 3 of the pit's centre is open from over the floor or the pool's water
      * up through the band's top: no rock and no ledge.
