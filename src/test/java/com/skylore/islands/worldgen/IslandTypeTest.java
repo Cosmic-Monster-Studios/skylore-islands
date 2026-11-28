@@ -923,6 +923,73 @@ class IslandTypeTest {
         return at != null && IslandType.of(at) != IslandType.NONE;
     }
 
+    /**
+     * The mesa, toadstool and archway trace their outlines without taking other islands' columns off, so their canyon,
+     * stalk and arch could stand on a column another island holds. Over every one of them in the test area none does:
+     * no canyon, stalk or arch column is held by another island's body, satellite, islet or land bridge.
+     */
+    @Test
+    void canyonStalkAndArchStayOnTheirOwnColumns() {
+        int[] seen = new int[3];
+        int[] other = new int[3];
+        List<String> where = new ArrayList<>();
+        for (IslandLayout l : regularLayouts()) {
+            int type = IslandType.of(l);
+            if (type != IslandType.MESA && type != IslandType.TOADSTOOL && type != IslandType.ARCHWAY) {
+                continue;
+            }
+            int kind = type == IslandType.MESA ? 0 : type == IslandType.TOADSTOOL ? 1 : 2;
+            long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+            int reach = (int) (l.baseRadius * com.skylore.islands.worldgen.IslandLayout.MAX_SHAPE_SCALE) + 70;
+            int minX = (int) c[0] - reach;
+            int maxX = (int) c[0] + reach;
+            int minZ = (int) c[1] - reach;
+            int maxZ = (int) c[1] + reach;
+            int[] box = null;
+            if (kind == 2) {
+                box = ArchwayIsland.archBox(l);
+                minX = box[0];
+                minZ = box[2];
+                maxX = box[3];
+                maxZ = box[5];
+            }
+            for (int x = minX; x <= maxX; x++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    boolean on;
+                    if (kind == 0) {
+                        on = MesaIsland.inCanyon(l, x, z);
+                    } else if (kind == 1) {
+                        int[] st = ToadstoolIsland.stalkCentre(l);
+                        on = Math.hypot(x - st[0], z - st[1]) < ToadstoolIsland.shape(l).stalkR + 1.0;
+                    } else {
+                        on = false;
+                        for (int y = box[1]; y <= box[4] && !on; y++) {
+                            on = ArchwayIsland.archBlock(l, x, y, z) != null;
+                        }
+                    }
+                    if (!on) {
+                        continue;
+                    }
+                    seen[kind]++;
+                    IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                    if (at != null && (at.cellX != l.cellX || at.cellZ != l.cellZ)) {
+                        other[kind]++;
+                        if (where.size() < 10) {
+                            where.add(IslandType.name(type) + " column " + x + "," + z + " held by cell " + at.cellX
+                                    + "," + at.cellZ);
+                        }
+                    }
+                }
+            }
+        }
+        System.out.println("own columns: canyon " + other[0] + " of " + seen[0] + " held by others, stalk " + other[1]
+                + " of " + seen[1] + ", arch " + other[2] + " of " + seen[2] + " " + where);
+        for (int k = 0; k < 3; k++) {
+            assertTrue(seen[k] > 1000, "columns checked " + seen[k]);
+        }
+        assertEquals(0, other[0] + other[1] + other[2], "held by other islands: " + where);
+    }
+
     /** Every type but frozen changes the body. */
     private static boolean body(int type) {
         return type != IslandType.NONE && type != IslandType.FROZEN;
