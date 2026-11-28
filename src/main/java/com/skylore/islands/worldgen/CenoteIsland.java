@@ -795,10 +795,46 @@ public final class CenoteIsland {
         return c == null ? null : c.blockAt(y);
     }
 
-    /** The top block of the ledge's level that holds block (x, y, z), or Integer.MIN_VALUE where the ledge is not. */
+    /**
+     * The top block of the ledge's level that holds block (x, y, z), or Integer.MIN_VALUE where the ledge is not. Asked
+     * per block while the shape is built, so it works the levels out itself rather than through a {@link LedgeColumn}.
+     */
     private static int ledgeTop(Shape s, int x, int y, int z) {
-        LedgeColumn c = ledgeColumn(s, 0L, x, z);
-        return c == null ? Integer.MIN_VALUE : c.topAt(y);
+        if (!s.pit || x < s.box[0] || x > s.box[3] || z < s.box[2] || z > s.box[5]) {
+            return Integer.MIN_VALUE;
+        }
+        double a = along(s, x, z);
+        double rho = s.rho(x, z);
+        for (int w = 0; w < 2; w++) {
+            int k = levelHolding(s, a, rho, w);
+            if (k < 0) {
+                continue;
+            }
+            int topY = levelTopY(s, k, rho);
+            if (y <= topY && y > topY - levelThick(s, k, rho)) {
+                return topY;
+            }
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    /** The level whose stretch holds a column at heading {@code a} and {@code rho} on turn {@code w}, or -1. */
+    private static int levelHolding(Shape s, double a, double rho, int w) {
+        int k = levelAt(s, a + w * Math.PI * 2.0);
+        return k >= 0 && rho >= inner(s, k) && rho < outer(s, k) ? k : -1;
+    }
+
+    /**
+     * Level k's top block at {@code rho}: past the walk the ledge runs on into the wall a block lower, so it never widens
+     * the walk where the wall stands back.
+     */
+    private static int levelTopY(Shape s, int k, double rho) {
+        return s.lipY - k - (rho >= s.levelWall[k] ? 1 : 0);
+    }
+
+    /** Level k's thickness at {@code rho}: THICK_MIN at its inner edge and a block more per block in. */
+    private static int levelThick(Shape s, int k, double rho) {
+        return Math.min(THICK_MAX, THICK_MIN + (int) (rho - inner(s, k)));
     }
 
     /**
@@ -827,18 +863,11 @@ public final class CenoteIsland {
         int[] tops = {Integer.MIN_VALUE, Integer.MIN_VALUE};
         int[] thick = new int[2];
         for (int w = 0; w < 2; w++) {
-            int k = levelAt(s, a + w * Math.PI * 2.0);
-            if (k < 0) {
-                continue;
+            int k = levelHolding(s, a, rho, w);
+            if (k >= 0) {
+                tops[w] = levelTopY(s, k, rho);
+                thick[w] = levelThick(s, k, rho);
             }
-            double in = inner(s, k);
-            if (rho < in || rho >= outer(s, k)) {
-                continue;
-            }
-            // Past the walk the ledge runs on into the wall a block lower, so it never widens the walk where the wall
-            // stands back.
-            tops[w] = s.lipY - k - (rho >= s.levelWall[k] ? 1 : 0);
-            thick[w] = Math.min(THICK_MAX, THICK_MIN + (int) (rho - in));
         }
         return new LedgeColumn(hash, x, z, tops, thick, treadTops(s, x, z, true));
     }
