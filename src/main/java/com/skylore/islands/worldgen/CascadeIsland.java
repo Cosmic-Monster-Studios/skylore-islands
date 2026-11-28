@@ -20,13 +20,14 @@ import java.util.Arrays;
  * shelf and sinks the lake, {@link #shapeColumn} makes the face and side walls sheer and cuts the cave); the water
  * columns ({@link #waterColumn}) own every block containment depends on: the lake's and pool's water, their dry rims
  * (a floor patch over the water level, which noise fill turns into stone) and the fall between them, as a rim
- * waterfall's lip and catch pool are.
+ * waterfall's lip and catch pool are. The notch, the fall and the pool are {@link FallWorks}, laid out in the shape's
+ * own frame.
  *
  * <p>The water is ordinary vanilla water already settled when the chunk is made: sources in the lake, the notch and the
  * pool, each with water or stone on all four sides; the fall's top cell flowing (amount 7) beside the notch's last
  * sources and falling cells under it, standing on the pool's sources. Falling water over water spreads neither down nor
  * sideways, so the curtain sheds nothing off the face, and FlowingFluidMixin lets water fall into open air only in the
- * three fall columns ({@link #isFallBlock}).
+ * three fall columns ({@link FallWorks#isFallBlock}).
  */
 public final class CascadeIsland {
     /** Highest block a cascade island may reach. */
@@ -48,11 +49,7 @@ public final class CascadeIsland {
     static final int LAKE_DEPTH = 4;
     /** The lake's edge stands this far behind the face: the notch runs from it out to the face. */
     private static final int NOTCH_RUN = 5;
-    /** The notch, the fall and its curtain are 2 * NOTCH_HALF + 1 columns across. */
-    static final int NOTCH_HALF = 1;
-    /** The notch's water is this deep. */
-    static final int NOTCH_DEPTH = 2;
-    /** The lake's and the pool's dry rims are this many columns wide. */
+    /** The lake's dry rim is this many columns wide. */
     static final int RIM = 2;
     /**
      * The banks round the lake stand this far over its water, rising or falling from there at BANK_SLOPE, and blend
@@ -68,13 +65,9 @@ public final class CascadeIsland {
     private static final int POOL_R_MIN = 5;
     private static final int POOL_R_SPREAD = 2;
     /** The pool's water is this deep. */
-    static final int POOL_DEPTH = 3;
-    /** Air over the fall's spill, so the face's top edge never roofs it. */
-    private static final int FALL_AIR_ABOVE = 3;
-    /** Air over the lake's and the notch's water, so no bank ground roofs their edges. */
+    private static final int POOL_DEPTH = FallWorks.POOL_DEPTH;
+    /** Air over the lake's water, so no bank ground roofs its edges. */
     private static final int LAKE_AIR_ABOVE = 2;
-    /** Air over the pool's water: the shelf's top block over it is cleared. */
-    private static final int POOL_AIR_ABOVE = 2;
     /** The shelf's belly reaches at least this far under the pool's bed round the pool. */
     static final int BELLY_UNDER_POOL = 16;
     /** Away from the pool the shelf thins to SHELF_MIN_THICK over SHELF_TAPER blocks. */
@@ -100,15 +93,10 @@ public final class CascadeIsland {
     private static final double ROOM_WALL_SOFT = 1.0;
     private static final double ROOM_FLOOR_SOFT = 8.0;
 
-    /** Water column parts. */
-    static final int NONE = 0;
+    /** Water column parts: these two, and the notch's, the fall's and the pool's from {@link FallWorks}. */
+    static final int NONE = FallWorks.NONE;
     static final int LAKE = 1;
     static final int BANK = 2;
-    static final int NOTCH = 3;
-    static final int NOTCH_SIDE = 4;
-    static final int FALL = 5;
-    static final int POOL = 6;
-    static final int POOL_RIM = 7;
 
     /** The four axes, as unit vectors in x and z. */
     private static final int[][] AXES = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
@@ -132,7 +120,7 @@ public final class CascadeIsland {
      */
     public static boolean fits(IslandLayout l) {
         int lakeY = l.altitude + lakeDy(l);
-        if (lakeY - MIN_DROP < SkyloreConfig.minIslandAltitude() || lakeY + FALL_AIR_ABOVE > WATER_CEILING) {
+        if (lakeY - MIN_DROP < SkyloreConfig.minIslandAltitude() || lakeY + FallWorks.FALL_AIR_ABOVE > WATER_CEILING) {
             return false;
         }
         if (l.typeShape instanceof Shape s) {
@@ -189,6 +177,8 @@ public final class CascadeIsland {
         int minAlong;
         int maxAlong;
         int maxAcross;
+        /** The notch, the fall and the pool, in the shape's frame. */
+        FallWorks fall;
 
         Shape(IslandLayout l) {
             altitude = l.altitude;
@@ -217,7 +207,9 @@ public final class CascadeIsland {
                 poolA = face + 1 + poolR;
                 minAlong = lakeA - lakeR - RIM - 1;
                 maxAlong = poolA + poolR + RIM + 1;
-                maxAcross = Math.max(Math.max(lakeR, poolR) + RIM + 1, NOTCH_HALF + 2);
+                maxAcross = Math.max(Math.max(lakeR, poolR) + RIM + 1, FallWorks.NOTCH_HALF + 2);
+                fall = new FallWorks(cx, cz, ax, az, face, lakeA, poolA, poolR, lakeY, poolY,
+                        lakeY - LAKE_DEPTH - WaterColumn.FLOOR_PATCH_DEPTH);
                 valid = fitsHere(body);
             }
         }
@@ -278,18 +270,8 @@ public final class CascadeIsland {
             if (along < minAlong || along > maxAlong || Math.abs(across) > maxAcross) {
                 return NONE;
             }
-            int side = Math.abs(across);
             if (along > face) {
-                if (along == face + 1 && side <= NOTCH_HALF) {
-                    return FALL;
-                }
-                int da = along - poolA;
-                double d2 = da * da + across * across;
-                double pool = poolR + 0.5;
-                if (d2 < pool * pool) {
-                    return POOL;
-                }
-                return d2 < (pool + RIM) * (pool + RIM) ? POOL_RIM : NONE;
+                return fall.below(along, across);
             }
             int la = along - lakeA;
             double l2 = la * la + across * across;
@@ -297,11 +279,9 @@ public final class CascadeIsland {
             if (l2 < lake * lake) {
                 return LAKE;
             }
-            if (along > lakeA && side <= NOTCH_HALF) {
-                return NOTCH;
-            }
-            if (along > lakeA && side == NOTCH_HALF + 1) {
-                return NOTCH_SIDE;
+            int notch = fall.notch(along, across);
+            if (notch != NONE) {
+                return notch;
             }
             return l2 < (lake + RIM) * (lake + RIM) ? BANK : NONE;
         }
@@ -392,8 +372,8 @@ public final class CascadeIsland {
         if (part == LAKE) {
             return s.lakeBed(along, across) - s.altitude;
         }
-        if (part == NOTCH) {
-            return s.lakeY - NOTCH_DEPTH - s.altitude;
+        if (part == FallWorks.NOTCH) {
+            return s.lakeY - FallWorks.NOTCH_DEPTH - s.altitude;
         }
         double out = Math.max(0.0, Math.hypot(along - s.lakeA, across) - (s.lakeR + 0.5 + RIM));
         if (out >= BANK_REACH) {
@@ -498,43 +478,25 @@ public final class CascadeIsland {
         }
         int along = s.along(x, z);
         int across = s.across(x, z);
-        switch (s.part(along, across)) {
+        int part = s.part(along, across);
+        switch (part) {
             case LAKE: {
                 int bed = s.lakeBed(along, across);
                 return new WaterColumn(bed, s.lakeY, false, bed - WaterColumn.FLOOR_PATCH_DEPTH, WaterColumn.NO_SPILL,
                         s.lakeY + LAKE_AIR_ABOVE);
             }
-            case NOTCH: {
-                int bed = s.lakeY - NOTCH_DEPTH;
-                return new WaterColumn(bed, s.lakeY, false, bed - WaterColumn.FLOOR_PATCH_DEPTH, WaterColumn.NO_SPILL,
-                        s.lakeY + LAKE_AIR_ABOVE);
-            }
             case BANK:
-            case NOTCH_SIDE:
                 return new WaterColumn(s.lakeY + 1, s.lakeY, false, s.lakeY - LAKE_DEPTH - WaterColumn.FLOOR_PATCH_DEPTH,
                         WaterColumn.NO_SPILL, WaterColumn.NO_SPILL);
-            case FALL: {
-                int bed = s.poolY - POOL_DEPTH;
-                return new WaterColumn(bed, s.poolY, false, bed - WaterColumn.FLOOR_PATCH_DEPTH, s.lakeY,
-                        s.lakeY + FALL_AIR_ABOVE, true);
-            }
-            case POOL: {
-                int bed = s.poolY - POOL_DEPTH;
-                return new WaterColumn(bed, s.poolY, false, bed - WaterColumn.FLOOR_PATCH_DEPTH, WaterColumn.NO_SPILL,
-                        s.poolY + POOL_AIR_ABOVE, true);
-            }
-            case POOL_RIM:
-                return new WaterColumn(s.poolY + 1, s.poolY, false, s.poolY - POOL_DEPTH - WaterColumn.FLOOR_PATCH_DEPTH,
-                        WaterColumn.NO_SPILL, WaterColumn.NO_SPILL, true);
             default:
-                return null;
+                return s.fall.column(part);
         }
     }
 
     /** True for a block of a fall column over the pool, up to the spill (poolY &lt; y &lt;= lakeY). */
     static boolean isFall(IslandLayout l, int x, int y, int z) {
         Shape s = shape(l);
-        return s.valid && y > s.poolY && y <= s.lakeY && s.part(s.along(x, z), s.across(x, z)) == FALL;
+        return s.valid && s.fall.isFall(x, y, z);
     }
 
     /**
@@ -554,7 +516,7 @@ public final class CascadeIsland {
             return false;
         }
         int side = Math.abs(s.across(x, z));
-        if (along >= s.face - NOTCH_RUN - 1 && side <= NOTCH_HALF + 2) {
+        if (along >= s.face - NOTCH_RUN - 1 && side <= FallWorks.NOTCH_HALF + 2) {
             return true;
         }
         return along >= s.face - ROOM_DEPTH - ROOM_BACK_SPARE - 1 && side <= ROOM_HALF + LIGHT_REACH_PAST
@@ -562,30 +524,16 @@ public final class CascadeIsland {
     }
 
     /**
-     * True for a block of a cascade island's fall, over the pool and up to the spill: with the rim waterfalls' lips,
-     * the only blocks FlowingFluidMixin lets water fall into open air. One cached layout lookup and a type compare for
-     * every other island.
+     * True on cascade island {@code l}'s lake, notch and pool columns (the fall's foot included), whose water stays
+     * open in a cold biome: frozen, the lake would stop feeding the fall.
      */
-    public static boolean isFallBlock(int x, int y, int z) {
-        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
-        return l != null && IslandType.of(l) == IslandType.CASCADE && isFall(l, x, y, z);
-    }
-
-    /**
-     * True on a cascade island's lake, notch and pool columns (the fall's foot included), whose water stays open in a
-     * cold biome: frozen, the lake would stop feeding the fall. One cached layout lookup and a type compare elsewhere.
-     */
-    public static boolean keepsOpenAt(int x, int z) {
-        IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
-        if (l == null || IslandType.of(l) != IslandType.CASCADE) {
-            return false;
-        }
+    static boolean keepsOpen(IslandLayout l, int x, int z) {
         Shape s = shape(l);
         if (!s.valid) {
             return false;
         }
         int part = s.part(s.along(x, z), s.across(x, z));
-        return part == LAKE || part == NOTCH || part == POOL || part == FALL;
+        return part == LAKE || part == FallWorks.NOTCH || part == FallWorks.POOL || part == FallWorks.FALL;
     }
 
     // ---- paint -----------------------------------------------------------------------------------------------

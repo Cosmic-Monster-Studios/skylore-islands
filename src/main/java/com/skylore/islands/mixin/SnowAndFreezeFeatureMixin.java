@@ -2,7 +2,7 @@ package com.skylore.islands.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.skylore.islands.worldgen.CascadeIsland;
+import com.skylore.islands.worldgen.FallWorks;
 import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandLayoutBinder;
 import com.skylore.islands.worldgen.IslandScope;
@@ -38,7 +38,7 @@ public abstract class SnowAndFreezeFeatureMixin {
         long saved = CellularIslandDensityFunction.layoutSalt();
         IslandLayoutBinder.bindFromLevel(world.getLevel());
         try {
-            return !IslandFeatures.springPoolAt(pos.getX(), pos.getZ()) && !CascadeIsland.keepsOpenAt(pos.getX(), pos.getZ());
+            return !IslandFeatures.springPoolAt(pos.getX(), pos.getZ()) && !FallWorks.keepsOpenAt(pos.getX(), pos.getZ());
         } finally {
             CellularIslandDensityFunction.setLayoutSalt(saved);
         }

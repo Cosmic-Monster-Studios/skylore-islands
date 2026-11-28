@@ -197,9 +197,9 @@ class CascadeIslandTest {
         return out;
     }
 
-    private static final int[] WET = {CascadeIsland.LAKE, CascadeIsland.NOTCH, CascadeIsland.FALL, CascadeIsland.POOL};
-    private static final int[] ALL_PARTS = {CascadeIsland.LAKE, CascadeIsland.BANK, CascadeIsland.NOTCH,
-            CascadeIsland.NOTCH_SIDE, CascadeIsland.FALL, CascadeIsland.POOL, CascadeIsland.POOL_RIM};
+    private static final int[] WET = {CascadeIsland.LAKE, FallWorks.NOTCH, FallWorks.FALL, FallWorks.POOL};
+    private static final int[] ALL_PARTS = {CascadeIsland.LAKE, CascadeIsland.BANK, FallWorks.NOTCH,
+            FallWorks.NOTCH_SIDE, FallWorks.FALL, FallWorks.POOL, FallWorks.POOL_RIM};
 
     // ---- shape ---------------------------------------------------------------------------------------------------
 
@@ -277,8 +277,8 @@ class CascadeIslandTest {
         for (IslandLayout l : sample()) {
             Box b = box(l);
             CascadeIsland.Shape s = b.s;
-            checkRim(b, columns(s, CascadeIsland.POOL, CascadeIsland.FALL), s.poolY);
-            checkRim(b, columns(s, CascadeIsland.LAKE, CascadeIsland.NOTCH), s.lakeY);
+            checkRim(b, columns(s, FallWorks.POOL, FallWorks.FALL), s.poolY);
+            checkRim(b, columns(s, CascadeIsland.LAKE, FallWorks.NOTCH), s.lakeY);
         }
     }
 
@@ -344,7 +344,7 @@ class CascadeIslandTest {
             }
             FluidSim.Problem p = sim.run(start, 2_000_000);
             assertNull(p, () -> p + " on " + who(l));
-            for (int across = -CascadeIsland.NOTCH_HALF; across <= CascadeIsland.NOTCH_HALF; across++) {
+            for (int across = -FallWorks.NOTCH_HALF; across <= FallWorks.NOTCH_HALF; across++) {
                 int x = s.x(s.face + 1, across);
                 int z = s.z(s.face + 1, across);
                 assertEquals(FluidSim.flowing(7, false), sim.get(x, s.lakeY, z), "spill at " + x + "," + z);
@@ -394,7 +394,7 @@ class CascadeIslandTest {
                     }
                 }
             }
-            for (int across = -CascadeIsland.NOTCH_HALF; across <= CascadeIsland.NOTCH_HALF; across++) {
+            for (int across = -FallWorks.NOTCH_HALF; across <= FallWorks.NOTCH_HALF; across++) {
                 int fx = s.x(s.face + 1, across);
                 int fz = s.z(s.face + 1, across);
                 for (int y = s.poolY + 1; y <= s.lakeY; y++) {
@@ -486,17 +486,17 @@ class CascadeIslandTest {
     void fallExemptOnlyOnFall() {
         for (IslandLayout l : sample()) {
             CascadeIsland.Shape s = CascadeIsland.shape(l);
-            for (int across = -CascadeIsland.NOTCH_HALF - 1; across <= CascadeIsland.NOTCH_HALF + 1; across++) {
+            for (int across = -FallWorks.NOTCH_HALF - 1; across <= FallWorks.NOTCH_HALF + 1; across++) {
                 int x = s.x(s.face + 1, across);
                 int z = s.z(s.face + 1, across);
-                boolean fall = Math.abs(across) <= CascadeIsland.NOTCH_HALF;
+                boolean fall = Math.abs(across) <= FallWorks.NOTCH_HALF;
                 for (int y = s.poolY + 1; y <= s.lakeY; y++) {
-                    assertEquals(fall, CascadeIsland.isFallBlock(x, y, z), "at " + x + "," + y + "," + z + " " + who(l));
+                    assertEquals(fall, FallWorks.isFallBlock(x, y, z), "at " + x + "," + y + "," + z + " " + who(l));
                 }
-                assertFalse(CascadeIsland.isFallBlock(x, s.poolY, z));
-                assertFalse(CascadeIsland.isFallBlock(x, s.lakeY + 1, z));
-                assertFalse(CascadeIsland.isFallBlock(s.x(s.face, across), s.lakeY - 5, s.z(s.face, across)));
-                assertFalse(CascadeIsland.isFallBlock(s.x(s.face + 2, across), s.lakeY - 5, s.z(s.face + 2, across)));
+                assertFalse(FallWorks.isFallBlock(x, s.poolY, z));
+                assertFalse(FallWorks.isFallBlock(x, s.lakeY + 1, z));
+                assertFalse(FallWorks.isFallBlock(s.x(s.face, across), s.lakeY - 5, s.z(s.face, across)));
+                assertFalse(FallWorks.isFallBlock(s.x(s.face + 2, across), s.lakeY - 5, s.z(s.face + 2, across)));
             }
         }
         int others = 0;
@@ -510,7 +510,7 @@ class CascadeIslandTest {
                 for (int dx = -40; dx <= 40; dx += 8) {
                     for (int dz = -40; dz <= 40; dz += 8) {
                         for (int y = l.altitude - 40; y <= l.altitude + 40; y += 10) {
-                            assertFalse(CascadeIsland.isFallBlock((int) c[0] + dx, y, (int) c[1] + dz));
+                            assertFalse(FallWorks.isFallBlock((int) c[0] + dx, y, (int) c[1] + dz));
                         }
                     }
                 }
@@ -529,11 +529,11 @@ class CascadeIslandTest {
             for (int along = s.minAlong - 4; along <= s.maxAlong + 4; along++) {
                 for (int across = -s.maxAcross - 4; across <= s.maxAcross + 4; across++) {
                     int part = s.part(along, across);
-                    boolean want = part == CascadeIsland.LAKE || part == CascadeIsland.NOTCH || part == CascadeIsland.POOL
-                            || part == CascadeIsland.FALL;
+                    boolean want = part == CascadeIsland.LAKE || part == FallWorks.NOTCH || part == FallWorks.POOL
+                            || part == FallWorks.FALL;
                     int x = s.x(along, across);
                     int z = s.z(along, across);
-                    assertEquals(want, CascadeIsland.keepsOpenAt(x, z), "part " + part + " at " + x + "," + z + " " + who(l));
+                    assertEquals(want, FallWorks.keepsOpenAt(x, z), "part " + part + " at " + x + "," + z + " " + who(l));
                     open += want ? 1 : 0;
                 }
             }
@@ -541,7 +541,7 @@ class CascadeIslandTest {
         }
         IslandLayout ordinary = TerrainProbe.findLayout(i -> IslandType.of(i) == IslandType.NONE && i.baseRadius >= 70, 40);
         long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(ordinary.centerX, ordinary.centerZ);
-        assertFalse(CascadeIsland.keepsOpenAt((int) c[0], (int) c[1]));
+        assertFalse(FallWorks.keepsOpenAt((int) c[0], (int) c[1]));
     }
 
     /**
@@ -597,10 +597,10 @@ class CascadeIslandTest {
             CascadeIsland.Shape s = b.s;
             ArrayDeque<int[]> queue = new ArrayDeque<>();
             Set<Long> seen = new HashSet<>();
-            for (int across : new int[] {-CascadeIsland.NOTCH_HALF - 2, CascadeIsland.NOTCH_HALF + 2}) {
+            for (int across : new int[] {-FallWorks.NOTCH_HALF - 2, FallWorks.NOTCH_HALF + 2}) {
                 int x = s.x(s.face + 1, across);
                 int z = s.z(s.face + 1, across);
-                assertEquals(CascadeIsland.POOL_RIM, s.part(s.face + 1, across), who(l));
+                assertEquals(FallWorks.POOL_RIM, s.part(s.face + 1, across), who(l));
                 assertTrue(stand(b, x, s.floorY() + 1, z), "can't stand on the rim at " + x + "," + z + " " + who(l));
                 queue.add(new int[] {x, s.floorY() + 1, z});
             }
@@ -869,7 +869,7 @@ class CascadeIslandTest {
     /** The box round the shelf, the face and the pool's rim, from under the shelf's belly to over the lake. */
     private static Box crumbBox(IslandLayout l) {
         CascadeIsland.Shape s = CascadeIsland.shape(l);
-        return new Box(l, s.face - 8, s.maxAlong + 16, s.shelfHalf + 6, s.poolY - CascadeIsland.POOL_DEPTH
+        return new Box(l, s.face - 8, s.maxAlong + 16, s.shelfHalf + 6, s.poolY - FallWorks.POOL_DEPTH
                 - CascadeIsland.BELLY_UNDER_POOL - 12, s.lakeY + 12);
     }
 
@@ -948,6 +948,57 @@ class CascadeIslandTest {
             assertTrue(items >= 8, "items " + items);
         }
     }
+
+    /**
+     * Every cascade island's water comes out as it did before its notch, fall and pool were shared with the atoll: a
+     * hash of every field of every water column over each island's waterworks and four blocks round them, of where
+     * its water stays open and of every block of its fall columns that may fall into open air, joined in cell order
+     * over the test area.
+     */
+    @Test
+    void cascadeWaterUnchanged() {
+        long h = 17;
+        int columns = 0;
+        for (IslandLayout l : all()) {
+            CascadeIsland.Shape s = CascadeIsland.shape(l);
+            h = h * 31 + l.cellX * 65599L + l.cellZ;
+            for (int along = s.minAlong - 4; along <= s.maxAlong + 4; along++) {
+                for (int across = -s.maxAcross - 4; across <= s.maxAcross + 4; across++) {
+                    int x = s.x(along, across);
+                    int z = s.z(along, across);
+                    WaterColumn w = CascadeIsland.waterColumn(l, x, z);
+                    if (w == null) {
+                        h = h * 31 + 7;
+                    } else {
+                        columns++;
+                        h = h * 31 + w.seabedY;
+                        h = h * 31 + w.waterLevel;
+                        h = h * 31 + (w.oceanBowl ? 1 : 2);
+                        h = h * 31 + w.floorBottomY;
+                        h = h * 31 + w.spillY;
+                        h = h * 31 + w.airTopY;
+                        h = h * 31 + (w.rock ? 3 : 4);
+                        h = h * 31 + (w.lava ? 5 : 6);
+                    }
+                    h = h * 31 + (FallWorks.keepsOpenAt(x, z) ? 11 : 13);
+                }
+            }
+            for (int across = -FallWorks.NOTCH_HALF - 2; across <= FallWorks.NOTCH_HALF + 2; across++) {
+                for (int along = s.face - 1; along <= s.face + 2; along++) {
+                    int x = s.x(along, across);
+                    int z = s.z(along, across);
+                    for (int y = s.poolY - 2; y <= s.lakeY + 2; y++) {
+                        h = h * 31 + (FallWorks.isFallBlock(x, y, z) ? 19 : 23);
+                    }
+                }
+            }
+        }
+        System.out.printf("cascade water fingerprint over %d islands, %d water columns: %d%n", all().size(), columns, h);
+        assertEquals(FINGERPRINT, h, "cascade water changed");
+    }
+
+    /** {@link #cascadeWaterUnchanged}'s hash on this seed. */
+    private static final long FINGERPRINT = -7177252393477845261L;
 
     /**
      * The shape and the decor are worked out once per island; this prints what each takes cold (the shape over every

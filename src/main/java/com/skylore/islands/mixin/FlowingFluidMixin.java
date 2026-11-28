@@ -1,6 +1,6 @@
 package com.skylore.islands.mixin;
 
-import com.skylore.islands.worldgen.CascadeIsland;
+import com.skylore.islands.worldgen.FallWorks;
 import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.ChunkOccupancy;
@@ -55,7 +55,7 @@ public abstract class FlowingFluidMixin {
                 && !hasSupportWithin(level, pos, 3, fluidState)
                 && !(fluidState.getType().isSame(CellularIslandDensityFunction.basinFluid().getFluidState().getType())
                         && (IslandFeatures.isWaterfallBlock(pos.getX(), pos.getY(), pos.getZ())
-                                || CascadeIsland.isFallBlock(pos.getX(), pos.getY(), pos.getZ())))) {
+                                || FallWorks.isFallBlock(pos.getX(), pos.getY(), pos.getZ())))) {
             ci.cancel();
         }
     }
