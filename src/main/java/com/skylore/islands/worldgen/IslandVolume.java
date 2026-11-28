@@ -830,7 +830,8 @@ public final class IslandVolume {
         double shelfSmooth;
         /**
          * The geode chamber, crack, capsized face, honeycomb tunnels, fossil skull, cascade cliff and cave, mesa cap,
-         * wall, canyon or rim shell, or archway gap reaching this column, null on every other column.
+         * wall, canyon or rim shell, toadstool cap, archway gap or mouth, cenote pit, atoll ledge or hole cut, or
+         * chained slot reaching this column, null on every other column.
          */
         GeodeIsland.Chamber chamber;
         /** Scale on the body's 3D noise, 1 for full noise; damped near ponds. Set through {@link #setNoiseScale}. */

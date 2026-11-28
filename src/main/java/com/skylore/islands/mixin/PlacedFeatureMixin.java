@@ -32,7 +32,8 @@ public abstract class PlacedFeatureMixin {
 
     /**
      * {@link #skylore$offBodies} bits: looked up, kept off volcano cones, kept off shattered and geode bodies, kept off
-     * frozen rims, kept off rooted canopies and mesa canyons, kept off rooted trees' whole reach.
+     * frozen rims, kept off rooted canopies and the columns other types keep trees off, kept off rooted trees' whole
+     * reach.
      */
     @Unique
     private static final byte SKYLORE$LOOKED_UP = 1;
@@ -70,10 +71,11 @@ public abstract class PlacedFeatureMixin {
     /**
      * Surface lava lakes and geodes whose final position lies on a volcano's body are dropped there, and springs, lava
      * lakes and geodes on a shattered or geode island's body, ice spikes on a frozen island's rim, trees and vegetation
-     * near the top under a rooted island's canopy and in a mesa's canyon, and springs and lakes anywhere in a rooted
+     * near the top under a rooted island's canopy and on the columns other types keep trees off (a mesa's canyon, an
+     * atoll's lagoon and the rest, see {@link IslandType#treelessAt}), and springs and lakes anywhere in a rooted
      * island's reach; every other placed feature pays one byte read. The wrap sees the positions after every placement
-     * modifier has run. Springs and the rest kept off typed islands look positions up
-     * only in chunks near such an island.
+     * modifier has run. Springs and the rest kept off typed islands look positions up only in chunks near such an
+     * island.
      */
     @WrapOperation(method = "placeWithContext",
             at = @At(value = "INVOKE", target = "Ljava/util/stream/Stream;forEach(Ljava/util/function/Consumer;)V"),

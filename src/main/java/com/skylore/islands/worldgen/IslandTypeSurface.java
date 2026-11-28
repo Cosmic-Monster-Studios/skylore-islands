@@ -15,9 +15,9 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * the top block down, a geode's chamber lining, a shattered island's crack walls, a capsized island's cliff, a honeycomb
  * island's tunnel lining and mouth patches, a fossil island's skull lining and bones, the moss and rooted dirt round a
  * rooted island's tree, a cascade island's cave, a mesa's banded walls, a toadstool's mushroom blocks, a stormcap's
- * scorched ground, a cenote's pit, a paddy's terraces, and the lowest blocks of each column. Which blocks a type wants
- * is that type's own pure {@code blockFor} (or its column's {@code blockAt}), dispatched in {@link #blockFor}; this
- * class only finds the columns and the blocks to replace.
+ * scorched ground, a cenote's pit, a paddy's terraces, an atoll's lagoon and banks, and the lowest blocks of each
+ * column. Which blocks a type wants is that type's own pure {@code blockFor} (or its column's {@code blockAt}),
+ * dispatched in {@link #blockFor}; this class only finds the columns and the blocks to replace.
  */
 public final class IslandTypeSurface {
     /** Blocks painted up from the lowest block of a column, the most any type asks for. */

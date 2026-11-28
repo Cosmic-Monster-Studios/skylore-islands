@@ -531,13 +531,13 @@ public final class AtollIsland {
         return s.altitude - (under + (thin - under) * t * t * (3.0 - 2.0 * t));
     }
 
-    /**
-     * A ledge column: its slab is the body as it stands; an islet or satellite over or under it is cut away, since
-     * the column is in the hole.
-     */
     /** The one ledge cut every ledge column shares: it holds nothing of its column's own. */
     private static final LedgeCut LEDGE_CUT = new LedgeCut();
 
+    /**
+     * A ledge column's cut: its slab is the body as it stands; an islet or satellite over or under it is cut away,
+     * since the column is in the hole.
+     */
     static final class LedgeCut extends GeodeIsland.Chamber {
         LedgeCut() {
             carveHoriz = Double.POSITIVE_INFINITY;
