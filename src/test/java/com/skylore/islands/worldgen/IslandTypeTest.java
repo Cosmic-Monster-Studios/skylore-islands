@@ -6,7 +6,9 @@ import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.Island
 import com.skylore.islands.worldgen.density.OceanBowlContinentalnessDensityFunction;
 import net.minecraft.world.level.ChunkPos;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -800,6 +802,125 @@ class IslandTypeTest {
             empty += IslandType.typesNearChunk(Math.floorDiv((int) c[0], 16), Math.floorDiv((int) c[1], 16)) == 0 ? 1 : 0;
         }
         assertTrue(empty >= 50, "ordinary island centres with an empty mask " + empty + " of " + plain);
+    }
+
+    /** SAMPLE islands of {@code type} in the test area, spread over the radius range as the type tests pick them. */
+    private static List<IslandLayout> spread(int type, int sample) {
+        List<IslandLayout> all = new ArrayList<>();
+        for (int cx = -HALF; cx < HALF; cx++) {
+            for (int cz = -HALF; cz < HALF; cz++) {
+                IslandLayout l = TerrainProbe.layoutOfCell(cx, cz);
+                if (l != null && l.archetype >= 0 && IslandType.of(l) == type) {
+                    all.add(l);
+                }
+            }
+        }
+        assertTrue(all.size() >= sample, IslandType.name(type) + " islands " + all.size());
+        all.sort((a, b) -> Integer.compare(a.baseRadius, b.baseRadius));
+        List<IslandLayout> out = new ArrayList<>();
+        for (int i = 0; i < sample; i++) {
+            out.add(all.get(i * (all.size() - 1) / (sample - 1)));
+        }
+        return out;
+    }
+
+    /**
+     * The typed paint's chunk gate passes every chunk with a column that belongs to a typed island, its satellites,
+     * islets, waterfall ledges and land bridges included: walked over every chunk the sample islands of the mesa,
+     * toadstool, cascade, rooted and frozen types can reach, column by column. The counts printed are the chunks with
+     * no typed column the gate still passes, and the chunks with typed columns that five probes (the corners and the
+     * middle) would have missed.
+     */
+    @Test
+    void paintGatePassesEveryTypedChunk() {
+        Set<Long> seen = new HashSet<>();
+        int chunks = 0;
+        int typedChunks = 0;
+        int passedEmpty = 0;
+        int probesMissed = 0;
+        int probesMissedColumns = 0;
+        int probesMissedVoid = 0;
+        for (int type : new int[] {IslandType.MESA, IslandType.TOADSTOOL, IslandType.CASCADE, IslandType.ROOTED,
+                IslandType.FROZEN}) {
+            for (IslandLayout l : spread(type, 10)) {
+                long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
+                int reach = (int) (com.skylore.islands.worldgen.IslandLayout.layoutSkipRadius(l)
+                        + IslandFeatures.LEDGE_WARPED_REACH) + 80;
+                for (int cx = Math.floorDiv((int) c[0] - reach, 16); cx <= Math.floorDiv((int) c[0] + reach, 16); cx++) {
+                    for (int cz = Math.floorDiv((int) c[1] - reach, 16); cz <= Math.floorDiv((int) c[1] + reach, 16); cz++) {
+                        if (!seen.add(((long) cx << 32) ^ (cz & 0xFFFFFFFFL))) {
+                            continue;
+                        }
+                        chunks++;
+                        int typedColumns = 0;
+                        for (int x = cx * 16; x < cx * 16 + 16; x++) {
+                            for (int z = cz * 16; z < cz * 16 + 16; z++) {
+                                typedColumns += typedAt(x, z) ? 1 : 0;
+                            }
+                        }
+                        boolean gate = IslandTypeSurface.mayHoldTypedColumn(cx, cz);
+                        int x0 = cx * 16;
+                        int z0 = cz * 16;
+                        boolean probes = typedAt(x0, z0) || typedAt(x0 + 15, z0) || typedAt(x0, z0 + 15)
+                                || typedAt(x0 + 15, z0 + 15) || typedAt(x0 + 8, z0 + 8);
+                        if (typedColumns > 0) {
+                            typedChunks++;
+                            assertTrue(gate, "chunk " + cx + "," + cz + " with " + typedColumns
+                                    + " typed columns skipped near " + IslandType.name(type) + " cell " + l.cellX + ","
+                                    + l.cellZ);
+                            if (!probes) {
+                                probesMissed++;
+                                probesMissedColumns += typedColumns;
+                                probesMissedVoid += CellularIslandDensityFunction.chunkMightContainIsland(cx, cz) ? 0 : 1;
+                            }
+                        } else if (gate) {
+                            passedEmpty++;
+                        }
+                    }
+                }
+            }
+        }
+        System.out.println("PAINT GATE chunks " + chunks + " typed " + typedChunks + " passed with no typed column "
+                + passedEmpty + " missed by five probes " + probesMissed + " (" + probesMissedColumns + " columns, "
+                + probesMissedVoid + " of the chunks stamped void)");
+        assertTrue(typedChunks > 1000, "typed chunks " + typedChunks);
+        // The gate stays tight: chunks it lets through with nothing to paint stay well under those with something.
+        assertTrue(passedEmpty * 3 < typedChunks, "passed with no typed column " + passedEmpty);
+    }
+
+    /**
+     * The paint gate bounds how far the block warp moves across a chunk by its slope: over chunks spread across the
+     * test area, no column's offset differs from the middle column's by more than the slope times their distance.
+     */
+    @Test
+    void warpStaysWithinItsSlope() {
+        double most = 0.0;
+        java.util.Random random = new java.util.Random(7);
+        for (int i = 0; i < 3000; i++) {
+            int x0 = (random.nextInt(40000) - 20000) & ~15;
+            int z0 = (random.nextInt(40000) - 20000) & ~15;
+            double midX = com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x0 + 8, z0 + 8);
+            double midZ = com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x0 + 8, z0 + 8);
+            for (int x = x0; x < x0 + 16; x++) {
+                for (int z = z0; z < z0 + 16; z++) {
+                    double d = Math.hypot(x - x0 - 8, z - z0 - 8);
+                    if (d == 0.0) {
+                        continue;
+                    }
+                    double dx = Math.abs(com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z) - midX);
+                    double dz = Math.abs(com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z) - midZ);
+                    most = Math.max(most, Math.max(dx, dz) / d);
+                }
+            }
+        }
+        System.out.println("WARP SLOPE most " + most + " bound " + IslandTypeSurface.WARP_SLOPE);
+        assertTrue(most <= IslandTypeSurface.WARP_SLOPE, "warp slope " + most);
+        assertTrue(most > 0.5, "warp slope " + most);
+    }
+
+    private static boolean typedAt(int x, int z) {
+        IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+        return at != null && IslandType.of(at) != IslandType.NONE;
     }
 
     /** Every type but frozen changes the body. */
