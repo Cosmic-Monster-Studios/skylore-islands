@@ -805,8 +805,9 @@ class MesaIslandTest {
     }
 
     /**
-     * Trees are kept off the canyon's and the bay's columns, and nowhere else: not off the top 6 blocks from the
-     * canyon, nor off any column of another island but a stormcap's scorch.
+     * Trees are kept off the canyon's and the bay's columns and a margin round them, and nowhere else: not off the top
+     * 10 blocks from the canyon (the widest margin, round the mouth and the head, is 7), nor off any column of another
+     * island but a stormcap's scorch.
      */
     @Test
     void noTreesInTheCanyon() {
@@ -830,7 +831,7 @@ class MesaIslandTest {
             }
             int[] top = new int[1];
             forBody(l, 5, (x, z) -> {
-                if (normDist(l, x, z) < 0.8 && !nearCanyon(l, x, z, 6.0) && own(l, x, z)) {
+                if (normDist(l, x, z) < 0.8 && !nearCanyon(l, x, z, 10.0) && own(l, x, z)) {
                     assertFalse(IslandType.treelessAt(x, z), "tree kept off the top at " + x + "," + z + " on " + who(l));
                     top[0]++;
                 }
@@ -866,6 +867,89 @@ class MesaIslandTest {
             }
         }
         assertTrue(others > 1000, "other columns " + others);
+    }
+
+    /**
+     * Trees stay off a margin round the canyon and the bay: every column of the island within 3 blocks of a canyon or
+     * bay column is tree-free, and none further than 8.5 (the widest margin, 7, round the mouth and the head, one more,
+     * and half a block: the margin runs from the canyon's side line, up to half a block past its last column) is. Prints the share of the plateau's top that is tree-free with the margin and with the canyon and the bay
+     * alone.
+     */
+    @Test
+    void treesClearOfTheCanyon() {
+        Misses m = new Misses();
+        int[] top = new int[3];
+        for (IslandLayout l : sample()) {
+            double[] path = MesaIsland.canyonPath(l);
+            int[] bay = MesaIsland.bayFloor(l);
+            int minX = bay[0];
+            int maxX = bay[0];
+            int minZ = bay[2];
+            int maxZ = bay[2];
+            for (int i = 0; i < path.length; i += 2) {
+                minX = Math.min(minX, (int) path[i]);
+                maxX = Math.max(maxX, (int) path[i]);
+                minZ = Math.min(minZ, (int) path[i + 1]);
+                maxZ = Math.max(maxZ, (int) path[i + 1]);
+            }
+            int pad = 24;
+            Set<Long> open = new HashSet<>();
+            for (int x = minX - pad; x <= maxX + pad; x++) {
+                for (int z = minZ - pad; z <= maxZ + pad; z++) {
+                    if (MesaIsland.inCanyon(l, x, z)) {
+                        open.add(com.skylore.islands.worldgen.IslandLayout.packedXZ(x, z));
+                    }
+                }
+            }
+            for (int x = minX - pad + 10; x <= maxX + pad - 10; x++) {
+                for (int z = minZ - pad + 10; z <= maxZ + pad - 10; z++) {
+                    if (!own(l, x, z) || normDist(l, x, z) >= 1.0) {
+                        continue;
+                    }
+                    double near = Double.POSITIVE_INFINITY;
+                    for (int dx = -10; dx <= 10; dx++) {
+                        for (int dz = -10; dz <= 10; dz++) {
+                            if (open.contains(com.skylore.islands.worldgen.IslandLayout.packedXZ(x + dx, z + dz))) {
+                                near = Math.min(near, Math.hypot(dx, dz));
+                            }
+                        }
+                    }
+                    boolean treeless = IslandType.treelessAt(x, z);
+                    if (near <= 3.0) {
+                        m.check(treeless, "tree allowed " + near + " from the canyon at " + x + "," + z + " on " + who(l));
+                    }
+                    if (treeless) {
+                        m.check(near <= 8.5, "tree kept off " + near + " from the canyon at " + x + "," + z + " on "
+                                + who(l));
+                    }
+                }
+            }
+            forBody(l, 1, (x, z) -> {
+                if (own(l, x, z) && MesaIsland.inDist(l, x, z) >= MesaIsland.OVERHANG && !MesaIsland.inCanyon(l, x, z)) {
+                    top[0]++;
+                    top[1] += IslandType.treelessAt(x, z) ? 1 : 0;
+                }
+            });
+        }
+        System.out.printf("mesa plateau top tree-free: %.2f%% of %d columns (canyon and bay alone: 0%%)%n",
+                100.0 * top[1] / top[0], top[0]);
+        m.assertNone();
+    }
+
+    /**
+     * The big oak seen at mesa "b"'s canyon mouth (seed 20261126, cell -19,8): every column its five-wide trunk stood on
+     * is tree-free.
+     */
+    @Test
+    void treesClearOfTheMouthSeen() {
+        TerrainProbe.useSeed(20261126L);
+        IslandLayout l = TerrainProbe.layoutOfCell(-19, 8);
+        assertTrue(IslandType.isMesa(l), who(l));
+        for (int x = -9671; x <= -9668; x++) {
+            for (int z = 4408; z <= 4412; z++) {
+                assertTrue(IslandType.treelessAt(x, z), "tree allowed at " + x + "," + z);
+            }
+        }
     }
 
     /** The k-th island of a type in the test area, or null. */

@@ -98,6 +98,18 @@ public final class MesaIsland {
      * from the corners up to a corner's width away, less a block for the nearest column on either side.
      */
     private static final int SHELL_CLEAR = 3;
+    /**
+     * Trees stay this many blocks off the canyon's and the bay's sides: a trunk five or seven wide, placed from its
+     * middle, then keeps out of them, with half a block for the bent centreline's measure.
+     */
+    private static final double TREE_SIDE = 3.5;
+    /**
+     * Round the canyon's mouth and head trees stay this far off: a big oak's crown reaches about seven blocks from its
+     * trunk's middle, and must not close the opening.
+     */
+    private static final double TREE_ENDS = 7.0;
+    /** The mouth's stretch runs to this far past the wall line, the head's from this far short of the canyon's end. */
+    private static final double TREE_END_REACH = 2.0;
     /** The interpolated top stands up to a block or so over the designed one. */
     private static final int TOP_MARGIN = 2;
     /** Paint leaves this many layers of the top as the surface laid them. */
@@ -705,6 +717,18 @@ public final class MesaIsland {
         Shape s = shape(l);
         Place p = new Place(s, x, z);
         return p.inCanyon(s) || p.inBay(s);
+    }
+
+    /**
+     * True where trees are kept off: within TREE_SIDE blocks of the canyon's sides or the bay's, so no wide trunk stands
+     * in either, and within TREE_ENDS of the canyon round its mouth (on the ledge, under the cap) and round its head
+     * (where its floor meets the top), so no crown closes the way in or out. Blocks by the canyon's own measure.
+     */
+    public static boolean keepsTreesOff(IslandLayout l, int x, int z) {
+        Shape s = shape(l);
+        Place p = new Place(s, x, z);
+        boolean end = p.along < s.climbFrom + TREE_END_REACH || p.along > s.length - TREE_END_REACH;
+        return p.canyonEdge(s) < (end ? TREE_ENDS : TREE_SIDE) || p.bay - s.bayR < TREE_SIDE;
     }
 
     /** Where the cache goes: x, the bay's floor block, z, at the bay's middle. */
