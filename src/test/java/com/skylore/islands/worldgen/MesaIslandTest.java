@@ -872,8 +872,8 @@ class MesaIslandTest {
     /**
      * Trees stay off a margin round the canyon and the bay: every column of the island within 3 blocks of a canyon or
      * bay column is tree-free, and none further than 8.5 (the widest margin, 7, round the mouth and the head, one more,
-     * and half a block: the margin runs from the canyon's side line, up to half a block past its last column) is. Prints the share of the plateau's top that is tree-free with the margin and with the canyon and the bay
-     * alone.
+     * and half a block: the margin runs from the canyon's side line, up to half a block past its last column) is.
+     * Prints the share of the plateau's top that is tree-free with the margin and with the canyon and the bay alone.
      */
     @Test
     void treesClearOfTheCanyon() {
@@ -916,7 +916,8 @@ class MesaIslandTest {
                     }
                     boolean treeless = IslandType.treelessAt(x, z);
                     if (near <= 3.0) {
-                        m.check(treeless, "tree allowed " + near + " from the canyon at " + x + "," + z + " on " + who(l));
+                        m.check(treeless, "tree allowed " + near + " from the canyon at " + x + "," + z + " on "
+                                + who(l));
                     }
                     if (treeless) {
                         m.check(near <= 8.5, "tree kept off " + near + " from the canyon at " + x + "," + z + " on "
@@ -925,7 +926,8 @@ class MesaIslandTest {
                 }
             }
             forBody(l, 1, (x, z) -> {
-                if (own(l, x, z) && MesaIsland.inDist(l, x, z) >= MesaIsland.OVERHANG && !MesaIsland.inCanyon(l, x, z)) {
+                if (own(l, x, z) && MesaIsland.inDist(l, x, z) >= MesaIsland.OVERHANG
+                        && !MesaIsland.inCanyon(l, x, z)) {
                     top[0]++;
                     top[1] += IslandType.treelessAt(x, z) ? 1 : 0;
                 }
@@ -937,8 +939,8 @@ class MesaIslandTest {
     }
 
     /**
-     * The big oak seen at mesa "b"'s canyon mouth (seed 20261126, cell -19,8): every column its five-wide trunk stood on
-     * is tree-free.
+     * The big oak seen at mesa "b"'s canyon mouth (seed 20261126, cell -19,8): every column its five-wide trunk stood
+     * on is tree-free.
      */
     @Test
     void treesClearOfTheMouthSeen() {
@@ -955,8 +957,8 @@ class MesaIslandTest {
     /**
      * Unpainted exposed blocks of a mesa's cap and cliff face in column (x, z), from over the ledge to under the top's
      * kept layers, through the interpolated terrain: {all exposed blocks, unpainted with the fringe, unpainted by the
-     * island's own columns alone}. Null when the column is another island's, a satellite's, an islet's or a bridge's, or
-     * holds no rock there.
+     * island's own columns alone}. Null when the column is another island's, a satellite's, an islet's or a bridge's,
+     * or holds no rock there.
      */
     private static int[] unpaintedFace(IslandLayout l, int x, int z, java.util.function.IntPredicate solidAt,
             java.util.function.IntPredicate openBeside, int top) {
@@ -1014,6 +1016,16 @@ class MesaIslandTest {
                     for (int k = 0; k < 3; k++) {
                         total[k] += miss[k];
                     }
+                    IslandLayout owner = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                    if (owner == null && miss[0] > 0) {
+                        // A fringe face column: both gates the paint passes it through must let its chunk in.
+                        int chunkX = x >> 4;
+                        int chunkZ = z >> 4;
+                        m.check(TypedReach.mayHoldTypedColumn(chunkX, chunkZ), "paint gate shuts the fringe at " + x
+                                + "," + z + " on " + who(l));
+                        m.check((IslandType.typesNearChunk(chunkX, chunkZ) & 1 << IslandType.MESA) != 0,
+                                "no mesa near the fringe's chunk at " + x + "," + z + " on " + who(l));
+                    }
                     if (miss[1] > 0 && besideOther(l, x, z)) {
                         // Left alone by rule: the rock there may be another island's, a satellite's, an islet's or a
                         // bridge's.
@@ -1025,9 +1037,16 @@ class MesaIslandTest {
             }
         }
         System.out.printf("mesa cap and cliff face: %d exposed blocks, unpainted %d (own columns alone: %d), of them %d"
-                + " left beside another island, a satellite, an islet or a bridge%n", total[0], total[1], total[2], total[3]);
+                + " left beside another island, a satellite, an islet or a bridge%n", total[0], total[1], total[2],
+                total[3]);
+        // Left by the rule on the sample: one column beside the mesa's own satellite on cell -33,-1. More would mean the
+        // fringe leaks beside satellites, islets or bridges.
+        m.check(total[3] <= LEFT_BESIDE_OTHERS, total[3] + " face blocks left beside other rock");
         m.assertNone();
     }
+
+    /** Face blocks the fringe paint may leave beside other rock over the sample: 2 today, at (-16793, -180). */
+    private static final int LEFT_BESIDE_OTHERS = 2;
 
     /** True when a column within 2 of void column (x, z) is owned by anything but mesa {@code l}'s main body. */
     private static boolean besideOther(IslandLayout l, int x, int z) {

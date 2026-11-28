@@ -380,8 +380,8 @@ public final class IslandType {
 
     /**
      * True on a column trees are kept off, by the same name match as a rooted island's canopy: a mesa's canyon and bay
-     * and a margin round them, where a tree would block the climb, a stormcap's scorched ground, bare but for its charred trunks, an archway's
-     * arch and the ground round its feet, where a tree would stand in the stone, the floor under a cenote's ledge and
+     * and a margin round them, where a tree would block the climb, a stormcap's scorched ground, bare but for its
+     * charred trunks, an archway's arch and the ground round its feet, where a tree would stand in the stone, the floor under a cenote's ledge and
      * the walk by its head, where a trunk would stand in the walk, a paddy's terraces, whose rings of water a canopy
      * would hide, an atoll's lagoon, banks, notches, falls, pools and ledges, where a tree would stand in the water or
      * block it, and a chained island's slots and ring bolts, where a trunk would stand in the walk. Decoration

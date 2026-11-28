@@ -69,13 +69,18 @@ public final class IslandTypeSurface {
         }
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         int minY = chunk.getMinBuildHeight();
+        // A mesa's fringe lies a column or two past its outline, well inside the mask's padded reach: chunks with no
+        // mesa near pay nothing for it.
+        boolean mesaNear = (IslandType.typesNearChunk(chunk.getPos().x, chunk.getPos().z) & 1 << IslandType.MESA) != 0;
         for (int dx = 0; dx < 16; dx++) {
             for (int dz = 0; dz < 16; dz++) {
                 int x = x0 + dx;
                 int z = z0 + dz;
                 IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
                 if (l == null) {
-                    paintMesaFringe(chunk, pos, x, z, minY);
+                    if (mesaNear) {
+                        paintMesaFringe(chunk, pos, x, z, minY);
+                    }
                     continue;
                 }
                 int type = IslandType.of(l);
@@ -438,17 +443,17 @@ public final class IslandTypeSurface {
     }
 
     /**
-     * A column no island owns, beside a mesa's body: where the terrain draws the cap's edge a block past the outline,
-     * the cap's band for each ground block, as on the cap's own outer columns. Columns with no rock return after a
-     * heightmap read; the rest look at the columns within FRINGE blocks, and paint only when every owned one is the same
-     * mesa's main body, so rock another island, a satellite, an islet or a bridge draws there is left alone.
-     */
-    /**
      * The terrain draws a mesa cap's outside corner up to this many columns past the last body column, between the
      * cap's density corners and the void's.
      */
     private static final int FRINGE = 2;
 
+    /**
+     * A column no island owns, beside a mesa's body: where the terrain draws the cap's edge a block past the outline,
+     * the cap's band for each ground block, as on the cap's own outer columns. Columns with no rock return after a
+     * heightmap read; the rest look at the columns within FRINGE blocks, and paint only when every owned one is the same
+     * mesa's main body, so rock another island, a satellite, an islet or a bridge draws there is left alone.
+     */
     private static void paintMesaFringe(ChunkAccess chunk, BlockPos.MutableBlockPos pos, int x, int z, int minY) {
         int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z);
         if (top < minY) {
