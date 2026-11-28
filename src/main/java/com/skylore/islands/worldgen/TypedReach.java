@@ -7,8 +7,9 @@ import com.skylore.islands.worldgen.density.CellularIslandDensityFunction.Island
 /**
  * Where typed islands (see {@link IslandType}) can hold columns, chunk by chunk: the typed paint skips chunks no typed
  * island reaches, and the chunk check looks again at chunks its samples miss but an island of the eight newest types
- * may reach. Reads the
- * layouts only: no column lookups, no kept shapes, so it is safe inside the chunk check and the column cache.
+ * may reach. Reads layouts and their types, and makes no column lookups, so it never asks the chunk check or the
+ * column cache; working an island's type out can build the kept shape an older type's fit needs (a spire's, a
+ * fossil's or a cascade's).
  */
 final class TypedReach {
     private TypedReach() {
@@ -86,19 +87,48 @@ final class TypedReach {
 
     /**
      * {@link #mayHoldTypedColumn} for the islands of the eight newest types alone (mesa to chained, see
-     * {@link IslandType#NEWER_TYPES}), their satellites, islets and ledges, and land bridges with one of them at an end.
-     * Kept apart from the paint's cells, so the chunk check pays for none of the older types.
+     * {@link IslandType#NEWER_TYPES}), their satellites, islets and ledges, and land bridges with one of them at an
+     * end. Kept apart from the paint's cells, so the chunk check pays for none of the older types.
      */
     static boolean mayHoldNewerColumn(int chunkX, int chunkZ) {
         return mayHold(NEAR_CELLS_NEWER.get(), true, chunkX, chunkZ);
     }
 
+    /**
+     * True when warped point (wx, wz) of a column in chunk (chunkX, chunkZ) lies on a land bridge with an island of
+     * the eight newest types at an end, from the cells {@link #mayHoldNewerColumn} keeps: a bridge column belongs to
+     * whichever end the lookup meets first, which may be the other one.
+     */
+    /**
+     * True when a land bridge with an island of the eight newest types at an end reaches chunk (chunkX, chunkZ)'s
+     * cell.
+     */
+    static boolean newerBridgesNear(int chunkX, int chunkZ) {
+        return nearCell(NEAR_CELLS_NEWER.get(), true, chunkX, chunkZ).bridgeCount > 0;
+    }
+
+    static boolean onNewerBridge(int chunkX, int chunkZ, double wx, double wz) {
+        NearCell near = nearCell(NEAR_CELLS_NEWER.get(), true, chunkX, chunkZ);
+        double half = com.skylore.islands.worldgen.IslandLayout.LAND_BRIDGE_HALF_WIDTH;
+        double[] b = near.bridges;
+        for (int o = 0; o < near.bridgeCount * 4; o += 4) {
+            if (com.skylore.islands.worldgen.IslandLayout.distanceToSegment(wx, wz, b[o], b[o + 1], b[o + 2], b[o + 3])
+                    <= half) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean mayHold(NearCell[] cells, boolean newerOnly, int chunkX, int chunkZ) {
+        return mayHoldRest(nearCell(cells, newerOnly, chunkX, chunkZ), chunkX << 4, chunkZ << 4);
+    }
+
+    /** The kept cell of {@code cells} for chunk (chunkX, chunkZ)'s cell, filled now if it is not kept. */
+    private static NearCell nearCell(NearCell[] cells, boolean newerOnly, int chunkX, int chunkZ) {
         int cellSize = SkyloreConfig.cellSize();
-        int minX = chunkX << 4;
-        int minZ = chunkZ << 4;
-        int cellX = Math.floorDiv(minX, cellSize);
-        int cellZ = Math.floorDiv(minZ, cellSize);
+        int cellX = Math.floorDiv(chunkX << 4, cellSize);
+        int cellZ = Math.floorDiv(chunkZ << 4, cellSize);
         long key = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt()
                 ^ com.skylore.islands.worldgen.IslandLayout.packedXZ(cellX, cellZ)
                 ^ SkyloreConfig.generation() * 0x9E3779B97F4A7C15L;
@@ -121,6 +151,11 @@ final class TypedReach {
             System.arraycopy(cells, 0, cells, 1, at);
             cells[0] = near;
         }
+        return near;
+    }
+
+    /** The rest of {@link #mayHold}, on the kept cell. */
+    private static boolean mayHoldRest(NearCell near, int minX, int minZ) {
         if (near.bodyCount == 0 && near.discCount == 0 && near.ledgeCount == 0 && near.bridgeCount == 0) {
             return false;
         }
@@ -298,8 +333,8 @@ final class TypedReach {
                 + com.skylore.islands.worldgen.IslandLayout.LAND_BRIDGE_GAP_SLACK) / cellSize) + 1;
         for (int cx = fromX - apart; cx <= toX + apart; cx++) {
             for (int cz = fromZ - apart; cz <= toZ + apart; cz++) {
-                IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutForCell(cx, cz, cellSize, minAlt, maxAlt,
-                        minRad, maxRad);
+                IslandLayout l = com.skylore.islands.worldgen.IslandLayout.layoutForCell(cx, cz, cellSize, minAlt,
+                        maxAlt, minRad, maxRad);
                 if (l == null || (newerOnly ? !IslandType.isNewer(l) : IslandType.of(l) == IslandType.NONE)) {
                     continue;
                 }
@@ -343,7 +378,8 @@ final class TypedReach {
             for (int k = 0; k < SECTORS; k++) {
                 double most = 0.0;
                 for (int i = 0; i < SECTOR_SAMPLES; i++) {
-                    most = Math.max(most, IslandVolume.getShapeMod(l.archetype, k * SECTOR + i * spacing, phase1, phase2));
+                    most = Math.max(most,
+                            IslandVolume.getShapeMod(l.archetype, k * SECTOR + i * spacing, phase1, phase2));
                 }
                 reach[k] = most + SHAPE_SLOPE * spacing * 0.5;
             }

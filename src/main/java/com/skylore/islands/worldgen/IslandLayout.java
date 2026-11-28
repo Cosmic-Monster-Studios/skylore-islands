@@ -530,7 +530,8 @@ public final class IslandLayout {
 
     /**
      * For a chunk the samples and the islet test miss: every island that holds one of its columns, when one of them is
-     * of the eight newest types (mesa to chained); empty otherwise. Those islands' rims, lips, satellites and bridges
+     * of the eight newest types (mesa to chained) or a column lies on a land bridge with one of them at an end, whoever
+     * holds it; empty otherwise. Those islands' rims, lips, satellites and bridges
      * can hold columns between the samples, so where one of them may reach the chunk
      * ({@link TypedReach#mayHoldNewerColumn}) all 256 columns are looked up once; anywhere else the answer is empty for
      * a thread-local read and a compare, and plain islands and the older types are judged by the samples alone. The
@@ -550,13 +551,21 @@ public final class IslandLayout {
         int z0 = chunkZ << 4;
         CellularIslandDensityFunction.IslandLayout[] found = NO_LAYOUTS;
         boolean newer = false;
+        // Most cells hold no such bridge, and then no column is asked about one.
+        boolean bridges = TypedReach.newerBridgesNear(chunkX, chunkZ);
         for (int dx = 0; dx < 16; dx++) {
             for (int dz = 0; dz < 16; dz++) {
                 CellularIslandDensityFunction.IslandLayout l = layoutContaining(x0 + dx, z0 + dz);
-                if (l != null && !java.util.Arrays.asList(found).contains(l)) {
+                if (l == null) {
+                    continue;
+                }
+                if (!java.util.Arrays.asList(found).contains(l)) {
                     found = java.util.Arrays.copyOf(found, found.length + 1);
                     found[found.length - 1] = l;
                     newer |= IslandType.isNewer(l);
+                }
+                if (!newer && bridges) {
+                    newer = onNewerBridge(chunkX, chunkZ, l, x0 + dx, z0 + dz);
                 }
             }
         }
@@ -566,6 +575,18 @@ public final class IslandLayout {
         slot.layouts = found;
         slot.key = key;
         return found;
+    }
+
+    /**
+     * True when column (x, z), held by {@code owner}, lies off the owner's body, satellites and islets on a land bridge
+     * with an island of the eight newest types at an end: the lookup gives a bridge column to whichever end it meets
+     * first, which may be the plain or older one.
+     */
+    private static boolean onNewerBridge(int chunkX, int chunkZ, CellularIslandDensityFunction.IslandLayout owner,
+            int x, int z) {
+        double wx = x + warpOffsetX(x, z);
+        double wz = z + warpOffsetZ(x, z);
+        return !columnOnIslandOrExtra(owner, x, z, wx, wz) && TypedReach.onNewerBridge(chunkX, chunkZ, wx, wz);
     }
 
     /** The joined Y band of the islands {@link #heldLayouts} finds for the chunk, or null when it finds none. */
@@ -603,8 +624,8 @@ public final class IslandLayout {
         boolean aabb = chunkAabbMightContainIsland(chunkX, chunkZ);
         // Last, a chunk an island of the eight newest types may reach is looked at column by column: its rim or a
         // bridge can pass between the samples. That look only ever turns a void answer into an island one.
-        boolean inside = aabb && (chunkHasSampledIslandColumn(chunkX, chunkZ) || isletLayoutNearChunk(chunkX, chunkZ) != null
-                || heldLayouts(chunkX, chunkZ).length > 0);
+        boolean inside = aabb && (chunkHasSampledIslandColumn(chunkX, chunkZ)
+                || isletLayoutNearChunk(chunkX, chunkZ) != null || heldLayouts(chunkX, chunkZ).length > 0);
         cache[0] = key;
         cache[1] = inside ? 1L : 0L;
         return inside;

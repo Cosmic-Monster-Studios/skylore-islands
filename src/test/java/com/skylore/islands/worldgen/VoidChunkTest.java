@@ -73,8 +73,10 @@ class VoidChunkTest {
         for (IslandLayout l : spread(type)) {
             long[] c = com.skylore.islands.worldgen.IslandLayout.unwarp(l.centerX, l.centerZ);
             int reach = (int) com.skylore.islands.worldgen.IslandLayout.layoutSkipRadius(l) + 80;
-            for (int cx = Math.floorDiv((int) c[0] - reach, 16); cx <= Math.floorDiv((int) c[0] + reach, 16); cx++) {
-                for (int cz = Math.floorDiv((int) c[1] - reach, 16); cz <= Math.floorDiv((int) c[1] + reach, 16); cz++) {
+            int fromX = Math.floorDiv((int) c[0] - reach, 16);
+            int fromZ = Math.floorDiv((int) c[1] - reach, 16);
+            for (int cx = fromX; cx <= Math.floorDiv((int) c[0] + reach, 16); cx++) {
+                for (int cz = fromZ; cz <= Math.floorDiv((int) c[1] + reach, 16); cz++) {
                     if (seen.add(((long) cx << 32) ^ (cz & 0xFFFFFFFFL))) {
                         out.add(new long[] {cx, cz});
                     }
@@ -85,16 +87,17 @@ class VoidChunkTest {
     }
 
     /**
-     * No chunk stamped void holds a solid block on a column an island of the eight newest types holds. What void
-     * chunks still hold is printed and pinned per sample set: chunks, solid columns and blocks, split into columns
-     * another island holds, plain or of an older type (its own rim between the samples, which the chunk check leaves
-     * to them), and columns no island holds (rock the lattice draws in from the next chunk's corners at x0 + 16 and
-     * z0 + 16). The samples alone, without the look at chunks one of the eight may reach, are printed beside them.
+     * No chunk stamped void holds a solid block on a column of the eight newest types: one an island of theirs holds,
+     * or one on a land bridge with one of them at an end, whoever holds it. What void chunks still hold is printed and
+     * pinned per sample set: chunks, solid columns and blocks, split into columns any other island holds, plain or of
+     * an older type (its own rim between the samples, which the chunk check leaves to them), and columns no island
+     * holds (rock the lattice draws in from the next chunk's corners at x0 + 16 and z0 + 16). The samples alone,
+     * without the look at chunks one of the eight may reach, are printed beside them.
      */
     @Test
     void voidChunksHoldNoTypedColumn() {
         Set<Long> seen = new HashSet<>();
-        int typedHeld = 0;
+        int newerHeld = 0;
         List<String> where = new ArrayList<>();
         List<Integer> pins = new ArrayList<>();
         for (int type : TYPES) {
@@ -118,8 +121,9 @@ class VoidChunkTest {
                 if (!island) {
                     add(now, r);
                     if (r[2] > 0) {
-                        typedHeld += r[2];
-                        where.add(IslandType.name(type) + " chunk " + cx + "," + cz + ": " + r[2] + " columns of the eight");
+                        newerHeld += r[2];
+                        where.add(IslandType.name(type) + " chunk " + cx + "," + cz + ": " + r[2]
+                                + " columns of the eight");
                     }
                 }
             }
@@ -131,9 +135,10 @@ class VoidChunkTest {
             pins.add(now[3]);
             pins.add(now[4]);
         }
-        assertEquals(0, typedHeld, "newer types' columns in void chunks: " + where);
-        // What void chunks still hold, per set in TYPES order: chunks, plain-held columns, columns no island holds.
-        assertEquals(PINNED, pins, "void chunks, plain columns, lattice columns per set");
+        assertEquals(0, newerHeld, "newer types' columns in void chunks: " + where);
+        // What void chunks still hold, per set in TYPES order: chunks, columns held by any other island, columns no
+        // island holds.
+        assertEquals(PINNED, pins, "void chunks, other islands' columns, lattice columns per set");
     }
 
     /**
@@ -165,6 +170,70 @@ class VoidChunkTest {
             }
         }
         assertTrue(island > 10_000, "island chunks " + island);
+    }
+
+    /**
+     * Every land bridge in the test area between an island of the eight and a plain or older one: none of its columns
+     * off both islands' bodies lies in a chunk the chunk check calls void, whichever end the lookup gives the column
+     * to. The columns are found from the bridge itself, by its ends.
+     */
+    @Test
+    void newerBridgesKeepTheirChunks() {
+        int bridges = 0;
+        int columns = 0;
+        int otherEnd = 0;
+        for (int ax = -HALF; ax < HALF; ax++) {
+            for (int az = -HALF; az < HALF; az++) {
+                IslandLayout a = TerrainProbe.layoutOfCell(ax, az);
+                if (a == null || a.archetype < 0) {
+                    continue;
+                }
+                for (int ox = 0; ox <= 4; ox++) {
+                    for (int oz = -4; oz <= 4; oz++) {
+                        if (ox == 0 && oz <= 0) {
+                            continue;
+                        }
+                        IslandLayout b = TerrainProbe.layoutOfCell(ax + ox, az + oz);
+                        if (b == null || b.archetype < 0 || newer(a) == newer(b)
+                                || !com.skylore.islands.worldgen.IslandLayout.isLandBridge(a, b)) {
+                            continue;
+                        }
+                        bridges++;
+                        IslandLayout n = newer(a) ? a : b;
+                        int half = (int) com.skylore.islands.worldgen.IslandLayout.LAND_BRIDGE_HALF_WIDTH + 61;
+                        int minX = Math.min(a.centerX, b.centerX) - half;
+                        int maxX = Math.max(a.centerX, b.centerX) + half;
+                        int minZ = Math.min(a.centerZ, b.centerZ) - half;
+                        int maxZ = Math.max(a.centerZ, b.centerZ) + half;
+                        for (int x = minX; x <= maxX; x++) {
+                            for (int z = minZ; z <= maxZ; z++) {
+                                double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
+                                double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
+                                if (!com.skylore.islands.worldgen.IslandLayout.onLandBridge(wx, wz, a, b)
+                                        || com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(a, x, z,
+                                                wx, wz)
+                                        || com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(b, x, z,
+                                                wx, wz)) {
+                                    continue;
+                                }
+                                IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
+                                if (at == null) {
+                                    continue;
+                                }
+                                columns++;
+                                otherEnd += at.cellX == n.cellX && at.cellZ == n.cellZ ? 0 : 1;
+                                assertTrue(CellularIslandDensityFunction.chunkMightContainIsland(x >> 4, z >> 4),
+                                        "bridge column " + x + "," + z + " of " + IslandType.name(IslandType.of(n))
+                                                + " cell " + n.cellX + "," + n.cellZ + " in a void chunk");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        System.out.println("VOID bridges with one of the eight at one end " + bridges + ", bridge columns " + columns
+                + ", held by the other end " + otherEnd);
+        assertTrue(otherEnd > 0, "bridge columns held by the other end " + otherEnd);
     }
 
     private static final int[] OLDER = {IslandType.SHATTERED, IslandType.SPIRE, IslandType.GEODE, IslandType.FROZEN,
@@ -221,13 +290,18 @@ class VoidChunkTest {
         }
         System.out.println("VOID older: chunks " + chunks + ", let through for a newer island's column " + newer);
         assertTrue(chunks > 10_000, "chunks " + chunks);
+        // Pinned, so the test also fails if the look at the eight is taken out.
+        assertEquals(NEWER_LET_THROUGH, newer, "chunks let through round plain and older islands");
     }
+
+    /** Chunks round the plain and older samples the look lets through, each for a column of one of the eight. */
+    private static final int NEWER_LET_THROUGH = 12;
 
     private static boolean holdsNewer(int cx, int cz) {
         for (int x = cx * 16; x < cx * 16 + 16; x++) {
             for (int z = cz * 16; z < cz * 16 + 16; z++) {
                 IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x, z);
-                if (at != null && (IslandType.NEWER_TYPES >>> IslandType.of(at) & 1) != 0) {
+                if (at != null && (newer(at) || onNewerBridge(at, x, z))) {
                     return true;
                 }
             }
@@ -269,8 +343,9 @@ class VoidChunkTest {
     }
 
     /**
-     * Chunk (cx, cz) as the noise fill lays it: {solid columns, solid blocks, of the solid columns those a typed
-     * island holds, those a plain island holds, those no island holds}.
+     * Chunk (cx, cz) as the noise fill lays it: {solid columns, solid blocks, of the solid columns those of the eight
+     * (held by one of them, or on a land bridge with one of them at an end, whoever holds it), those any other island
+     * holds, those no island holds}.
      */
     private static int[] solidIn(int cx, int cz) {
         int x0 = cx * 16;
@@ -329,10 +404,48 @@ class VoidChunkTest {
                 out[0]++;
                 out[1] += here;
                 IslandLayout at = com.skylore.islands.worldgen.IslandLayout.layoutContaining(x0 + dx, z0 + dz);
-                out[at == null ? 4 : (IslandType.NEWER_TYPES >>> IslandType.of(at) & 1) != 0 ? 2 : 3]++;
+                out[at == null ? 4 : newer(at) || onNewerBridge(at, x0 + dx, z0 + dz) ? 2 : 3]++;
             }
         }
         return out;
+    }
+
+    private static boolean newer(IslandLayout l) {
+        return (IslandType.NEWER_TYPES >>> IslandType.of(l) & 1) != 0;
+    }
+
+    /**
+     * True when column (x, z), held by {@code owner}, lies off the owner's body on a land bridge with one of the eight
+     * at an end: worked out here from the bridges themselves, by their ends, not by who holds the column.
+     */
+    static boolean onNewerBridge(IslandLayout owner, int x, int z) {
+        double wx = x + com.skylore.islands.worldgen.IslandLayout.warpOffsetX(x, z);
+        double wz = z + com.skylore.islands.worldgen.IslandLayout.warpOffsetZ(x, z);
+        if (com.skylore.islands.worldgen.IslandLayout.columnOnIslandOrExtra(owner, x, z, wx, wz)) {
+            return false;
+        }
+        int cell = SkyloreConfig.cellSize();
+        int cx = Math.floorDiv((int) wx, cell);
+        int cz = Math.floorDiv((int) wz, cell);
+        for (int ax = cx - 2; ax <= cx + 2; ax++) {
+            for (int az = cz - 2; az <= cz + 2; az++) {
+                IslandLayout a = TerrainProbe.layoutOfCell(ax, az);
+                if (a == null) {
+                    continue;
+                }
+                for (int bx = ax - 4; bx <= ax + 4; bx++) {
+                    for (int bz = az - 4; bz <= az + 4; bz++) {
+                        IslandLayout b = TerrainProbe.layoutOfCell(bx, bz);
+                        if (b != null && (newer(a) || newer(b))
+                                && com.skylore.islands.worldgen.IslandLayout.isLandBridge(a, b)
+                                && com.skylore.islands.worldgen.IslandLayout.onLandBridge(wx, wz, a, b)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static double lerp(double t, double a, double b) {

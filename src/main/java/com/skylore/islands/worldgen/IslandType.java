@@ -510,8 +510,10 @@ public final class IslandType {
                 || radius >= MIN_RADIUS_ARCHWAY && radius <= MAX_RADIUS_ARCHWAY
                         && passes(h4, 0, SkyloreConfig.archwayChance())
                 || radius >= MIN_RADIUS_CENOTE && passes(h4, 16, SkyloreConfig.cenoteChance())
-                || radius >= MIN_RADIUS_PADDY && radius <= MAX_RADIUS_PADDY && passes(h4, 32, SkyloreConfig.paddyChance())
-                || radius >= MIN_RADIUS_ATOLL && radius <= MAX_RADIUS_ATOLL && passes(h4, 48, SkyloreConfig.atollChance())
+                || radius >= MIN_RADIUS_PADDY && radius <= MAX_RADIUS_PADDY
+                        && passes(h4, 32, SkyloreConfig.paddyChance())
+                || radius >= MIN_RADIUS_ATOLL && radius <= MAX_RADIUS_ATOLL
+                        && passes(h4, 48, SkyloreConfig.atollChance())
                 || radius >= MIN_RADIUS_CHAINED && radius <= MAX_RADIUS_CHAINED
                         && passes(h5, 0, SkyloreConfig.chainedChance());
     }
