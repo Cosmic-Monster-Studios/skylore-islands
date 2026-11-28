@@ -757,8 +757,15 @@ class IslandTypeTest {
         // Other mods' fluid pools are listed by their path, beside springs and geodes; an unrelated feature is not.
         assertTrue(IslandType.listedOffBody(
                 net.minecraft.resources.ResourceLocation.parse("fisharecool:surface_mining_pool")));
-        assertFalse(IslandType.listedOffBody(
-                net.minecraft.resources.ResourceLocation.parse("minecraft:patch_waterlily")));
+        // Other mods' lakes too, but not a lake biome's plants.
+        for (String id : new String[] {"biomeswevegone:crag_lake", "biomesoplenty:lake_water",
+                "biomesoplenty:lake_water_marsh", "geophilic:desert/lava_lakes"}) {
+            assertTrue(IslandType.listedOffBody(net.minecraft.resources.ResourceLocation.parse(id)), id);
+        }
+        for (String id : new String[] {"biomeswevegone:crag_lake_vegetation", "biomeswevegone:cold_lake_vegetation",
+                "minecraft:patch_waterlily"}) {
+            assertFalse(IslandType.listedOffBody(net.minecraft.resources.ResourceLocation.parse(id)), id);
+        }
     }
 
     /**

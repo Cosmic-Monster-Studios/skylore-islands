@@ -945,13 +945,15 @@ class GeodeIslandTest {
                 // Any spring, other mods' too.
                 "biomesoplenty:spring_lava_nether", "somemod:hot_spring_water",
                 // Any geode, other mods' too.
-                "spectrum:topaz_geode", "spectrum:citrine_geode"};
+                "spectrum:topaz_geode", "spectrum:citrine_geode",
+                // Any lake, other mods' too.
+                "minecraft:lake_water", "biomeswevegone:crag_lake"};
         for (String id : skipped) {
             ResourceLocation rl = ResourceLocation.parse(id);
             assertTrue(IslandType.listedOffBody(rl), id);
         }
-        for (String id : new String[] {"minecraft:ore_diamond", "minecraft:trees_plains", "minecraft:lake_water",
-                "spectrum:topaz_ore", "minecraft:ice_spike"}) {
+        for (String id : new String[] {"minecraft:ore_diamond", "minecraft:trees_plains",
+                "biomeswevegone:crag_lake_vegetation", "spectrum:topaz_ore", "minecraft:ice_spike"}) {
             assertFalse(IslandType.listedOffBody(ResourceLocation.parse(id)), id);
         }
         assertFalse(IslandType.listedOffBody(null));

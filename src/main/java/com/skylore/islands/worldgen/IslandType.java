@@ -179,9 +179,10 @@ public final class IslandType {
      * Placed features kept off shattered, geode, capsized, honeycomb, fossil, cascade, mesa, toadstool, stormcap,
      * archway, cenote, paddy, atoll and chained bodies: springs and lava lakes would pour into cracks, chambers, tunnels,
      * canyons, gaps, pits, terraces and holes or run off a slope, cliff or thin cap, and a vanilla geode would hollow the
-     * shell. Besides these, any placed feature whose path names a spring, a geode or a pool (other mods' included, such
-     * as Spectrum's topaz geode and fisharecool's surface mining pool, whose fluid would sit on a terrace, in a lagoon
-     * or where a type's own decoration then cannot place) is kept off too.
+     * shell. Besides these, any placed feature whose path names a spring, a geode, a pool or a lake (other mods'
+     * included, such as Spectrum's topaz geode, fisharecool's surface mining pool and Biomes We've Gone's crag lake,
+     * whose fluid would sit on a terrace, in a lagoon, run off a bank or a thin cap, or fill where a type's own
+     * decoration then cannot place) is kept off too, but not a lake's plants (a path ending in "_vegetation").
      */
     private static final java.util.Set<String> OFF_BROKEN_BODY = java.util.Set.of(
             "minecraft:spring_water",
@@ -270,14 +271,18 @@ public final class IslandType {
         slot.layouts = layouts;
     }
 
-    /** Whether the placed feature with this id is one ever kept off a typed body; null (unregistered) never is. */
+    /**
+     * Whether the placed feature with this id is one ever kept off a typed body: one of {@link #OFF_BROKEN_BODY}, or
+     * any whose path names a spring, a geode, a pool or a lake, but not a path ending in "_vegetation" (a lake biome's
+     * plants, such as Biomes We've Gone's crag lake vegetation, keep growing). Null (unregistered) never is.
+     */
     public static boolean listedOffBody(net.minecraft.resources.ResourceLocation id) {
         if (id == null) {
             return false;
         }
         String path = id.getPath();
         return OFF_BROKEN_BODY.contains(id.toString()) || path.contains("spring") || path.contains("geode")
-                || path.contains("pool");
+                || path.contains("pool") || path.contains("lake") && !path.endsWith("_vegetation");
     }
 
     /** Bit {@code 1 << type} for each type {@link #keepsListedFeaturesOff}. */
