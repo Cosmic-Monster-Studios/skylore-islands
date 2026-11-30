@@ -37,5 +37,6 @@
   "cutscene.skylore_islands.arrival.28": "¡Los sensores siguen marcando vacío!",
   "cutscene.skylore_islands.arrival.29": "¡Arriba! ¡Arriba!",
   "cutscene.skylore_islands.arrival.30": "IMPACTO INMINENTE.",
-  "cutscene.skylore_islands.arrival.31": "¡Agarraos! Vamos a chocar con la is—"
+  "cutscene.skylore_islands.arrival.31": "¡Agarraos! Vamos a chocar con la is—",
+  "message.skylore_islands.crash": "Baliza de socorro: %s se ha estrellado en Atmos."
 }

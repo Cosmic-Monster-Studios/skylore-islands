@@ -87,7 +87,7 @@ public class OceanBowlContinentalnessDensityFunction implements DensityFunction.
     }
 
     /** Rare regular Overworld islands take the mushroom fields climate, which land never reaches otherwise. */
-    private static boolean isMushroomIsland(CellularIslandDensityFunction.IslandLayout layout) {
+    public static boolean isMushroomIsland(CellularIslandDensityFunction.IslandLayout layout) {
         int chance = SkyloreConfig.mushroomIslandChance();
         if (chance <= 0 || layout.mega || CellularIslandDensityFunction.usingNetherLayout()
                 || com.skylore.islands.worldgen.IslandLayout.isBowlArchetype(layout.archetype)

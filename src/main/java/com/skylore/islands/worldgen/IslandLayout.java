@@ -70,9 +70,24 @@ public final class IslandLayout {
     }
 
     public static CellularIslandDensityFunction.IslandLayout layoutForCell(int cx, int cz, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
+        return layoutForCell(layoutCache(cellSize, minAlt, maxAlt, minRad, maxRad), cx, cz, cellSize, minAlt, maxAlt, minRad, maxRad);
+    }
+
+    /**
+     * The calling thread's layout cache, validated for these inputs. A loop over cells fetches it once and passes it
+     * to {@link #layoutForCell(LongKeyedCache, int, int, int, int, int, int, int)}: every thread-local lookup and
+     * stamp hash saved here is paid per column during noise fill.
+     */
+    static LongKeyedCache<CellularIslandDensityFunction.IslandLayout> layoutCache(int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
         LongKeyedCache<CellularIslandDensityFunction.IslandLayout> cache = LAYOUT_CACHE.get();
         cache.validate(LongKeyedCache.stamp(CellularIslandDensityFunction.worldSeed(), CellularIslandDensityFunction.layoutSalt(),
                 cellSize, minAlt, maxAlt, minRad, maxRad, SkyloreConfig.islandDensity()));
+        return cache;
+    }
+
+    /** {@link #layoutForCell} in a cache from {@link #layoutCache} for the same inputs, on the same thread. */
+    static CellularIslandDensityFunction.IslandLayout layoutForCell(LongKeyedCache<CellularIslandDensityFunction.IslandLayout> cache,
+            int cx, int cz, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
         long key = ((long) cx << 32) ^ (cz & 0xFFFFFFFFL);
         CellularIslandDensityFunction.IslandLayout cached = cache.get(key);
         if (cached != null) {
@@ -94,8 +109,44 @@ public final class IslandLayout {
 
         CellularIslandDensityFunction.IslandLayout layout = new CellularIslandDensityFunction.IslandLayout(cx, cz, cx * cellSize + offset[0], cz * cellSize + offset[1],
                 altitude, baseRadius, archetype, isMega, cellHash);
+        // A rooted island sitting too high for its tree comes down; every other island keeps its altitude.
+        int capped = IslandType.rootedAltitude(layout, minAlt);
+        if (capped != altitude) {
+            layout = new CellularIslandDensityFunction.IslandLayout(cx, cz, layout.centerX, layout.centerZ, capped,
+                    baseRadius, archetype, isMega, cellHash);
+        }
         cache.put(key, layout);
         return layout;
+    }
+
+    /**
+     * The island in cell (cx, cz) by its outline alone, altitude left at 0, or null: what {@link #layoutForCell} builds
+     * before the altitude, never cached. For deciding a layout's altitude from its neighbours' outlines without asking
+     * for their layouts, whose altitudes may be being decided further up.
+     */
+    static CellularIslandDensityFunction.IslandLayout outlineForCell(int cx, int cz, int cellSize, int minRad, int maxRad) {
+        long cellHash = hashCoordinates(cx, cz, placementSalt());
+        if (!doesCellHaveIsland(cx, cz, cellHash)) {
+            return null;
+        }
+        int archetype = getArchetype(cellHash);
+        boolean isMega = isMegaIsland(cellHash);
+        int baseRadius = getBaseRadius(cellHash, minRad, maxRad, archetype, isMega);
+        int[] offset = pairAwareOffset(cx, cz, cellHash, cellSize, baseRadius);
+        return new CellularIslandDensityFunction.IslandLayout(cx, cz, cx * cellSize + offset[0], cz * cellSize + offset[1],
+                0, baseRadius, archetype, isMega, cellHash);
+    }
+
+    /** True when the layout's skip radius reaches within FAR_CELL_PAD of the cell, as {@link #farLayoutsForCell} asks. */
+    static boolean reachesCell(CellularIslandDensityFunction.IslandLayout layout, int cellX, int cellZ, int cellSize) {
+        double minX = (double) cellX * cellSize - FAR_CELL_PAD;
+        double minZ = (double) cellZ * cellSize - FAR_CELL_PAD;
+        double maxX = (double) (cellX + 1) * cellSize + FAR_CELL_PAD;
+        double maxZ = (double) (cellZ + 1) * cellSize + FAR_CELL_PAD;
+        double dx = layout.centerX - Math.max(minX, Math.min(maxX, layout.centerX));
+        double dz = layout.centerZ - Math.max(minZ, Math.min(maxZ, layout.centerZ));
+        double reach = layoutSkipRadius(layout);
+        return dx * dx + dz * dz <= reach * reach;
     }
 
     public static boolean doesCellHaveIsland(int cx, int cz, long cellHash) {
@@ -316,7 +367,7 @@ public final class IslandLayout {
         int n = nearbyLayoutsForColumn(x, z, cellX, cellZ, cellSize, minAlt, maxAlt, minRad, maxRad);
         CellularIslandDensityFunction.IslandLayout[] nearby = NEARBY_LAYOUTS.get();
         for (int i = 0; i < n; i++) {
-            if (columnOnIslandOrExtra(nearby[i], wx, wz)) {
+            if (columnOnIslandOrExtra(nearby[i], x, z, wx, wz)) {
                 rememberFootprint(x, z, true);
                 return nearby[i];
             }
@@ -424,6 +475,20 @@ public final class IslandLayout {
         return layout != null && layout.archetype == 4;
     }
 
+    /**
+     * Top of the Y band an island's columns can reach: Y_PAD_ABOVE over the altitude, a spire's top, or the top of a
+     * rooted island's tree.
+     */
+    static int padTopY(CellularIslandDensityFunction.IslandLayout layout) {
+        int top = layout.altitude + Y_PAD_ABOVE;
+        int type = IslandType.of(layout);
+        if (type == IslandType.NONE) {
+            return top;
+        }
+        return type == IslandType.SPIRE ? Math.max(top, SpireIsland.reachTopY(layout))
+                : type == IslandType.ROOTED ? Math.max(top, RootedIsland.bandTopY(layout)) : top;
+    }
+
     /** Inclusive block Y-band covering sampled island columns in this chunk, or null. */
     public static int[] sampleIslandYBand(int chunkX, int chunkZ) {
         int x0 = chunkX << 4;
@@ -437,20 +502,104 @@ public final class IslandLayout {
                     continue;
                 }
                 minY = Math.min(minY, layout.altitude - Y_PAD_BELOW);
-                maxY = Math.max(maxY, layout.altitude + Y_PAD_ABOVE);
+                maxY = Math.max(maxY, padTopY(layout));
             }
         }
         CellularIslandDensityFunction.IslandLayout corner = layoutContaining(x0 + 15, z0 + 15);
         if (corner != null) {
             minY = Math.min(minY, corner.altitude - Y_PAD_BELOW);
-            maxY = Math.max(maxY, corner.altitude + Y_PAD_ABOVE);
+            maxY = Math.max(maxY, padTopY(corner));
         }
         if (minY == Integer.MAX_VALUE) {
             CellularIslandDensityFunction.IslandLayout islet = isletLayoutNearChunk(chunkX, chunkZ);
             if (islet == null) {
-                return null;
+                return heldBand(chunkX, chunkZ);
             }
             return new int[]{islet.altitude - Y_PAD_BELOW, islet.altitude + Y_PAD_ABOVE};
+        }
+        return new int[]{minY, maxY};
+    }
+
+    /** The last chunk {@link #heldLayouts} answered on this thread: its key and the islands holding its columns. */
+    private static final class Held {
+        long key = Long.MIN_VALUE;
+        CellularIslandDensityFunction.IslandLayout[] layouts = NO_LAYOUTS;
+    }
+
+    private static final ThreadLocal<Held> HELD = ThreadLocal.withInitial(Held::new);
+
+    /**
+     * For a chunk the samples and the islet test miss: every island that holds one of its columns, when one of them is
+     * of the eight newest types (mesa to chained) or a column lies on a land bridge with one of them at an end, whoever
+     * holds it; empty otherwise. Those islands' rims, lips, satellites and bridges
+     * can hold columns between the samples, so where one of them may reach the chunk
+     * ({@link TypedReach#mayHoldNewerColumn}) all 256 columns are looked up once; anywhere else the answer is empty for
+     * a thread-local read and a compare, and plain islands and the older types are judged by the samples alone. The
+     * last chunk's answer is kept, so the chunk check and the stamp after it pay for one look between them.
+     */
+    static CellularIslandDensityFunction.IslandLayout[] heldLayouts(int chunkX, int chunkZ) {
+        if (!TypedReach.mayHoldNewerColumn(chunkX, chunkZ)) {
+            return NO_LAYOUTS;
+        }
+        long key = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt()
+                ^ packedXZ(chunkX, chunkZ) ^ SkyloreConfig.generation() * 0x9E3779B97F4A7C15L;
+        Held slot = HELD.get();
+        if (slot.key == key) {
+            return slot.layouts;
+        }
+        int x0 = chunkX << 4;
+        int z0 = chunkZ << 4;
+        CellularIslandDensityFunction.IslandLayout[] found = NO_LAYOUTS;
+        boolean newer = false;
+        // Most cells hold no such bridge, and then no column is asked about one.
+        boolean bridges = TypedReach.newerBridgesNear(chunkX, chunkZ);
+        for (int dx = 0; dx < 16; dx++) {
+            for (int dz = 0; dz < 16; dz++) {
+                CellularIslandDensityFunction.IslandLayout l = layoutContaining(x0 + dx, z0 + dz);
+                if (l == null) {
+                    continue;
+                }
+                if (!java.util.Arrays.asList(found).contains(l)) {
+                    found = java.util.Arrays.copyOf(found, found.length + 1);
+                    found[found.length - 1] = l;
+                    newer |= IslandType.isNewer(l);
+                }
+                if (!newer && bridges) {
+                    newer = onNewerBridge(chunkX, chunkZ, l, x0 + dx, z0 + dz);
+                }
+            }
+        }
+        if (!newer) {
+            found = NO_LAYOUTS;
+        }
+        slot.layouts = found;
+        slot.key = key;
+        return found;
+    }
+
+    /**
+     * True when column (x, z), held by {@code owner}, lies off the owner's body, satellites and islets on a land bridge
+     * with an island of the eight newest types at an end: the lookup gives a bridge column to whichever end it meets
+     * first, which may be the plain or older one.
+     */
+    private static boolean onNewerBridge(int chunkX, int chunkZ, CellularIslandDensityFunction.IslandLayout owner,
+            int x, int z) {
+        double wx = x + warpOffsetX(x, z);
+        double wz = z + warpOffsetZ(x, z);
+        return !columnOnIslandOrExtra(owner, x, z, wx, wz) && TypedReach.onNewerBridge(chunkX, chunkZ, wx, wz);
+    }
+
+    /** The joined Y band of the islands {@link #heldLayouts} finds for the chunk, or null when it finds none. */
+    static int[] heldBand(int chunkX, int chunkZ) {
+        CellularIslandDensityFunction.IslandLayout[] held = heldLayouts(chunkX, chunkZ);
+        if (held.length == 0) {
+            return null;
+        }
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        for (CellularIslandDensityFunction.IslandLayout l : held) {
+            minY = Math.min(minY, l.altitude - Y_PAD_BELOW);
+            maxY = Math.max(maxY, padTopY(l));
         }
         return new int[]{minY, maxY};
     }
@@ -473,7 +622,10 @@ public final class IslandLayout {
             return cache[1] != 0L;
         }
         boolean aabb = chunkAabbMightContainIsland(chunkX, chunkZ);
-        boolean inside = aabb && (chunkHasSampledIslandColumn(chunkX, chunkZ) || isletLayoutNearChunk(chunkX, chunkZ) != null);
+        // Last, a chunk an island of the eight newest types may reach is looked at column by column: its rim or a
+        // bridge can pass between the samples. That look only ever turns a void answer into an island one.
+        boolean inside = aabb && (chunkHasSampledIslandColumn(chunkX, chunkZ)
+                || isletLayoutNearChunk(chunkX, chunkZ) != null || heldLayouts(chunkX, chunkZ).length > 0);
         cache[0] = key;
         cache[1] = inside ? 1L : 0L;
         return inside;
@@ -584,11 +736,27 @@ public final class IslandLayout {
     }
 
     public static double warpOffsetX(int x, int z) {
-        return FastNoise.noise2D(x * 0.008, z * 0.008, 101) * 45.0 + FastNoise.noise2D(x * 0.03, z * 0.03, 102) * 14.0;
+        return broadWarpOffsetX(x, z) + FastNoise.noise2D(x * 0.03, z * 0.03, 102) * FINE_WARP;
     }
 
     public static double warpOffsetZ(int x, int z) {
-        return FastNoise.noise2D((x + 600) * 0.008, (z + 600) * 0.008, 103) * 45.0 + FastNoise.noise2D((x + 600) * 0.03, (z + 600) * 0.03, 104) * 14.0;
+        return broadWarpOffsetZ(x, z) + FastNoise.noise2D((x + 600) * 0.03, (z + 600) * 0.03, 104) * FINE_WARP;
+    }
+
+    /** Amplitude of the warp's fine part, which on its own can fold the plane; the broad part hardly ever does. */
+    public static final double FINE_WARP = 14.0;
+
+    /** Amplitude of the warp's broad part. */
+    public static final double BROAD_WARP = 45.0;
+
+    /** The broad, slow part of {@link #warpOffsetX}. */
+    public static double broadWarpOffsetX(int x, int z) {
+        return FastNoise.noise2D(x * 0.008, z * 0.008, 101) * BROAD_WARP;
+    }
+
+    /** The broad, slow part of {@link #warpOffsetZ}. */
+    public static double broadWarpOffsetZ(int x, int z) {
+        return FastNoise.noise2D((x + 600) * 0.008, (z + 600) * 0.008, 103) * BROAD_WARP;
     }
 
     /**
@@ -629,7 +797,8 @@ public final class IslandLayout {
 
     public static int nearbyLayoutsForColumn(int x, int z, int cellX, int cellZ,
             int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
-        long key = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt() ^ packedXZ(x, z);
+        long key = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt() ^ packedXZ(x, z)
+                ^ SkyloreConfig.generation() * 0x9E3779B97F4A7C15L;
         long[] meta = NEARBY_META.get();
         if (meta[0] == key) {
             return (int) meta[1];
@@ -658,10 +827,11 @@ public final class IslandLayout {
 
     private static int collectNearbyLayouts(CellularIslandDensityFunction.IslandLayout[] dest, CellularIslandDensityFunction.IslandLayout[] far,
             int cellX, int cellZ, int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
+        LongKeyedCache<CellularIslandDensityFunction.IslandLayout> cache = layoutCache(cellSize, minAlt, maxAlt, minRad, maxRad);
         int n = 0;
         for (int ox = -1; ox <= 1; ox++) {
             for (int oz = -1; oz <= 1; oz++) {
-                CellularIslandDensityFunction.IslandLayout layout = layoutForCell(cellX + ox, cellZ + oz, cellSize, minAlt, maxAlt, minRad, maxRad);
+                CellularIslandDensityFunction.IslandLayout layout = layoutForCell(cache, cellX + ox, cellZ + oz, cellSize, minAlt, maxAlt, minRad, maxRad);
                 if (layout != null) {
                     dest[n++] = layout;
                 }
@@ -679,7 +849,8 @@ public final class IslandLayout {
     public static CellularIslandDensityFunction.IslandLayout[] farLayoutsForCell(int cellX, int cellZ,
             int cellSize, int minAlt, int maxAlt, int minRad, int maxRad) {
         FarSlot slot = FAR_SLOT.get();
-        long slotKey = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt() ^ packedXZ(cellX, cellZ);
+        long slotKey = CellularIslandDensityFunction.worldSeed() ^ CellularIslandDensityFunction.layoutSalt() ^ packedXZ(cellX, cellZ)
+                ^ SkyloreConfig.generation() * 0x9E3779B97F4A7C15L;
         int density = SkyloreConfig.islandDensity();
         if (slot.key == slotKey && slot.matches(cellSize, minAlt, maxAlt, minRad, maxRad, density)) {
             return slot.layouts;
@@ -740,6 +911,25 @@ public final class IslandLayout {
         return 1 + (int) Math.floor((spill + skip + FAR_CELL_PAD) / cellSize);
     }
 
+    /**
+     * True when block column (x, z), warped to (wx, wz), is on the island: its body, satellites, islets, or a rim
+     * waterfall's ledge (which holds the waterfall's lip and catch pool). The ledge comes from the layout's feature
+     * sites, so this builds them if needed: feature site builds use {@link #columnOnIslandOrExtra(
+     * CellularIslandDensityFunction.IslandLayout, double, double)} instead.
+     */
+    public static boolean columnOnIslandOrExtra(CellularIslandDensityFunction.IslandLayout layout, int x, int z, double wx, double wz) {
+        if (columnOnIslandOrExtra(layout, wx, wz)) {
+            return true;
+        }
+        double dx = wx - layout.centerX;
+        double dz = wz - layout.centerZ;
+        return IslandFeatures.onWaterfallLedge(layout, x, z, dx * dx + dz * dz);
+    }
+
+    /**
+     * The island's body, satellites and islets at warped point (wx, wz), without feature bodies (waterfall ledges):
+     * reads nothing but the layout, so it is safe while feature sites are being built.
+     */
     public static boolean columnOnIslandOrExtra(CellularIslandDensityFunction.IslandLayout layout, double wx, double wz) {
         double dx = wx - layout.centerX;
         double dz = wz - layout.centerZ;
@@ -994,7 +1184,7 @@ public final class IslandLayout {
         }
         boolean on = false;
         for (int i = 0; i < nearbyCount; i++) {
-            if (columnOnIslandOrExtra(nearby[i], wx, wz)) {
+            if (columnOnIslandOrExtra(nearby[i], x, z, wx, wz)) {
                 on = true;
                 break;
             }

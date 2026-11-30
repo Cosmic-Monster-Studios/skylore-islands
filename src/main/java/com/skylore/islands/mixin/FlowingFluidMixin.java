@@ -1,10 +1,12 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.FallWorks;
+import com.skylore.islands.worldgen.IslandFeatures;
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.ChunkOccupancy;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.ServerLevelAccessor;
@@ -18,8 +20,12 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Water must stay on islands. Flow into empty sky and long cliff sheets
- * cause huge fluid-tick lag. Short on-island waterfalls are still allowed.
+ * Fluids must stay on islands. Flow into empty sky and long cliff sheets
+ * cause huge fluid-tick lag. Short on-island waterfalls are still allowed, and so are the rim waterfalls'
+ * lip columns (falling onto their catch pool on a ledge, which counts as island) and a cascade's or an atoll's fall
+ * columns (down its face into the pool on its shelf or ledge). Every flowing fluid is held,
+ * modded ones too (Biomes O' Plenty's blood springs pour off Nether islands otherwise); only the islands' own
+ * waterfall fluid (water, lava on the Nether layout) may use the waterfall's lip columns.
  */
 @Mixin(FlowingFluid.class)
 public abstract class FlowingFluidMixin {
@@ -33,7 +39,7 @@ public abstract class FlowingFluidMixin {
             FluidState fluidState,
             CallbackInfo ci
     ) {
-        if (!fluidState.is(FluidTags.WATER) && !fluidState.is(FluidTags.LAVA)) {
+        if (!IslandScope.isIslandLevel(level)) {
             return;
         }
         bindLayout(level);
@@ -41,16 +47,22 @@ public abstract class FlowingFluidMixin {
             ci.cancel();
             return;
         }
+        // A rim waterfall's lip columns, over its catch pool, and a cascade's or an atoll's fall columns, over its
+        // pool, are the only places water may fall into open air. Both types keep every Skylore feature off, so neither
+        // has a rim waterfall of its own; their check comes last and costs other islands one type switch.
         if (direction == Direction.DOWN && blockState.isAir()
                 && !CellularIslandDensityFunction.isInsideWaterBasin(pos.getX(), pos.getY(), pos.getZ())
-                && !hasSupportWithin(level, pos, 3, fluidState)) {
+                && !hasSupportWithin(level, pos, 3, fluidState)
+                && !(fluidState.getType().isSame(CellularIslandDensityFunction.basinFluid().getFluidState().getType())
+                        && (IslandFeatures.isWaterfallBlock(pos.getX(), pos.getY(), pos.getZ())
+                                || FallWorks.isFallBlock(pos.getX(), pos.getY(), pos.getZ())))) {
             ci.cancel();
         }
     }
 
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
     private void skylore$clearVoidWater(Level level, BlockPos pos, FluidState state, CallbackInfo ci) {
-        if (!state.is(FluidTags.WATER) && !state.is(FluidTags.LAVA)) {
+        if (state.isEmpty() || !IslandScope.isIslandLevel(level)) {
             return;
         }
         CellularIslandDensityFunction.bindFromLevel(level);
@@ -86,7 +98,8 @@ public abstract class FlowingFluidMixin {
             if (below.isSolid()) {
                 return true;
             }
-            if (!below.isAir() && below.getFluidState().is(fluidState.getType())) {
+            // isSame, not is: the spreading state is flowing, a still pool below is the source fluid.
+            if (!below.isAir() && below.getFluidState().getType().isSame(fluidState.getType())) {
                 return true;
             }
         }

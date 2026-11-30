@@ -1,7 +1,9 @@
 package com.skylore.islands.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.skylore.islands.feature.IslandDecorFeature;
 import com.skylore.islands.worldgen.ChunkGenColumnCache;
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -11,7 +13,8 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * Fills sky ocean basins and crater lakes with water source blocks with per-block precision.
+ * Fills sky ocean basins and crater lakes with water source blocks with per-block precision, and lays river
+ * spills (flowing and falling water, see IslandFeatures).
  * Runs for every block of every filled chunk, so it is one cache lookup and no allocation.
  */
 @Mixin(NoiseChunk.class)
@@ -23,16 +26,34 @@ public abstract class NoiseChunkMixin {
 
     @ModifyReturnValue(method = "getInterpolatedState", at = @At("RETURN"))
     private BlockState skylore$fillWaterBasins(BlockState original) {
-        if (original != null && !original.isAir()) {
+        if (original != null && !original.isAir() || !IslandScope.active()) {
             return original;
         }
-        switch (ChunkGenColumnCache.basinFill(this.blockX(), this.blockY(), this.blockZ())) {
+        int fill = ChunkGenColumnCache.noiseFill(this.blockX(), this.blockY(), this.blockZ());
+        switch (fill) {
             case ChunkGenColumnCache.FILL_FLOOR:
-                return CellularIslandDensityFunction.usingNetherLayout()
-                        ? Blocks.NETHERRACK.defaultBlockState()
-                        : Blocks.STONE.defaultBlockState();
+            case ChunkGenColumnCache.FILL_FLOOR_ROCKY:
+            case ChunkGenColumnCache.FILL_FLOOR_VOLCANO:
+                if (CellularIslandDensityFunction.usingNetherLayout()) {
+                    return Blocks.NETHERRACK.defaultBlockState();
+                }
+                // A waterfall's cliff face: mixed rock, so it doesn't read as a uniform stone band.
+                if (fill == ChunkGenColumnCache.FILL_FLOOR_ROCKY) {
+                    return IslandDecorFeature.cliffRock(this.blockX(), this.blockY(), this.blockZ());
+                }
+                // A volcano's crater floor is basalt.
+                return fill == ChunkGenColumnCache.FILL_FLOOR_VOLCANO
+                        ? Blocks.BASALT.defaultBlockState() : Blocks.STONE.defaultBlockState();
             case ChunkGenColumnCache.FILL_FLUID:
                 return CellularIslandDensityFunction.basinFluid();
+            case ChunkGenColumnCache.FILL_LAVA:
+                return Blocks.LAVA.defaultBlockState();
+            case ChunkGenColumnCache.FILL_SPILL:
+                return CellularIslandDensityFunction.basinSpill();
+            case ChunkGenColumnCache.FILL_FALL:
+                return CellularIslandDensityFunction.basinFall();
+            case ChunkGenColumnCache.FILL_AIR:
+                return Blocks.AIR.defaultBlockState();
             default:
                 return original;
         }

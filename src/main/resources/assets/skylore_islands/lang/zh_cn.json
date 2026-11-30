@@ -37,5 +37,6 @@
   "cutscene.skylore_islands.arrival.28": "传感器还显示是真空！",
   "cutscene.skylore_islands.arrival.29": "拉起来！拉起来！",
   "cutscene.skylore_islands.arrival.30": "即将撞击。",
-  "cutscene.skylore_islands.arrival.31": "抱紧！我们要撞上那座——"
+  "cutscene.skylore_islands.arrival.31": "抱紧！我们要撞上那座——",
+  "message.skylore_islands.crash": "求救信标：%s 坠毁在 Atmos 上了。"
 }

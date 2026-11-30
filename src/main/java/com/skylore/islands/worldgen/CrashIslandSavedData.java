@@ -20,12 +20,15 @@ public class CrashIslandSavedData extends SavedData {
 
     private static final int VERSION = 3;
 
+    /** Where the old spiral hand-out had got to. No longer used; kept so older saves round-trip. */
     private int nextSpawnSeq;
     private final Map<UUID, Long> playerCells = new HashMap<>();
     private final Map<Long, UUID> claimedCells = new HashMap<>();
     private final Set<Long> builtCells = new HashSet<>();
     private final Map<Long, BlockPos> sites = new HashMap<>();
     private final Set<UUID> sawCutscene = new HashSet<>();
+    /** Players owed the title cutscene: kept until they have seen it through, so offline players get it at login. */
+    private final Set<UUID> pendingTitle = new HashSet<>();
     /** Sites chosen for a crash that hasn't happened yet: the arrival cutscene blasts the crater on impact. */
     private final Set<Long> unbuilt = new HashSet<>();
 
@@ -68,6 +71,9 @@ public class CrashIslandSavedData extends SavedData {
         for (Tag uuid : saw) {
             data.sawCutscene.add(NbtUtils.loadUUID(uuid));
         }
+        for (Tag uuid : tag.getList("pendingTitle", Tag.TAG_INT_ARRAY)) {
+            data.pendingTitle.add(NbtUtils.loadUUID(uuid));
+        }
         return data;
     }
 
@@ -107,6 +113,11 @@ public class CrashIslandSavedData extends SavedData {
             saw.add(NbtUtils.createUUID(uuid));
         }
         tag.put("sawCutscene", saw);
+        ListTag titles = new ListTag();
+        for (UUID uuid : pendingTitle) {
+            titles.add(NbtUtils.createUUID(uuid));
+        }
+        tag.put("pendingTitle", titles);
         tag.putLongArray("unbuilt", unbuilt.stream().mapToLong(Long::longValue).toArray());
         return tag;
     }
@@ -188,17 +199,29 @@ public class CrashIslandSavedData extends SavedData {
         }
     }
 
+    /** Queues the title cutscene for a player; false if it was already queued. */
+    public boolean queueTitle(UUID uuid) {
+        boolean added = pendingTitle.add(uuid);
+        if (added) {
+            setDirty();
+        }
+        return added;
+    }
+
+    public boolean titlePending(UUID uuid) {
+        return pendingTitle.contains(uuid);
+    }
+
+    public void clearTitle(UUID uuid) {
+        if (pendingTitle.remove(uuid)) {
+            setDirty();
+        }
+    }
+
     /** Stand position of a player's built crash site, or null. */
     public BlockPos standOf(UUID uuid) {
         Long key = playerCells.get(uuid);
         return key != null && builtCells.contains(key) ? sites.get(key) : null;
-    }
-
-    public int takeNextSeq() {
-        int seq = nextSpawnSeq;
-        nextSpawnSeq++;
-        setDirty();
-        return seq;
     }
 
     public static long pack(int cellX, int cellZ) {

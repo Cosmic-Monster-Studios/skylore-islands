@@ -42,6 +42,11 @@ neoForge {
             sourceSet sourceSets.main
         }
     }
+
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
+    }
 }
 
 sourceSets.main.resources { srcDir 'src/generated/resources' }
@@ -56,6 +61,8 @@ repositories {
 
 dependencies {
     // Standard NeoForge dependencies provided by ModDevGradle
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
@@ -90,4 +97,29 @@ tasks.named('jar') {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
+
+// ModDevGradle only wires the stock `test` task to Minecraft, so benchTest reuses it with the bench tag flipped.
+def runningBench = gradle.startParameter.taskNames.any { it == 'benchTest' || it.endsWith(':benchTest') }
+
+tasks.named('test') {
+    useJUnitPlatform {
+        if (runningBench) {
+            includeTags 'bench'
+        } else {
+            excludeTags 'bench'
+        }
+    }
+    maxHeapSize = '2G'
+    if (runningBench) {
+        testLogging {
+            showStandardStreams = true
+        }
+    }
+}
+
+tasks.register('benchTest') {
+    group = 'verification'
+    description = 'Runs the terrain benchmarks tagged bench.'
+    dependsOn tasks.named('test')
 }

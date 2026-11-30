@@ -14,6 +14,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.material.Fluids;
 
 public class CellularIslandDensityFunction implements DensityFunction.SimpleFunction {
 
@@ -55,6 +56,15 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         return LAYOUT_SALT.get()[0];
     }
 
+    /**
+     * The calling thread's salt cell: element 0 is what {@link #layoutSalt} answers on this thread, now and after any
+     * later {@link #setLayoutSalt} here. Per-thread state built on the same thread can hold it and skip the
+     * thread-local lookup on hot paths; never hand it to another thread.
+     */
+    public static long[] layoutSaltCell() {
+        return LAYOUT_SALT.get();
+    }
+
     public static boolean usingNetherLayout() {
         return layoutSalt() == NETHER_SALT;
     }
@@ -73,6 +83,32 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
 
     public static BlockState basinFluid() {
         return usingNetherLayout() ? Blocks.LAVA.defaultBlockState() : Blocks.WATER.defaultBlockState();
+    }
+
+    /** The fluid a basin column holds: lava in a volcano's crater, otherwise {@link #basinFluid}. */
+    public static BlockState basinFluid(WaterColumn column) {
+        return column.lava ? Blocks.LAVA.defaultBlockState() : basinFluid();
+    }
+
+    /**
+     * A river spill cell: flowing basin fluid of amount 7, what a tick makes of a cell beside a source with
+     * falling fluid under it (lava's drop-off is 1 in the ultra-warm Nether too).
+     */
+    public static BlockState basinSpill() {
+        return usingNetherLayout() ? SpillStates.LAVA_SPILL : SpillStates.WATER_SPILL;
+    }
+
+    /** Falling basin fluid, under a spill cell. */
+    public static BlockState basinFall() {
+        return usingNetherLayout() ? SpillStates.LAVA_FALL : SpillStates.WATER_FALL;
+    }
+
+    /** Built on first use, so tests that never place blocks don't touch the fluid registry. */
+    private static final class SpillStates {
+        static final BlockState WATER_SPILL = Fluids.FLOWING_WATER.getFlowing(7, false).createLegacyBlock();
+        static final BlockState WATER_FALL = Fluids.FLOWING_WATER.getFlowing(8, true).createLegacyBlock();
+        static final BlockState LAVA_SPILL = Fluids.FLOWING_LAVA.getFlowing(7, false).createLegacyBlock();
+        static final BlockState LAVA_FALL = Fluids.FLOWING_LAVA.getFlowing(8, true).createLegacyBlock();
     }
 
     private final int cellSize;
@@ -287,10 +323,63 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         public final int waterLevel;
         public final boolean oceanBowl;
 
+        /**
+         * Noise fill lays a stone floor patch over interpolation gaps for floorBottomY &lt; y &lt;= seabedY: by default
+         * {@link #FLOOR_PATCH_DEPTH} deep, deeper for a river bank that stands over water further down.
+         */
+        public final int floorBottomY;
+        /**
+         * A river spill (see IslandFeatures, rivers): flowing fluid at y == spillY and falling fluid for
+         * waterLevel &lt; y &lt; spillY. {@link #NO_SPILL} elsewhere.
+         */
+        public final int spillY;
+        /**
+         * A rim waterfall's lip and catch pool (see IslandFeatures, waterfalls): noise fill leaves air for
+         * max(waterLevel, spillY) &lt; y &lt;= airTopY whatever the interpolated terrain says, so no ground hangs over
+         * the fall or the pool. {@link #NO_SPILL} (no air) elsewhere.
+         */
+        public final int airTopY;
+        /**
+         * Floor patch cells of this column are mixed rock rather than stone (a waterfall's cliff face, its lip sides),
+         * all but the top two, which surface rules turn into the bank's soil. See {@link com.skylore.islands.worldgen.ChunkGenColumnCache#rockyFloor}.
+         */
+        public final boolean rock;
+        /**
+         * The column belongs to a volcano's crater or its bank: its fluid is lava and its floor patch basalt, whichever
+         * island the column itself lies on.
+         */
+        public final boolean lava;
+
+        /** final_density is interpolated, so the stone floor can sit a little below the exact seabed. */
+        public static final int FLOOR_PATCH_DEPTH = 4;
+        public static final int NO_SPILL = Integer.MIN_VALUE;
+
         public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl) {
+            this(seabedY, waterLevel, oceanBowl, seabedY - FLOOR_PATCH_DEPTH, NO_SPILL);
+        }
+
+        public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl, int floorBottomY, int spillY) {
+            this(seabedY, waterLevel, oceanBowl, floorBottomY, spillY, NO_SPILL);
+        }
+
+        public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl, int floorBottomY, int spillY, int airTopY) {
+            this(seabedY, waterLevel, oceanBowl, floorBottomY, spillY, airTopY, false);
+        }
+
+        public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl, int floorBottomY, int spillY, int airTopY, boolean rock) {
+            this(seabedY, waterLevel, oceanBowl, floorBottomY, spillY, airTopY, rock, false);
+        }
+
+        public WaterColumn(int seabedY, int waterLevel, boolean oceanBowl, int floorBottomY, int spillY, int airTopY, boolean rock,
+                boolean lava) {
+            this.rock = rock;
+            this.lava = lava;
             this.seabedY = seabedY;
             this.waterLevel = waterLevel;
             this.oceanBowl = oceanBowl;
+            this.floorBottomY = floorBottomY;
+            this.spillY = spillY;
+            this.airTopY = airTopY;
         }
     }
 
@@ -308,6 +397,57 @@ public class CellularIslandDensityFunction implements DensityFunction.SimpleFunc
         public final double[] islets;
         /** Large-land satellites, packed per {@link com.skylore.islands.worldgen.IslandLayout#SATELLITE_STRIDE}. */
         public final double[] satellites;
+        /**
+         * Feature sites, packed per {@link com.skylore.islands.worldgen.IslandFeatures#STRIDE}; null until
+         * {@link com.skylore.islands.worldgen.IslandFeatures#sites} first builds them, or takes them from another
+         * thread's build of the same layout. A layout object is confined to the thread whose layout cache holds it;
+         * only the immutable built arrays are shared between threads.
+         */
+        public volatile double[] features;
+        /**
+         * Volcano.isVolcano's cached answer in the low two bits (0 unknown, 1 no, 2 yes) and the config generation it
+         * was worked out under above them, written as one int so no reader sees an answer with another generation. For
+         * one generation the answer is a pure function of the layout, so copies on other threads may race and agree.
+         */
+        public int volcanoState;
+        /**
+         * IslandType.of's cached answer, packed like {@link #volcanoState}: the type plus one in the low five bits
+         * (0 unknown) and the config generation above them.
+         */
+        public int islandTypeState;
+        /** Volcano.lavaLevel's cached answer, Integer.MIN_VALUE until computed. */
+        public int volcanoLavaLevel = Integer.MIN_VALUE;
+        /** Volcano.vents' cached answer, null until computed; a pure function of the layout, so a race is benign. */
+        public int[] volcanoVents;
+        /** FrozenIsland.pockets' cached answer (x, z, radius per pocket), null until computed; a pure function of the layout. */
+        public int[] frozenPockets;
+        /** GeodeIsland.cracks' cached answer, null until computed; a pure function of the layout. */
+        public double[] geodeCracks;
+        /** GeodeIsland.buddingSites' cached answer (x, y, z per block), null until computed; a pure function of the layout. */
+        public int[] geodeBudding;
+        /** GeodeIsland.lightSites' cached answer (x, y, z, kind per light), null until computed; a pure function of the layout. */
+        public int[] geodeLights;
+        /** SpireIsland.shape's cached answer, null until computed; a pure function of the layout. */
+        public double[] spireShape;
+        /** ShatteredIsland.pieces' cached answer, null until computed; a pure function of the layout. */
+        public double[] shatteredPieces;
+        /** ShatteredIsland's crumb columns (packed x, z, sorted), set with {@link #shatteredPieces}. */
+        public long[] shatteredCrumbs;
+        /**
+         * The shape the island's type works out once (a capsized island's tilt and cliff, for one), null until computed.
+         * Each type reads it only as its own class, so after a config change gives the island another type the old
+         * type's object is built again rather than misread.
+         */
+        public Object typeShape;
+        /** Polylines for path sites. Written before {@link #features}, so read it only after a non-null features. */
+        public double[][] featurePaths;
+        /** Bounding boxes of the sites column queries care about. Written before {@link #features}, like the paths. */
+        public double[] featureFootprints;
+        /**
+         * Rim waterfall ledges (block space, see IslandFeatures#LEDGE_STRIDE), empty when there are none. Written
+         * before {@link #features} like the paths, so the per-column ledge checks reject on one array length.
+         */
+        public double[] featureLedges;
 
         public IslandLayout(int cellX, int cellZ, int centerX, int centerZ, int altitude, int baseRadius, int archetype, boolean mega, long cellHash) {
             this.cellX = cellX;

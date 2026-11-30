@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "StructureMixin",
+    "SnowAndFreezeFeatureMixin",
     "JigsawStructureMixin",
     "StructureTemplateMixin",
     "StructureTemplatePaletteMixin",
@@ -15,6 +16,7 @@
     "OceanMonumentStructureMixin",
     "SkyWaterStructureMixin",
     "StructurePiecesBuilderAccessor",
+    "PoolElementStructurePieceMixin",
     "NoiseChunkMixin",
     "FlowingFluidMixin",
     "WorldCarverMixin",
@@ -33,7 +35,9 @@
     "StructureStartMixin",
     "ProtoChunkMixin",
     "RandomSpreadStructurePlacementMixin",
-    "StructureCheckMixin"
+    "StructureCheckMixin",
+    "ServerGamePacketListenerAccessor",
+    "AdAstraLandingMixin"
   ],
   "client": [
     "client.CameraMixin"

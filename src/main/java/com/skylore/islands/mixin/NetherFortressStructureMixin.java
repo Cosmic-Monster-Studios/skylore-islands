@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.StructureStubMover;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.world.level.ChunkPos;
@@ -21,6 +22,9 @@ public abstract class NetherFortressStructureMixin {
 
     @Inject(method = "findGenerationPoint", at = @At("RETURN"), cancellable = true)
     private void skylore$elevateFortress(Structure.GenerationContext context, CallbackInfoReturnable<Optional<Structure.GenerationStub>> cir) {
+        if (!IslandScope.isIslandGenerator(context.chunkGenerator())) {
+            return;
+        }
         CellularIslandDensityFunction.bindFromGenerator(context.chunkGenerator());
         CellularIslandDensityFunction.bindFromHeightAccessor(context.heightAccessor());
         Optional<Structure.GenerationStub> opt = cir.getReturnValue();

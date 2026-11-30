@@ -1,5 +1,7 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
+import com.skylore.islands.worldgen.IslandType;
 import com.skylore.islands.worldgen.LandSurfacePlacement;
 import com.skylore.islands.worldgen.StructureIslandPolicy;
 import com.skylore.islands.worldgen.StructureStubMover;
@@ -34,7 +36,8 @@ import java.util.Optional;
  * Universal Modded Jigsaw Structure Adapter for 1.21.1:
  * 1. Anchors all ground/surface structures directly onto solid island terrain.
  * 2. Elevates underground dungeons into the solid stone core.
- * 3. Rejects ground structures in empty void. Only {@code #skylore_islands:void_craft} may spawn in open air.
+ * 3. Rejects ground structures in empty void. Only {@code #skylore_islands:void_craft} may spawn in open air,
+ *    and only where the sky is clear of islands as far as the structure can reach.
  * 4. Huge footprints only on mega islands.
  */
 @Mixin(JigsawStructure.class)
@@ -60,6 +63,9 @@ public abstract class JigsawStructureMixin extends Structure {
 
     @Inject(method = "findGenerationPoint", at = @At("HEAD"), cancellable = true)
     private void skylore$adaptJigsawStructuresToSkyIslands(Structure.GenerationContext context, CallbackInfoReturnable<Optional<Structure.GenerationStub>> cir) {
+        if (!IslandScope.isIslandGenerator(context.chunkGenerator())) {
+            return;
+        }
         CellularIslandDensityFunction.bindFromGenerator(context.chunkGenerator());
         ChunkPos chunkpos = context.chunkPos();
         int blockX = chunkpos.getMiddleBlockX();
@@ -70,7 +76,8 @@ public abstract class JigsawStructureMixin extends Structure {
                 (JigsawStructure) (Object) this, context.registryAccess());
         boolean isAdAstraOil = LandSurfacePlacement.isAdAstraOilPool(poolName);
 
-        if (isVoidCraft && CellularIslandDensityFunction.hasIslandColumn(blockX, blockZ)) {
+        if (isVoidCraft && !StructureIslandPolicy.hasOpenSky(blockX, blockZ, this.maxDistanceFromCenter)) {
+            // Checked before any piece is laid out: a floating structure never touches an island.
             cir.setReturnValue(Optional.empty());
             return;
         }
@@ -83,6 +90,12 @@ public abstract class JigsawStructureMixin extends Structure {
         if (!isVoidCraft && StructureIslandPolicy.rejectHugeHere(
                 poolName, this.maxDistanceFromCenter, blockX, blockZ,
                 (JigsawStructure) (Object) this, context.registryAccess())) {
+            cir.setReturnValue(Optional.empty());
+            return;
+        }
+
+        // Void craft float where no island is in reach (hasOpenSky above), so only ground structures need this.
+        if (!isVoidCraft && IslandType.structureBlockedAt(blockX, blockZ)) {
             cir.setReturnValue(Optional.empty());
             return;
         }

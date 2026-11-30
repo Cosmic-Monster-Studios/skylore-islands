@@ -2,8 +2,10 @@ package com.skylore.islands.worldgen;
 
 import com.skylore.islands.config.SkyloreConfig;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
+import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
@@ -13,14 +15,17 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
+import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * Size class and placement rules for structures on sky islands.
  * Small/medium structures may sit on any island. Huge footprints only generate on mega continents.
- * Open void is only for structures in {@code #skylore_islands:void_craft} (empty by default)
- * and crash-island paste. Dungeons, airships, and boats sit on islands.
+ * Open void is only for structures in {@code #skylore_islands:void_craft} and crash-island paste.
+ * Jigsaw structures in that tag float: they start in open sky, clear of every island, and nowhere
+ * else. Dungeons, airships, and boats that are not in the tag sit on islands.
  */
 public final class StructureIslandPolicy {
     private StructureIslandPolicy() {}
@@ -43,6 +48,12 @@ public final class StructureIslandPolicy {
     /** Extra horizontal reach past the island rim for overhanging wings / eaves. */
     public static final int OVERHANG_BLOCKS = 160;
 
+    /** Clear sky a floating structure needs past its own reach, so no piece ends up inside an island rim. */
+    public static final int OPEN_SKY_MARGIN = 16;
+
+    /** Column spacing when checking that sky is clear. Tighter than the smallest islets. */
+    private static final int OPEN_SKY_STEP = 8;
+
     public static final TagKey<Structure> VOID_CRAFT_TAG = TagKey.create(
             Registries.STRUCTURE, ResourceLocation.fromNamespaceAndPath("skylore_islands", "void_craft"));
     public static final TagKey<Structure> MEGA_ONLY_TAG = TagKey.create(
@@ -56,12 +67,17 @@ public final class StructureIslandPolicy {
     /** Overall box of the structure start currently being placed on this thread, or null. */
     private static final ThreadLocal<BoundingBox> PLACING = new ThreadLocal<>();
 
-    public static void beginStructurePlacement(BoundingBox box) {
+    /** Whether the structure start being placed on this thread floats in open sky. */
+    private static final ThreadLocal<Boolean> PLACING_FLOATING = ThreadLocal.withInitial(() -> false);
+
+    public static void beginStructurePlacement(BoundingBox box, boolean floating) {
         PLACING.set(box);
+        PLACING_FLOATING.set(floating);
     }
 
     public static void endStructurePlacement() {
         PLACING.remove();
+        PLACING_FLOATING.remove();
     }
 
     public static BoundingBox activePlacementBox() {
@@ -170,6 +186,38 @@ public final class StructureIslandPolicy {
         return holderIn(structure, access, MEGA_ONLY_TAG);
     }
 
+    /**
+     * Structures that start in open sky and nowhere else: jigsaws in the void-craft tag. Other
+     * void craft (a house cantilevered off a rim) still starts on an island.
+     */
+    public static boolean floatsInOpenSky(Structure structure, RegistryAccess access) {
+        return structure instanceof JigsawStructure && isVoidCraft(structure, access);
+    }
+
+    public static boolean floatsInOpenSky(Holder<Structure> structure) {
+        return structure.is(VOID_CRAFT_TAG) && structure.value() instanceof JigsawStructure;
+    }
+
+    /**
+     * Whether a floating structure reaching {@code reach} blocks from this column in every
+     * direction stays clear of all islands. Layout lookups only, so it is cheap enough to run
+     * before any piece is laid out.
+     */
+    public static boolean hasOpenSky(int blockX, int blockZ, int reach) {
+        if (CellularIslandDensityFunction.hasIslandColumn(blockX, blockZ)) {
+            return false;
+        }
+        int span = Math.max(0, reach) + OPEN_SKY_MARGIN;
+        for (int dx = -span; dx <= span; dx += OPEN_SKY_STEP) {
+            for (int dz = -span; dz <= span; dz += OPEN_SKY_STEP) {
+                if (CellularIslandDensityFunction.hasIslandColumn(blockX + dx, blockZ + dz)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /** Tag only. Name heuristics must not send airships/boats into open void. */
     public static boolean isVoidTolerant(Structure structure, RegistryAccess access, String poolName) {
         return isVoidCraft(structure, access);
@@ -201,6 +249,27 @@ public final class StructureIslandPolicy {
     }
 
     /**
+     * Structure types that never generate on an island: they write their terrain straight into the chunk
+     * ({@code ChunkAccess.setBlockState}), past every piece filter, and dig deeper than an island is thick.
+     * Biomes We've Gone's large lake (its {@code large_cold_lake} structure) is 20 to 30 across and 96 to 128 deep.
+     * Matched by id, so nothing here needs the mod to be loaded.
+     */
+    private static final Set<String> NEVER_ON_ISLANDS_TYPES = Set.of("biomeswevegone:large_lake");
+
+    /** True for a structure whose type is in {@link #NEVER_ON_ISLANDS_TYPES}. */
+    public static boolean neverOnIslands(Structure structure) {
+        if (structure == null) {
+            return false;
+        }
+        ResourceLocation type = BuiltInRegistries.STRUCTURE_TYPE.getKey(structure.type());
+        return type != null && isNeverOnIslandsType(type.toString());
+    }
+
+    static boolean isNeverOnIslandsType(String typeId) {
+        return NEVER_ON_ISLANDS_TYPES.contains(typeId);
+    }
+
+    /**
      * Whether a generation stub may exist here. Ground structures must be on an island
      * (surface, buried in stone, or in a water bowl). Open void is only for tagged void craft.
      */
@@ -216,6 +285,9 @@ public final class StructureIslandPolicy {
             boolean voidCraft = isVoidCraft(structure, access) || Boolean.TRUE.equals(VOID_CRAFT_STUB.get());
             return y >= AIRBORNE_MIN_Y && voidCraft;
         }
+        if (neverOnIslands(structure)) {
+            return false;
+        }
         if (y >= surfaceY - SURFACE_SLACK || y >= layout.altitude - SURFACE_SLACK) {
             return true;
         }
@@ -230,7 +302,8 @@ public final class StructureIslandPolicy {
      * Block-level filter: keep on-island buildings and nest overhangs, strip lamp posts
      * dangling under the plug and vanilla-Y fragments in open void.
      * Does not use a 2D column-only allow (that sliced Mechanical Nest wings).
-     * Open-void hull blocks are only allowed while a void-craft / crash-island paste is active.
+     * Open-void hull blocks are only allowed while a floating structure is being placed or a
+     * void-craft / crash-island paste is active.
      */
     public static boolean allowsPlacement(int x, int y, int z) {
         if (Boolean.TRUE.equals(ALLOW_VOID_PLACEMENT.get())) {
@@ -249,9 +322,11 @@ public final class StructureIslandPolicy {
             return water != null && y >= water.seabedY - 4 && y <= water.waterLevel + 16;
         }
 
-        // Open-void hulls only while a tagged void-craft stub or crash-island paste is active.
+        // Open-void hulls only for a floating structure, a tagged void-craft stub or a crash-island paste.
+        // The stub flag is gone by the time blocks are placed, so floating structures carry their own.
         if (y >= VOID_HULL_MIN_Y
-                && (Boolean.TRUE.equals(VOID_CRAFT_STUB.get()) || Boolean.TRUE.equals(ALLOW_VOID_PLACEMENT.get()))) {
+                && (Boolean.TRUE.equals(PLACING_FLOATING.get())
+                || Boolean.TRUE.equals(VOID_CRAFT_STUB.get()) || Boolean.TRUE.equals(ALLOW_VOID_PLACEMENT.get()))) {
             return true;
         }
 
@@ -306,6 +381,114 @@ public final class StructureIslandPolicy {
             }
         }
         return samples == 0 ? 0.0 : (double) voids / samples;
+    }
+
+    /** A piece counts as standing in the island's surface layer when its box reaches from this far under the ground... */
+    public static final int FEATURE_BAND_BELOW = 8;
+    /** ...to this far over it (a piece wholly higher, like a fortress bridge, doesn't). */
+    public static final int FEATURE_BAND_ABOVE = 2;
+    /** Blocks kept between a piece's box and a feature's footprint. */
+    public static final double FEATURE_MARGIN = 2.0;
+
+    /**
+     * True when any piece meets an island feature. A piece standing in the island's surface layer is rejected on any
+     * feature footprint: a pond or river out to its bank (a waterfall's catch pool too), a spring chain, a sinkhole's
+     * lip, a gorge's cut ({@link IslandFeatures#featureNear}, the footprint index) or a tor's reach
+     * ({@link IslandFeatures#torNear}, outside that index), and on a waterfall's ledge. A piece buried deeper is
+     * rejected only where its box reaches the volume of a feature that cuts that deep: a sinkhole's shaft, a gorge, a
+     * river valley's bed or a waterfall's ledge ({@link IslandFeatures#deepFeatureNear}); a sinkhole cuts 20 to 35
+     * blocks down and a gorge 12 to 25, so a buried chamber beside one would open into its wall. A piece wholly above
+     * the surface layer (a bridge) passes.
+     * <p>
+     * The surface layer reaches from FEATURE_BAND_BELOW under the lowest ground to FEATURE_BAND_ABOVE over the highest,
+     * sampled at the piece's centre and four corners: a centre over a sinkhole, gorge floor or river valley alone would
+     * make a piece on the rim look like it floats above the ground. Off the island only when every sample is void. The
+     * footprint queries run first, and the five ground samples (a full noise column each in game) only for a piece a
+     * feature comes near, at the structure start, never per block. The layout salt must be bound for the level.
+     */
+    public static boolean piecesMeetFeature(List<StructurePiece> pieces, SurfaceSampler surface, int floorY) {
+        for (StructurePiece piece : pieces) {
+            BoundingBox box = piece.getBoundingBox();
+            double reach = boxReach(box.minX(), box.minZ(), box.maxX(), box.maxZ());
+            int cx = (box.minX() + box.maxX()) >> 1;
+            int cz = (box.minZ() + box.maxZ()) >> 1;
+            boolean surfaceFeature = IslandFeatures.featureNear(cx, cz, reach) || IslandFeatures.torNear(cx, cz, reach)
+                    || Volcano.craterNear(cx, cz, reach);
+            boolean deepFeature = !surfaceFeature && IslandFeatures.deepFeatureNear(cx, cz, reach, box.minY(), box.maxY());
+            if (!surfaceFeature && !deepFeature) {
+                continue;
+            }
+            int low = Integer.MAX_VALUE;
+            int high = Integer.MIN_VALUE;
+            int[] xs = {cx, box.minX(), box.maxX(), box.minX(), box.maxX()};
+            int[] zs = {cz, box.minZ(), box.minZ(), box.maxZ(), box.maxZ()};
+            for (int i = 0; i < xs.length; i++) {
+                int g = surface.surfaceAt(xs[i], zs[i]);
+                if (g > floorY) {
+                    low = Math.min(low, g);
+                    high = Math.max(high, g);
+                }
+            }
+            if (high == Integer.MIN_VALUE || box.minY() > high + FEATURE_BAND_ABOVE) {
+                continue;
+            }
+            if (box.maxY() >= low - FEATURE_BAND_BELOW
+                    || deepFeature || IslandFeatures.deepFeatureNear(cx, cz, reach, box.minY(), box.maxY())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when a feature footprint comes within {@link #FEATURE_MARGIN} of the block box (inclusive bounds), measured
+     * from the box's centre column with half its diagonal as reach: a circle around the box, so never less than the box.
+     */
+    public static boolean boxMeetsFeature(int minX, int minZ, int maxX, int maxZ) {
+        double reach = boxReach(minX, minZ, maxX, maxZ);
+        int cx = (minX + maxX) >> 1;
+        int cz = (minZ + maxZ) >> 1;
+        return IslandFeatures.featureNear(cx, cz, reach) || IslandFeatures.torNear(cx, cz, reach)
+                || Volcano.craterNear(cx, cz, reach);
+    }
+
+    /**
+     * Whether a structure start stands on a shattered, spire or geode island: the start column, then the box that
+     * holds every piece (its centre and corners), checked once per start. Floating void-craft starts are exempt on
+     * purpose: they are only placed where {@link #hasOpenSky} finds no island column within their reach, so they
+     * never meet any island, these three included.
+     */
+    public static boolean startOnBlockedIsland(int startX, int startZ, List<StructurePiece> pieces) {
+        if (IslandType.structureBlockedAt(startX, startZ)) {
+            return true;
+        }
+        int minX = Integer.MAX_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        for (StructurePiece piece : pieces) {
+            BoundingBox box = piece.getBoundingBox();
+            minX = Math.min(minX, box.minX());
+            minZ = Math.min(minZ, box.minZ());
+            maxX = Math.max(maxX, box.maxX());
+            maxZ = Math.max(maxZ, box.maxZ());
+        }
+        return minX <= maxX && boxOnBlockedIsland(minX, minZ, maxX, maxZ);
+    }
+
+    /**
+     * True when the box's centre or any corner column sits on a shattered, spire or geode island, which keep every
+     * structure off.
+     */
+    public static boolean boxOnBlockedIsland(int minX, int minZ, int maxX, int maxZ) {
+        return IslandType.structureBlockedAt((minX + maxX) >> 1, (minZ + maxZ) >> 1)
+                || IslandType.structureBlockedAt(minX, minZ) || IslandType.structureBlockedAt(maxX, minZ)
+                || IslandType.structureBlockedAt(minX, maxZ) || IslandType.structureBlockedAt(maxX, maxZ);
+    }
+
+    /** Half the box's diagonal plus {@link #FEATURE_MARGIN}: the reach of a circle around the box from its centre column. */
+    private static double boxReach(int minX, int minZ, int maxX, int maxZ) {
+        return Math.hypot(maxX - minX + 1, maxZ - minZ + 1) * 0.5 + FEATURE_MARGIN;
     }
 
     /** Sink at most this far when settling a floating structure onto the ground. */

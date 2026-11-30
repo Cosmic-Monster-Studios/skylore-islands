@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.mojang.datafixers.util.Either;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
@@ -32,6 +33,9 @@ public abstract class MineshaftStructureMixin extends Structure {
 
     @Inject(method = "findGenerationPoint", at = @At("HEAD"), cancellable = true)
     private void skylore$elevateMineshaft(Structure.GenerationContext context, CallbackInfoReturnable<Optional<Structure.GenerationStub>> cir) {
+        if (!IslandScope.isIslandGenerator(context.chunkGenerator())) {
+            return;
+        }
         ChunkPos chunkpos = context.chunkPos();
         int blockX = chunkpos.getMiddleBlockX();
         int blockZ = chunkpos.getMinBlockZ();

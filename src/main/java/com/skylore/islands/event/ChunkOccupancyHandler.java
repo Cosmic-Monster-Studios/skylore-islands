@@ -1,6 +1,7 @@
 package com.skylore.islands.event;
 
 import com.skylore.islands.worldgen.ChunkOccupancy;
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerLevel;
@@ -24,6 +25,10 @@ public final class ChunkOccupancyHandler {
     public static void onChunkLoad(ChunkEvent.Load event) {
         LevelAccessor level = event.getLevel();
         if (level == null || level.isClientSide()) {
+            return;
+        }
+        if (!IslandScope.isIslandLevel(level)) {
+            // Occupancy tickets (void skips, relights) only mean something where islands generate.
             return;
         }
         if (level instanceof net.minecraft.world.level.Level world) {

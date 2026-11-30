@@ -37,5 +37,6 @@
   "cutscene.skylore_islands.arrival.28": "Sensorerna visar fortfarande vakuum!",
   "cutscene.skylore_islands.arrival.29": "Dra upp! Dra upp!",
   "cutscene.skylore_islands.arrival.30": "KOLLISION OUNDVIKLIG.",
-  "cutscene.skylore_islands.arrival.31": "Håll i er! Vi kraschar in i ö—"
+  "cutscene.skylore_islands.arrival.31": "Håll i er! Vi kraschar in i ö—",
+  "message.skylore_islands.crash": "Nödsignal: %s har kraschat på Atmos."
 }

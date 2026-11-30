@@ -89,6 +89,17 @@ public final class ChunkOccupancy {
         put(chunk, new Ticket(Kind.ISLAND, minSec, maxSec));
     }
 
+    /**
+     * A floating structure is placing blocks in this chunk. A void chunk that only holds pieces of
+     * one (its start is in another chunk) would otherwise never tick, and its crops never grow.
+     */
+    public static void noteFloatingStructure(ChunkAccess chunk) {
+        Ticket ticket = get(chunk);
+        if (ticket.kind == Kind.VOID) {
+            put(chunk, new Ticket(Kind.VOID_STRUCTURE, ticket.minSection, ticket.maxSection));
+        }
+    }
+
     public static void promoteToPlayer(ChunkAccess chunk) {
         Ticket ticket = get(chunk);
         if (ticket.kind == Kind.VOID) {

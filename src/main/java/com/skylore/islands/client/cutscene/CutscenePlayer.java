@@ -198,6 +198,17 @@ public final class CutscenePlayer {
     public static void receive(CutscenePayloads.ToClient payload) {
         stand = payload.stand();
         skippable = payload.skippable();
+        if (payload.kind() == CutscenePayloads.SITE) {
+            // Found during the space part; nothing uses it before the snap.
+            aimApproach();
+            return;
+        }
+        if (payload.kind() == CutscenePayloads.STOP) {
+            if (stage != Stage.IDLE) {
+                reset();
+            }
+            return;
+        }
         if (payload.kind() == CutscenePayloads.OFFER) {
             stage = Stage.OFFERED;
             settle = 0;
@@ -207,9 +218,9 @@ public final class CutscenePlayer {
         } else if (payload.kind() == CutscenePayloads.BEGIN) {
             species = payload.species();
             aboard = Crew.aboard(species);
+            crew.rollLooks(aboard, random);
             loadScript();
-            double a = (stand.hashCode() & 1023) / 1024.0 * Math.PI * 2.0;
-            approachDir = new Vec3(Math.cos(a), 0, Math.sin(a));
+            aimApproach();
             clock = payload.start();
             frozen = payload.hold();
             lastNanos = 0L;
@@ -224,6 +235,12 @@ public final class CutscenePlayer {
             stopMusic();
             stage = Stage.ENTERING;
         }
+    }
+
+    /** Which way the ship comes in from, varied per crash site. */
+    private static void aimApproach() {
+        double a = (stand.hashCode() & 1023) / 1024.0 * Math.PI * 2.0;
+        approachDir = new Vec3(Math.cos(a), 0, Math.sin(a));
     }
 
     private static void loadScript() {

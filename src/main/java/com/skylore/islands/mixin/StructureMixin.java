@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.mojang.datafixers.util.Either;
 import com.skylore.islands.worldgen.StructureIslandPolicy;
 import com.skylore.islands.worldgen.StructureRelocation;
@@ -45,6 +46,9 @@ public abstract class StructureMixin {
 
     @Inject(method = "findValidGenerationPoint", at = @At("HEAD"), cancellable = true)
     private void skylore$bindIslandLayout(Structure.GenerationContext context, CallbackInfoReturnable<Optional<Structure.GenerationStub>> cir) {
+        if (!IslandScope.isIslandGenerator(context.chunkGenerator())) {
+            return;
+        }
         CellularIslandDensityFunction.bindFromGenerator(context.chunkGenerator());
         // Vanilla lays out the whole structure (jigsaw assembly, template loads) and only then checks
         // the biome. Relocation puts nearly every candidate on land, so skip the layout up front when
@@ -87,6 +91,9 @@ public abstract class StructureMixin {
     @Inject(method = "findValidGenerationPoint", at = @At("RETURN"), cancellable = true)
     private void skylore$filterVoidStructures(Structure.GenerationContext context, CallbackInfoReturnable<Optional<Structure.GenerationStub>> cir) {
         try {
+            if (!IslandScope.isIslandGenerator(context.chunkGenerator())) {
+                return;
+            }
             CellularIslandDensityFunction.bindFromGenerator(context.chunkGenerator());
             Optional<Structure.GenerationStub> opt = cir.getReturnValue();
             if (opt == null || opt.isEmpty()) {
@@ -109,15 +116,29 @@ public abstract class StructureMixin {
                 cir.setReturnValue(Optional.empty());
                 return;
             }
-            if (StructureRelocation.isIslandGenerator(context.chunkGenerator())
-                    && !StructureIslandPolicy.isVoidCraft((Structure) (Object) this, context.registryAccess())) {
+            boolean voidCraft = StructureIslandPolicy.isVoidCraft((Structure) (Object) this, context.registryAccess());
+            if (voidCraft && StructureRelocation.isIslandGenerator(context.chunkGenerator())
+                    && !StructureIslandPolicy.floatsInOpenSky((Structure) (Object) this, context.registryAccess())) {
+                // Void craft that starts on an island (a home cantilevered off a rim) may hang over the void, but it
+                // keeps off the islands that keep every structure off, as every other start does. The pieces laid out
+                // here go into the stub, so they are not laid out again.
+                StructurePiecesBuilder pieces = stub.getPiecesBuilder();
+                List<StructurePiece> pieceList = ((StructurePiecesBuilderAccessor) pieces).skylore$getPieces();
+                if (StructureIslandPolicy.startOnBlockedIsland(pos.getX(), pos.getZ(), pieceList)) {
+                    cir.setReturnValue(Optional.empty());
+                    return;
+                }
+                stub = new Structure.GenerationStub(pos, Either.right(pieces));
+                cir.setReturnValue(Optional.of(stub));
+            }
+            if (StructureRelocation.isIslandGenerator(context.chunkGenerator()) && !voidCraft) {
                 // Lay the pieces out now (cached in the stub) and drop starts that hang off the rim.
                 StructurePiecesBuilder pieces = stub.getPiecesBuilder();
                 List<StructurePiece> pieceList = ((StructurePiecesBuilderAccessor) pieces).skylore$getPieces();
                 StructureIslandPolicy.SurfaceSampler ground = (x, z) -> context.chunkGenerator().getBaseHeight(
                         x, z, Heightmap.Types.WORLD_SURFACE_WG, context.heightAccessor(), context.randomState());
                 int floorY = context.heightAccessor().getMinBuildHeight();
-                if (pieces.isEmpty()
+                if (pieces.isEmpty() || StructureIslandPolicy.startOnBlockedIsland(pos.getX(), pos.getZ(), pieceList)
                         || StructureIslandPolicy.voidFootprintShare(pieceList, ground, floorY) > StructureIslandPolicy.MAX_VOID_FOOTPRINT) {
                     cir.setReturnValue(Optional.empty());
                     return;
@@ -129,6 +150,12 @@ public abstract class StructureMixin {
                     if (sink > 0) {
                         pieces.offsetPiecesVertically(-sink);
                     }
+                }
+                // Never on an island feature (ponds, rivers, waterfall ledges, springs, sinkholes, gorges): a structure
+                // there would wall off or drain the water, or stand over a hole. Rejected at this spot.
+                if (StructureIslandPolicy.piecesMeetFeature(pieceList, ground, floorY)) {
+                    cir.setReturnValue(Optional.empty());
+                    return;
                 }
                 cir.setReturnValue(Optional.of(new Structure.GenerationStub(pos, Either.right(pieces))));
             }
@@ -145,6 +172,10 @@ public abstract class StructureMixin {
 
     @Inject(method = "terrainAdaptation", at = @At("RETURN"), cancellable = true)
     private void skylore$disableBeardLegs(CallbackInfoReturnable<TerrainAdjustment> cir) {
+        // No dimension here: the noise generator scopes this flag (off for non-island generators).
+        if (!IslandScope.active()) {
+            return;
+        }
         TerrainAdjustment adjustment = cir.getReturnValue();
         if (adjustment == TerrainAdjustment.BEARD_THIN || adjustment == TerrainAdjustment.BEARD_BOX) {
             cir.setReturnValue(TerrainAdjustment.NONE);

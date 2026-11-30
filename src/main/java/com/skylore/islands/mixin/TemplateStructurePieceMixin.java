@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.worldgen.IslandScope;
 import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
@@ -40,6 +41,9 @@ public abstract class TemplateStructurePieceMixin extends StructurePiece {
             BlockPos pivot,
             CallbackInfo ci
     ) {
+        if (!IslandScope.isIslandLevel(level.getLevel())) {
+            return;
+        }
         BoundingBox pieceBox = this.getBoundingBox();
         if (pieceBox == null) {
             return;
@@ -57,7 +61,6 @@ public abstract class TemplateStructurePieceMixin extends StructurePiece {
         }
 
         CellularIslandDensityFunction.bindFromLevel(level.getLevel());
-        BlockState basin = CellularIslandDensityFunction.basinFluid();
         boolean nether = CellularIslandDensityFunction.usingNetherLayout();
 
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
@@ -70,12 +73,18 @@ public abstract class TemplateStructurePieceMixin extends StructurePiece {
                 }
                 int y0 = Math.max(minY, column.seabedY + 1);
                 int y1 = Math.min(maxY, column.waterLevel);
+                if (y0 > y1) {
+                    continue;
+                }
+                // A crater's column holds lava, and nothing waterlogs in lava.
+                BlockState basin = CellularIslandDensityFunction.basinFluid(column);
+                boolean waterlog = !nether && !column.lava;
                 for (int y = y0; y <= y1; y++) {
                     pos.set(x, y, z);
                     BlockState state = level.getBlockState(pos);
                     if (state.isAir() || state.is(Blocks.BARRIER)) {
                         level.setBlock(pos, basin, 2);
-                    } else if (!nether && state.hasProperty(BlockStateProperties.WATERLOGGED) && !state.getValue(BlockStateProperties.WATERLOGGED)) {
+                    } else if (waterlog && state.hasProperty(BlockStateProperties.WATERLOGGED) && !state.getValue(BlockStateProperties.WATERLOGGED)) {
                         level.setBlock(pos, state.setValue(BlockStateProperties.WATERLOGGED, true), 2);
                     }
                 }
