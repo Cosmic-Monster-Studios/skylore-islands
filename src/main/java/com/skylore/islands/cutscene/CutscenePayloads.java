@@ -24,6 +24,8 @@ public final class CutscenePayloads {
     /** Title cutscene: TITLE_OFFER plays it once no screen is open; TITLE_STOP drops it. */
     public static final int TITLE_OFFER = 4;
     public static final int TITLE_STOP = 5;
+    /** After the crash: tell the player how to open the EZ Actions menu, if the client has EZ Actions. */
+    public static final int ACTIONS_HINT = 6;
 
     /** READY: origin picked, start. SNAP: the sky change. IMPACT: the ship hits. END: done or skipped. */
     public static final int READY = 0;

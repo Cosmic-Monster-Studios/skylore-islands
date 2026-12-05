@@ -1,6 +1,8 @@
 package com.skylore.islands.gameplay;
 
 import com.skylore.islands.block.WreckContainerBlockEntity;
+import com.skylore.islands.cutscene.CutscenePayloads;
+import net.minecraft.core.BlockPos;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
@@ -18,6 +20,7 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.WrittenBookContent;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.List;
 import java.util.function.Consumer;
@@ -49,6 +52,14 @@ public final class CrashArrival {
             p.connection.send(new ClientboundSetSubtitleTextPacket(
                     Component.literal("Location: ").withStyle(ChatFormatting.GRAY).append(glitch("unknown"))));
             sound(p, SoundEvents.BEACON_DEACTIVATE, 0.8F, 0.6F);
+        });
+        // Once SIGNAL LOST has faded (20 + 70 + 30 ticks), point out the actions menu. EZ Actions is client-only, so
+        // the client decides whether to show it; a client without Skylore has no channel for it.
+        later(player, 200, p -> {
+            if (p.connection.hasChannel(CutscenePayloads.ToClient.TYPE)) {
+                PacketDistributor.sendToPlayer(p, new CutscenePayloads.ToClient(
+                        CutscenePayloads.ACTIONS_HINT, BlockPos.ZERO, "", false, 0.0F, false));
+            }
         });
     }
 

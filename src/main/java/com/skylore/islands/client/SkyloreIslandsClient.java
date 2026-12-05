@@ -20,7 +20,9 @@ public final class SkyloreIslandsClient {
     public SkyloreIslandsClient(IEventBus modEventBus) {
         modEventBus.addListener(SkyloreIslandsClient::registerSky);
         CutscenePayloads.clientHandler = payload -> {
-            if (CutscenePayloads.isTitle(payload.kind())) {
+            if (payload.kind() == CutscenePayloads.ACTIONS_HINT) {
+                ActionsHint.show();
+            } else if (CutscenePayloads.isTitle(payload.kind())) {
                 TitleScene.receive(payload);
             } else {
                 CutscenePlayer.receive(payload);
