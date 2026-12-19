@@ -86,6 +86,12 @@ Server config is `config/skylore_islands-server.toml` (world `serverconfig` afte
     titleCutscene = false
     titleCutsceneSkippable = true
 
+    [crash_islands.hud_hint]
+        enabled = false
+        title = "AR LINK RESTORED"
+        subtitle = ""
+        actionBar = ""
+
 [treasure]
     skyCacheChance = 40
     skyCacheInNether = false
@@ -120,6 +126,8 @@ Server config is `config/skylore_islands-server.toml` (world `serverconfig` afte
 `islandDensity` 0 = only the island at the world spawn point. 50 is more isolated. 70 (default) is a bit denser and can clump. Changing cell size or density on an old save wont move islands you already explored.
 
 `[crash_islands] enabled` turns the crash landing on. It's off by default, packs turn it on. `arrivalCutscene` plays the ship going down before a new player wakes at there crash site, and `arrivalCutsceneSkippable` lets them hold Space to skip it. Neither does anything while crash islands are off.
+
+`[crash_islands.hud_hint]` is for packs that want to tell a new arrival which key opens there menu. With `enabled` on, once SIGNAL LOST has faded the player gets one more title (`title`, with `subtitle` under it and `actionBar` above the hotbar, either can be left empty) and a rising chime. Each player gets it once, and is given the tag `skylore_islands.hud_hint_shown` when it shows, so a pack script can check the tag to find players who never saw it. Off by default.
 
 `minDistance` / `maxDistance` are how far from the world spawn point a crash island can be. An island another player is standing on, or respawns on, is never picked.
 

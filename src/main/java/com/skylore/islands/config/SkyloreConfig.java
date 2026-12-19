@@ -17,6 +17,10 @@ public class SkyloreConfig {
         public final ModConfigSpec.BooleanValue arrivalCutsceneSkippable;
         public final ModConfigSpec.BooleanValue titleCutscene;
         public final ModConfigSpec.BooleanValue titleCutsceneSkippable;
+        public final ModConfigSpec.BooleanValue hudHintEnabled;
+        public final ModConfigSpec.ConfigValue<String> hudHintTitle;
+        public final ModConfigSpec.ConfigValue<String> hudHintSubtitle;
+        public final ModConfigSpec.ConfigValue<String> hudHintActionBar;
         public final ModConfigSpec.BooleanValue crashIslandSkipOriginCell;
         public final ModConfigSpec.IntValue crashCraterRadius;
         public final ModConfigSpec.IntValue crashMinTreeLogs;
@@ -114,6 +118,22 @@ public class SkyloreConfig {
             titleCutsceneSkippable = builder
                     .comment("Let players hold Space to skip the title cutscene.")
                     .define("titleCutsceneSkippable", true);
+
+            builder.push("hud_hint");
+            hudHintEnabled = builder
+                    .comment("After SIGNAL LOST clears, show a new arrival one more title with a rising chime, for a pack to say which key opens its menu.",
+                            "Each player gets it once and is then given the tag skylore_islands.hud_hint_shown. Off by default; packs turn it on.")
+                    .define("enabled", false);
+            hudHintTitle = builder
+                    .comment("The hint's title line.")
+                    .define("title", "AR LINK RESTORED");
+            hudHintSubtitle = builder
+                    .comment("The line under the title. Empty for none.")
+                    .define("subtitle", "");
+            hudHintActionBar = builder
+                    .comment("The line above the hotbar, which stays up while the title fades. Empty for none.")
+                    .define("actionBar", "");
+            builder.pop();
             builder.pop();
 
             builder.push("treasure");
@@ -367,6 +387,22 @@ public class SkyloreConfig {
 
     public static boolean titleCutsceneSkippable() {
         return !loaded() || SERVER.titleCutsceneSkippable.get();
+    }
+
+    public static boolean hudHintEnabled() {
+        return loaded() && SERVER.hudHintEnabled.get();
+    }
+
+    public static String hudHintTitle() {
+        return loaded() ? SERVER.hudHintTitle.get() : "";
+    }
+
+    public static String hudHintSubtitle() {
+        return loaded() ? SERVER.hudHintSubtitle.get() : "";
+    }
+
+    public static String hudHintActionBar() {
+        return loaded() ? SERVER.hudHintActionBar.get() : "";
     }
 
     public static boolean crashIslandSkipOriginCell() {
