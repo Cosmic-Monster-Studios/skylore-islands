@@ -50,11 +50,13 @@ Needs a **new world**. Existing terrain wont regenerate.
 - Chained islands (about 1 in 15) are small thin islands tethered to two or three boulders that hang 40 to 60 blocks under them. A huge chain of blackstone and deepslate runs from each boulder up through a slot in the island to a ring bolted on the surface, and you can walk down the top of each chain. Lanterns light the boulders, invisible light blocks light the walk under the island, and the lowest boulder holds a cache (loot table `skylore_islands:chests/chained_cache`). A few have room for no boulder at all and stay a plain thin island with no chains.
 - Each "about 1 in N" above is the chance for an island that can take that type: one with room for it that no type before it in the list has taken. Of all islands each type is rarer than that. With the Skylore pack's island sizes the last eight (mesa to chained) each end up on about 1 in 70 to 1 in 100 of all regular islands; with the mod's own default sizes the cenote, paddy and atoll, which need big islands, are rarer still.
 - Structures stay off shattered, spire, geode, capsized, honeycomb, fossil, rooted, cascade, mesa, toadstool, stormcap, archway, cenote, paddy, atoll and chained islands too.
+- Other mods' springs, geodes, pools and lakes stay off shattered, geode, capsized, honeycomb, fossil, cascade, mesa, toadstool, stormcap, archway, cenote, paddy, atoll and chained islands, so they dont flood a terrace or pour off a rim. Their plants and trees still grow there.
+- Trees stay out of the parts they'd block: a mesa's canyon and a few blocks round it, a stormcap's scorched ground, an arch and its feet, the floor under a cenote's ledge, a paddy's terraces, an atoll's lagoon and falls, and a chained island's slots.
 - Structures, crash craters and cargo pods stay off all of these features. They only show up in new chunks, existing terrain is unchanged.
 - Ops can run `/skylore_islands debug feature <type>` (permission level 2) to teleport 20 blocks above the nearest feature of that type. Types are `pond`, `river`, `spring`, `waterfall`, `sinkhole`, `tor`, `gorge`, `volcano`, `shattered`, `spire`, `geode`, `frozen`, `capsized`, `honeycomb`, `fossil`, `rooted`, `cascade`, `mesa`, `toadstool`, `stormcap`, `archway`, `cenote`, `paddy`, `atoll` and `chained`. Only works in the Overworld and the Nether.
-- Each player crash lands on there own forested island on first join: a scorched impact crater, a wrecked ship and a Black Box with a bare starter kit (loot table `skylore_islands:chests/black_box`). The island is picked at random, 3000 to 10000 blocks from the world spawn point, and everyone on the server is told when someone comes down (not where). With the arrival cutscene on, each player watches their own ship go down first, on servers too.
-- Falling into the void gets you an updraft back toward land (slow falling).
-- A title cutscene packs can fire with `/skylore_islands title <player-or-uuid>`: the camera pulls back from the player, the title card comes up and it snaps back on the music's last hit. Offline players get it at their next login. Off by default, see [docs/title-cutscene.md](docs/title-cutscene.md).
+- With crash islands on (off by default, packs turn it on), each player crash lands on there own forested island on first join: a scorched impact crater, a wrecked ship and a Black Box with a bare starter kit (loot table `skylore_islands:chests/black_box`). The island is picked at random, 3000 to 10000 blocks from the world spawn point, and everyone on the server is told when someone comes down (not where). With the arrival cutscene on, each player watches their own ship go down first, on servers too.
+- With `voidFallProtection` on (off by default), falling into the void gets you an updraft back toward land (slow falling).
+- A title cutscene packs can fire with `/skylore_islands title <player-or-uuid>`: the camera pulls back from the player, the title card comes up and it snaps back on the music's last hit. Offline players get it at their next login. Off by default, see [Title cutscene](#title-cutscene) below.
 
 ---
 
@@ -72,13 +74,15 @@ Server config is `config/skylore_islands-server.toml` (world `serverconfig` afte
     maxIslandRadius = 170
 
 [crash_islands]
-    enabled = true
+    enabled = false
     skipOriginCell = true
     craterRadius = 12
     minTreeLogs = 12
     minIslandRadius = 40
     minDistance = 3000
     maxDistance = 10000
+    arrivalCutscene = true
+    arrivalCutsceneSkippable = true
     titleCutscene = false
     titleCutsceneSkippable = true
 
@@ -107,9 +111,15 @@ Server config is `config/skylore_islands-server.toml` (world `serverconfig` afte
     paddyChance = 28
     atollChance = 26
     chainedChance = 15
+
+[gameplay]
+    voidFallProtection = false
+    voidFallRescueY = -40
 ```
 
 `islandDensity` 0 = only the island at the world spawn point. 50 is more isolated. 70 (default) is a bit denser and can clump. Changing cell size or density on an old save wont move islands you already explored.
+
+`[crash_islands] enabled` turns the crash landing on. It's off by default, packs turn it on. `arrivalCutscene` plays the ship going down before a new player wakes at there crash site, and `arrivalCutsceneSkippable` lets them hold Space to skip it. Neither does anything while crash islands are off.
 
 `minDistance` / `maxDistance` are how far from the world spawn point a crash island can be. An island another player is standing on, or respawns on, is never picked.
 
@@ -122,6 +132,44 @@ Crash sites only go on islands whose biome is in `#skylore_islands:crash_site_bi
 `shatteredChance`, `spireChance`, `geodeChance`, `frozenChance`, `capsizedChance`, `honeycombChance`, `fossilChance`, `rootedChance`, `cascadeChance`, `mesaChance`, `toadstoolChance`, `stormcapChance`, `archwayChance`, `cenoteChance`, `paddyChance`, `atollChance` and `chainedChance` are 1 in N of the islands that can take that type, 0 turns it off. They only affect new chunks.
 
 Each of the last thirteen, from `capsizedChance` on, only takes islands the types before it leave plain, so changing one never changes which islands get an earlier type. Setting the last eight (mesa to chained) to 0 gives you back the islands a world made before they were added would have, so new chunks still line up with the old ones. Setting all thirteen to 0 does the same for a world made before capsized, honeycomb, fossil, rooted and cascade islands were added.
+
+`voidFallProtection` rescues a player who falls below `voidFallRescueY` in the Overworld. Off by default.
+
+---
+
+## Title cutscene
+
+A short scene that plays on one player's own client. The camera eases back and up from where they stand while the title music builds, the title logo fades in at 32 s, and on the low hit in the music at 38.4 s the view cuts back to the player with the HUD and controls back. A resource pack can replace the logo (`assets/skylore_islands/textures/gui/title_logo.png`, 230 x 68).
+
+While it plays the player is held still, takes no damage and is still visible to everyone else. Nothing else in the world changes and other players see nothing. Players can hold Space to skip it unless `titleCutsceneSkippable` is off.
+
+The mod never starts it by itself. A quest reward, a pack script or an op runs:
+
+```
+/skylore_islands title <target>
+```
+
+Needs permission level 2. `<target>` is a player UUID written with dashes, or the name of a player who is online right now. Use the UUID from scripts, it works for offline players too.
+
+- `titleCutscene` off: the command fails and nothing is queued.
+- Target online: it plays as soon as they're free.
+- Target is a UUID of someone offline (or who never joined): queued, plays at there next login.
+- Target is a name nobody online has: the command fails.
+
+The queue is kept in the world save so it survives restarts, and a player is in it at most once. An entry is only crossed off when the scene reaches the cut or is skipped, so a player who disconnects mid-scene gets it again from the start. The mod keeps no "has seen it" record: run the command again after it played and it plays again.
+
+It waits (without being dropped) while the player has a screen open, while the arrival cutscene is queued or playing for them, and while `titleCutscene` is off. A player whose client doesnt have Skylore Islands cant play it, there entry is dropped with a warning in the server log.
+
+From KubeJS, once per player who should see it:
+
+```js
+const server = Utils.server
+if (server) {
+  members.forEach(uuid => {
+    server.runCommandSilent(`skylore_islands title ${uuid}`)
+  })
+}
+```
 
 ---
 

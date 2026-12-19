@@ -68,7 +68,7 @@ import java.util.Optional;
 public final class CutscenePlayer {
     private static final ResourceLocation SCRIPT = ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "cutscene/arrival.json");
 
-    // Timeline, seconds. Matches docs/arrival-cutscene-script.md; slow enough to read every line.
+    // Timeline, seconds: slow enough to read every line.
     private static final float SPARKS_AT = 62.0F;
     private static final float TROUBLE_AT = 66.8F;
     private static final float BREACH_AT = 79.6F;
