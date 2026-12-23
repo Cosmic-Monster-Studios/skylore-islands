@@ -14,6 +14,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -42,7 +43,7 @@ import java.util.UUID;
 public final class ArrivalCutscene {
     public static final ResourceKey<Level> TRANSIT = ResourceKey.create(Registries.DIMENSION,
             ResourceLocation.fromNamespaceAndPath(SkyloreIslands.MOD_ID, "transit"));
-    public static final List<String> SPECIES = List.of("fortis", "enoki", "teknari", "beryl", "automaton", "tenebris", "laevis");
+    public static final List<String> SPECIES = List.of("fortis", "enoki", "teknari", "beryl", "automaton", "tenebris", "laevis", "human");
 
     /** Survives a logout mid-scene so the next login still lands the player properly. */
     private static final String ARRIVING_TAG = SkyloreIslands.MOD_ID + ":arriving";
@@ -352,8 +353,7 @@ public final class ArrivalCutscene {
             Class<?> layers = Class.forName("io.github.apace100.origins.origin.OriginLayers");
             Object layer = layers.getMethod("getLayer", ResourceLocation.class)
                     .invoke(null, ResourceLocation.fromNamespaceAndPath("origins", "origin"));
-            Object key = components.getField("ORIGIN").get(null);
-            Object component = key.getClass().getMethod("get", Object.class).invoke(key, player);
+            Object component = components.getMethod("get", Entity.class).invoke(null, player);
             return originId(component, layer);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException ignored) {
         }
