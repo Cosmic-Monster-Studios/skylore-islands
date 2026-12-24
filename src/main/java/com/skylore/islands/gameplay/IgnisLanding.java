@@ -55,7 +55,6 @@ public final class IgnisLanding {
         if (!IslandScope.isIslandGenerator(generator)) {
             return pos;
         }
-        RandomState random = level.getChunkSource().randomState();
         int x0 = Mth.floor(pos.x);
         int z0 = Mth.floor(pos.z);
 
@@ -64,7 +63,7 @@ public final class IgnisLanding {
         IslandLayoutBinder.bindFromLevel(level);
         long started = System.nanoTime();
         try {
-            Probe probe = new Probe(level, generator, random);
+            Probe probe = new Probe(level);
             if (probe.landable(x0, z0)) {
                 return pos;
             }
@@ -156,15 +155,11 @@ public final class IgnisLanding {
         private static final int[][] AROUND = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
         final ServerLevel level;
-        final ChunkGenerator generator;
-        final RandomState random;
         int columns;
         int used;
 
-        Probe(ServerLevel level, ChunkGenerator generator, RandomState random) {
+        Probe(ServerLevel level) {
             this.level = level;
-            this.generator = generator;
-            this.random = random;
         }
 
         /** Solid here and on the four columns around it. */
@@ -187,12 +182,19 @@ public final class IgnisLanding {
                 return false;
             }
             used++;
-            int surface = generator.getBaseHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, level, random);
-            if (surface <= level.getMinBuildHeight() + 1) {
-                return false;
-            }
-            int floor = generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
-            return floor == surface;
+            return dryGround(level, x, z) > level.getMinBuildHeight();
         }
+    }
+
+    /** Where the generator puts the top of the ground in a column, without loading it. The bottom of the world over void, water and lava. */
+    static int dryGround(ServerLevel level, int x, int z) {
+        ChunkGenerator generator = level.getChunkSource().getGenerator();
+        RandomState random = level.getChunkSource().randomState();
+        int surface = generator.getBaseHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, level, random);
+        if (surface <= level.getMinBuildHeight() + 1) {
+            return level.getMinBuildHeight();
+        }
+        int floor = generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
+        return floor == surface ? surface : level.getMinBuildHeight();
     }
 }
