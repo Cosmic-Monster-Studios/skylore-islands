@@ -23,7 +23,10 @@ public final class IslandsApi {
         return level.dimension() == Level.OVERWORLD || level.dimension() == Level.NETHER;
     }
 
-    /** Cell owning a position, using the worldgen domain warp so island rims map to their own island. */
+    /**
+     * Cell owning a position, using the worldgen domain warp so island rims map to their own island. A big island
+     * reaches further than that, into the cells around its own: {@link #islandAt} answers whose land it is.
+     */
     public static IslandCell cellAt(Level level, BlockPos pos) {
         int[] cell = IslandLayout.cellOfWarped(pos.getX(), pos.getZ(), SkyloreConfig.cellSize());
         return new IslandCell(cell[0], cell[1]);
@@ -73,6 +76,30 @@ public final class IslandsApi {
         } finally {
             CellularIslandDensityFunction.setLayoutSalt(previous);
         }
+    }
+
+    /**
+     * The island whose land is at (x, z), rims and islets included; empty over the void.
+     * One noise lookup; never loads a chunk. Blocks placed later don't change the answer.
+     */
+    public static Optional<IslandCell> islandAt(Level level, int x, int z) {
+        if (!hasIslands(level)) {
+            return Optional.empty();
+        }
+        // The layout salt is thread-local worldgen state; restore it so callers are unaffected.
+        long previous = CellularIslandDensityFunction.layoutSalt();
+        IslandLayoutBinder.bindFromLevel(level);
+        try {
+            return islandAt(x, z);
+        } finally {
+            CellularIslandDensityFunction.setLayoutSalt(previous);
+        }
+    }
+
+    /** {@link #islandAt(Level, int, int)} once the layout is bound to the level. */
+    static Optional<IslandCell> islandAt(int x, int z) {
+        CellularIslandDensityFunction.IslandLayout island = IslandLayout.layoutContaining(x, z);
+        return island == null ? Optional.empty() : Optional.of(new IslandCell(island.cellX, island.cellZ));
     }
 
     private static CellularIslandDensityFunction.IslandLayout layout(Level level, IslandCell cell) {

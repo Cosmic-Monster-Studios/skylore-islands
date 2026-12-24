@@ -319,7 +319,11 @@ public final class StructureIslandPolicy {
                 return true;
             }
             CellularIslandDensityFunction.WaterColumn water = CellularIslandDensityFunction.waterColumnAt(x, z);
-            return water != null && y >= water.seabedY - 4 && y <= water.waterLevel + 16;
+            if (water != null && y >= water.seabedY - 4 && y <= water.waterLevel + 16) {
+                return true;
+            }
+            // A building on a lower island can reach under the rim of a higher one.
+            return overhangsAnIsland(x, y, z);
         }
 
         // Open-void hulls only for a floating structure, a tagged void-craft stub or a crash-island paste.
@@ -332,16 +336,52 @@ public final class StructureIslandPolicy {
 
         // Near-island overhangs (Mechanical Nest wings, eaves) below the hull band.
         CellularIslandDensityFunction.IslandLayout nearby = nearbyIsland(x, z);
-        if (nearby == null) {
-            return false;
+        if (nearby != null && y >= nearby.altitude - SURFACE_SLACK) {
+            long dx = x - nearby.centerX;
+            long dz = z - nearby.centerZ;
+            long maxDist = nearby.baseRadius + OVERHANG_BLOCKS;
+            if (dx * dx + dz * dz <= maxDist * maxDist) {
+                return true;
+            }
         }
-        int dx = x - nearby.centerX;
-        int dz = z - nearby.centerZ;
-        int maxDist = nearby.baseRadius + OVERHANG_BLOCKS;
-        if ((long) dx * dx + (long) dz * dz > (long) maxDist * maxDist) {
-            return false;
+        return overhangsAnIsland(x, y, z);
+    }
+
+    /** How far from an island's real edge a building may hang over the void, sampled in these steps. */
+    private static final int[] OVERHANG_RINGS = {16, 32, 48, 64};
+    private static final Integer NO_ISLAND_IN_REACH = Integer.MAX_VALUE;
+    private static final ThreadLocal<LongKeyedCache<Integer>> LOWEST_IN_REACH = ThreadLocal.withInitial(() -> new LongKeyedCache<>(4096));
+
+    /**
+     * True when the block hangs off an island next to it. Measured from land that is really there, because an island's
+     * rim reaches well past its base radius and a mega island's centre can be two cells away.
+     */
+    private static boolean overhangsAnIsland(int x, int y, int z) {
+        LongKeyedCache<Integer> cache = LOWEST_IN_REACH.get();
+        cache.validate(IslandLayout.columnStamp());
+        long key = ((long) x << 32) ^ (z & 0xffffffffL);
+        Integer lowest = cache.get(key);
+        if (lowest == null) {
+            lowest = lowestIslandInReach(x, z);
+            cache.put(key, lowest);
         }
-        return y >= nearby.altitude - SURFACE_SLACK;
+        return !lowest.equals(NO_ISLAND_IN_REACH) && y >= lowest - SURFACE_SLACK;
+    }
+
+    private static Integer lowestIslandInReach(int x, int z) {
+        int lowest = NO_ISLAND_IN_REACH;
+        for (int r : OVERHANG_RINGS) {
+            for (int ox = -1; ox <= 1; ox++) {
+                for (int oz = -1; oz <= 1; oz++) {
+                    CellularIslandDensityFunction.IslandLayout layout = ox == 0 && oz == 0 ? null
+                            : CellularIslandDensityFunction.layoutContaining(x + ox * r, z + oz * r);
+                    if (layout != null) {
+                        lowest = Math.min(lowest, layout.altitude);
+                    }
+                }
+            }
+        }
+        return lowest;
     }
 
     /** Largest share of a structure's footprint that may sit over open void. */
