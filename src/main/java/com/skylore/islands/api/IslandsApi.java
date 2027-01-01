@@ -8,15 +8,41 @@ import com.skylore.islands.worldgen.density.CellularIslandDensityFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.ServerLevelAccessor;
 
+import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Stable surface for companion mods (Skylore Hearts). Every call is a fixed-cost
  * lookup: nothing here scans chunks or generates terrain.
  */
 public final class IslandsApi {
+    private static final List<AddedLand> ADDED = new CopyOnWriteArrayList<>();
+
     private IslandsApi() {}
+
+    /** Land another mod has put into the sky. Asked for every fluid that ticks outside the islands, so it must be quick and must not load a chunk. */
+    @FunctionalInterface
+    public interface AddedLand {
+        boolean isLand(Level level, int x, int z);
+    }
+
+    /** From now on fluids stay on that land as they do on an island's own. It doesn't change {@link #isIslandColumn}. */
+    public static void addLand(AddedLand land) {
+        ADDED.add(land);
+    }
+
+    /** Whether another mod has put land there. */
+    public static boolean isAddedLand(LevelAccessor level, int x, int z) {
+        if (ADDED.isEmpty()) {
+            return false;
+        }
+        Level world = level instanceof Level own ? own : level instanceof ServerLevelAccessor region ? region.getLevel() : null;
+        return world != null && ADDED.stream().anyMatch(land -> land.isLand(world, x, z));
+    }
 
     /** The Overworld and the Nether are island dimensions. */
     public static boolean hasIslands(Level level) {

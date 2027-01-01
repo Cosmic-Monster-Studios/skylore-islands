@@ -1,5 +1,6 @@
 package com.skylore.islands.mixin;
 
+import com.skylore.islands.api.IslandsApi;
 import com.skylore.islands.worldgen.FallWorks;
 import com.skylore.islands.worldgen.IslandFeatures;
 import com.skylore.islands.worldgen.IslandScope;
@@ -43,7 +44,7 @@ public abstract class FlowingFluidMixin {
             return;
         }
         bindLayout(level);
-        if (!hasIslandColumn(level, pos)) {
+        if (!hasIslandColumn(level, pos) && !IslandsApi.isAddedLand(level, pos.getX(), pos.getZ())) {
             ci.cancel();
             return;
         }
@@ -66,7 +67,7 @@ public abstract class FlowingFluidMixin {
             return;
         }
         CellularIslandDensityFunction.bindFromLevel(level);
-        if (!hasIslandColumn(level, pos)) {
+        if (!hasIslandColumn(level, pos) && !IslandsApi.isAddedLand(level, pos.getX(), pos.getZ())) {
             level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
             ci.cancel();
         }
